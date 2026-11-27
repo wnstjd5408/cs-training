@@ -1,10 +1,15 @@
 // 운영자 마크다운 편집기(MEG-225). 서식 버튼·단축키·목록 이어쓰기를 붙인 본문 입력 칸이다.
 // 원문은 바꾸지 않고 그대로 저장한다(ADR-225-1). 글자는 되돌리기 기록에 쌓이는 방식으로 넣는다(ADR-225-2).
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent } from 'react'
+import { flushSync } from 'react-dom'
 import type { NoteReadResponse } from '../../api/types.ts'
 import { TextField } from '../../components/TextField.tsx'
+import { cx } from '../../components/cx.ts'
+import { WIDE_QUERY } from '../../components/useWideLayout.ts'
 import { applyEdit } from './applyEdit.ts'
+import { Preview } from './EditorPreview.tsx'
+import { useMatches } from './useMatches.ts'
 import { COMMANDS, continueList, runCommand, toEdit } from './textCommands.ts'
 import type { CommandId, TextState } from './textCommands.ts'
 import styles from './MarkdownEditor.module.css'
@@ -15,7 +20,12 @@ const EDITOR_MESSAGES = {
   toolbar: '서식',
   // 확정 문구(2026-11-27 김준성). 한도는 칸마다 다를 수 있어 숫자를 넣어 만든다.
   tooLong: (max: number) => `최대 ${max.toLocaleString('ko-KR')}자를 넘어서 이 서식을 넣지 못했어요.`,
+  tabs: '보기',
+  edit: '편집',
+  preview: '미리보기',
 }
+
+const NO_IMAGES: NoteReadResponse['images'] = {}
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
 // 키 위치(code)로 판정한다. macOS에서 한글 입력 소스일 때 event.key가 라틴 글자가 아닐 수 있어서다.
@@ -31,6 +41,8 @@ export type MarkdownEditorProps = {
   // 미리보기 방식. note는 학습자 노트 화면, compact는 학습자 용어 시트와 같다(Phase 4).
   previewMode: 'note' | 'compact'
   images?: NoteReadResponse['images']
+  // 원문과 미리보기를 나란히 보이는 기준 폭. 기본은 WIDE_QUERY(1024px), 사전 설명은 '(min-width: 1280px)'다(2026-11-27 디자인 결정 2).
+  wideQuery?: string
   required?: boolean
   readOnly?: boolean
   hint?: string
@@ -39,8 +51,11 @@ export type MarkdownEditorProps = {
 }
 
 export function MarkdownEditor(props: MarkdownEditorProps) {
-  const { label, value, onChange, maxLength, required, readOnly, hint, error, className } = props
+  const { label, value, onChange, maxLength, previewMode, images = NO_IMAGES, wideQuery = WIDE_QUERY, required, readOnly, hint, error, className } = props
   const [notice, setNotice] = useState('')
+  const wide = useMatches(wideQuery)
+  const [tab, setTab] = useState<'edit' | 'preview'>('edit')
+  const paneId = useId()
   const area = useRef<HTMLTextAreaElement>(null)
 
   function read(): TextState {
@@ -121,8 +136,9 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     </div>
   )
 
-  return (
-    <div className={className}>
+  // 입력 칸은 숨겨도 DOM에 그대로 두어 되돌리기 기록이 사라지지 않게 한다.
+  const editPane = (
+    <div id={`${paneId}-edit`} role={wide ? undefined : 'tabpanel'} className={styles.pane} hidden={!wide && tab === 'preview'}>
       <TextField
         ref={area}
         label={label}
@@ -137,12 +153,43 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         value={value}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
+        // 좁은 화면에서 미리보기 탭일 때 필수 입력 검사가 입력 칸을 찾을 수 있게 먼저 편집 탭으로 돌린다.
+        onInvalid={() => flushSync(() => setTab('edit'))}
       />
       {notice ? (
         <p role="status" className={styles.notice}>
           {notice}
         </p>
       ) : null}
+    </div>
+  )
+
+  return (
+    <div className={cx(styles.root, wide && styles.wide, className)}>
+      {!wide ? (
+        <div role="tablist" aria-label={EDITOR_MESSAGES.tabs} className={styles.tabs}>
+          {(['edit', 'preview'] as const).map((name) => (
+            <button
+              key={name}
+              type="button"
+              role="tab"
+              aria-selected={tab === name}
+              aria-controls={`${paneId}-${name}`}
+              className={styles.tab}
+              onClick={() => setTab(name)}
+            >
+              {name === 'edit' ? EDITOR_MESSAGES.edit : EDITOR_MESSAGES.preview}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className={styles.panes}>
+        {editPane}
+        {/* 좁은 화면에서는 탭 패널이지만, 시험과 보조 기술이 같은 이름으로 찾도록 region 이름(aria-label)은 늘 둔다. */}
+        <section id={`${paneId}-preview`} aria-label={EDITOR_MESSAGES.preview} className={cx(styles.pane, styles.preview)} hidden={!wide && tab === 'edit'}>
+          <Preview body={value} mode={previewMode} images={images} />
+        </section>
+      </div>
     </div>
   )
 }

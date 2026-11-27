@@ -32,3 +32,54 @@
   line-height: 18px;
   color: var(--ink);
 }
+.panes {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.wide .panes {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /* 미리보기 칸이 원문 칸(늘릴 수 있음)과 같은 높이를 따른다(2026-11-27 디자인 결정 8) */
+  align-items: stretch;
+}
+
+.pane {
+  position: relative;
+  min-width: 0;
+}
+
+.preview {
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-100);
+  min-height: 320px;
+  overflow-y: auto;
+}
+
+/* 나란히 놓일 때는 같은 줄 높이 안에서만 스크롤한다 */
+.wide .preview {
+  height: 0;
+  min-height: 100%;
+}
+
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+
+.tab {
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-100);
+  color: var(--ink);
+  font: inherit;
+}
+
+.tab[aria-selected='true'] {
+  border: 2px solid var(--ink);
+  font-weight: 600;
+}
