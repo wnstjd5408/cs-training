@@ -33,7 +33,6 @@
 .formColumn {
   flex: 1 1 480px;
   min-width: 0;
-  max-width: 680px;
 }
 
 .row {
@@ -106,8 +105,7 @@
 }
 
 .description {
-  min-height: 140px;
-  resize: vertical;
+  /* 설명 칸의 높이·크기 조절은 MarkdownEditor 입력 칸이 맡는다(MEG-225). 편집기 바깥 틀의 자리로만 남긴다. */
 }
 
 .imageField {

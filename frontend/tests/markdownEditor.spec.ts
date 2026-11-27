@@ -190,6 +190,7 @@ test('AC-8.1 입력 칸에서 Tab을 누르면 다음 요소로 나간다', asyn
   await expect(body(page)).not.toBeFocused()
   await expect(body(page)).toHaveValue('abc')
 })
+
 // Phase 3: `/` 메뉴(spec Story 4·FR-4)
 const menu = (page: Page) => page.getByRole('listbox', { name: '서식 고르기' })
 
@@ -295,4 +296,37 @@ test('입력 칸 밖을 누르면 메뉴를 닫고 글자는 남긴다', async (
   await page.getByRole('textbox', { name: '제목' }).click()
   await expect(menu(page)).toHaveCount(0)
   await expect(body(page)).toHaveValue('/')
+})
+
+test('AC-6.5·AC-7.6 사전 설명에도 같은 편집기가 있고 미리보기는 간결한 모양이다', async ({ page }) => {
+  await openNewNote(page)
+  await goInApp(page, '/admin/glossary/new')
+  const description = page.getByRole('textbox', { name: '설명' })
+  await expect(description).toBeVisible()
+  await expect(page.getByRole('group', { name: '서식' }).getByRole('button')).toHaveCount(12)
+  await description.fill('abc')
+  await description.evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(0, 3) })
+  await page.keyboard.press(`${MOD}+b`)
+  await expect(description).toHaveValue('**abc**')
+  const preview = page.getByRole('region', { name: '미리보기' })
+  await expect(preview.locator('strong')).toHaveText('abc')
+  await expect(preview.locator('[data-note-body]')).toHaveCount(0)
+  await description.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/')
+  await expect(page.getByRole('listbox', { name: '서식 고르기' })).toBeVisible()
+})
+
+// 위 AC-6.5 시험은 미리보기(Phase 4)·`/` 메뉴(Phase 3)가 합쳐진 뒤에 통과한다. 이 시험은 사전 설명 칸이 편집기로 바뀐 것만 따로 본다.
+test('AC-7.6 사전 설명에 서식 버튼·단축키가 있다', async ({ page }) => {
+  await openNewNote(page)
+  await goInApp(page, '/admin/glossary/new')
+  const description = page.getByRole('textbox', { name: '설명' })
+  await expect(description).toBeVisible()
+  await expect(page.getByRole('group', { name: '서식' }).getByRole('button')).toHaveCount(12)
+  await description.fill('abc')
+  await description.evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(0, 3) })
+  await page.keyboard.press(`${MOD}+b`)
+  await expect(description).toHaveValue('**abc**')
+  await expect(description).toBeFocused()
 })
