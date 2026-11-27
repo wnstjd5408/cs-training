@@ -32,3 +32,39 @@
   line-height: 18px;
   color: var(--ink);
 }
+.root {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  z-index: 2;
+  min-width: 160px;
+  max-height: 280px;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-100);
+}
+
+.option {
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+
+.option[aria-selected='true'] {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
