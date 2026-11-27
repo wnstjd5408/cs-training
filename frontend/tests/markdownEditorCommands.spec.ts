@@ -1,6 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { getNote } from '../src/operator/notes/notesApi.ts'
 import type { OperatorFetch } from '../src/operator/notes/notesApi.ts'
+import { COMMANDS, applySlash, continueList, filterCommands, runCommand, slashQuery, toEdit } from '../src/operator/editor/textCommands.ts'
+import type { TextState } from '../src/operator/editor/textCommands.ts'
 
 // MEG-225 운영자 편집기의 화면 계약. 브라우저 없이 Node에서 순수 함수만 시험한다.
 test('계약: getNote는 E15의 images를 그대로 넘긴다(미리보기 이미지, spec FR-5)', async () => {
@@ -14,4 +16,149 @@ test('계약: images가 없는 응답이면 빈 맵이다', async () => {
   const fetcher = (async () => ({ id: 22, revision: 1, title: '합성', studied_on: null, subjects: [], body_markdown: '본문' })) as OperatorFetch
   const note = await getNote(fetcher, 22)
   expect(note.images).toEqual({})
+})
+
+
+// 원문 안의 [ 와 ] 사이를 선택으로, | 하나를 커서로 본다. 시험 문자열을 읽기 쉽게 하려는 표기다.
+function at(marked: string): TextState {
+  const caret = marked.indexOf('|')
+  if (caret !== -1 && !marked.includes('[')) return { value: marked.replace('|', ''), start: caret, end: caret }
+  const start = marked.indexOf('[')
+  const end = marked.indexOf(']') - 1
+  return { value: marked.replace('[', '').replace(']', ''), start, end }
+}
+const sel = (s: TextState) => s.value.slice(s.start, s.end)
+
+test('명령은 12개이고 이름이 spec과 같다', () => {
+  expect(COMMANDS.map((c) => c.label)).toEqual(['제목 1', '제목 2', '제목 3', '굵게', '기울임', '인라인 코드', '코드 블록', '목록', '번호 목록', '인용', '링크', '표'])
+})
+
+test('AC-1.1·AC-1.2 굵게는 감싸고, 다시 누르면 푼다', () => {
+  const once = runCommand('bold', at('x [abc] y'))
+  expect(once.value).toBe('x **abc** y')
+  expect(sel(once)).toBe('abc')
+  const twice = runCommand('bold', once)
+  expect(twice.value).toBe('x abc y')
+  expect(sel(twice)).toBe('abc')
+})
+
+test('AC-1.3 선택이 없으면 기호 한 쌍을 넣고 커서를 가운데에 둔다', () => {
+  const next = runCommand('bold', at('|'))
+  expect(next.value).toBe('****')
+  expect([next.start, next.end]).toEqual([2, 2])
+})
+
+test('AC-1.12 기울임·인라인 코드도 감싸고 푼다. 기울임은 굵게 기호를 지우지 않는다', () => {
+  expect(runCommand('italic', at('[abc]')).value).toBe('*abc*')
+  expect(runCommand('italic', runCommand('italic', at('[abc]'))).value).toBe('abc')
+  expect(runCommand('code', at('[abc]')).value).toBe('`abc`')
+  expect(runCommand('code', runCommand('code', at('[abc]'))).value).toBe('abc')
+  expect(runCommand('italic', at('**[abc]**')).value).toBe('***abc***')
+})
+
+test('AC-1.4 제목은 줄 앞 기호를 넣거나 바꾼다', () => {
+  expect(runCommand('h2', at('내용|')).value).toBe('## 내용')
+  expect(runCommand('h2', at('# 내용|')).value).toBe('## 내용')
+  expect(runCommand('h1', at('a\n### 내|용\nb')).value).toBe('a\n# 내용\nb')
+})
+
+test('AC-1.5·AC-1.6·AC-1.7 줄 명령은 선택한 모든 줄에 적용하고, 모두 있으면 뺀다', () => {
+  expect(runCommand('bullet', at('[a\nb\nc]')).value).toBe('- a\n- b\n- c')
+  expect(runCommand('bullet', at('[- a\n- b\n- c]')).value).toBe('a\nb\nc')
+  expect(runCommand('ordered', at('[a\nb\nc]')).value).toBe('1. a\n2. b\n3. c')
+  expect(runCommand('quote', at('[a\nb]')).value).toBe('> a\n> b')
+  expect(runCommand('quote', at('[> a\n> b]')).value).toBe('a\nb')
+  expect(runCommand('bullet', at('[  a]')).value).toBe('  - a')
+})
+
+test('AC-1.8 코드 블록은 선택을 감싸고 커서를 여는 줄 백틱 뒤에 둔다', () => {
+  const next = runCommand('codeBlock', at('[x = 1]'))
+  expect(next.value).toBe('```\nx = 1\n```')
+  expect([next.start, next.end]).toEqual([3, 3])
+  expect(runCommand('codeBlock', at('앞 문단\n[x]\n뒤 문단')).value).toBe('앞 문단\n\n```\nx\n```\n\n뒤 문단')
+})
+
+test('AC-1.9·AC-1.10 링크', () => {
+  const withText = runCommand('link', at('[문서]'))
+  expect(withText.value).toBe('[문서](주소)')
+  expect(sel(withText)).toBe('주소')
+  const empty = runCommand('link', at('|'))
+  expect(empty.value).toBe('[링크 글자](주소)')
+  expect(sel(empty)).toBe('링크 글자')
+})
+
+test('AC-1.11 표는 현재 줄 다음에 빈 줄을 두고 넣는다', () => {
+  const next = runCommand('table', at('문단 가|운데'))
+  expect(next.value).toBe('문단 가운데\n\n| 열 1 | 열 2 |\n| --- | --- |\n|  |  |')
+  expect(runCommand('table', at('|')).value).toBe('| 열 1 | 열 2 |\n| --- | --- |\n|  |  |')
+  expect(runCommand('table', at('a\n|\nb')).value).toBe('a\n\n| 열 1 | 열 2 |\n| --- | --- |\n|  |  |\n\nb')
+})
+
+test('AC-3.1~AC-3.4 목록 이어쓰기', () => {
+  const bullet = continueList(at('- 사과|'))!
+  expect(bullet.value).toBe('- 사과\n- ')
+  expect(bullet.start).toBe(bullet.value.length)
+  expect(continueList(at('3. 사과|'))!.value).toBe('3. 사과\n4. ')
+  expect(continueList(at('  - 사과|'))!.value).toBe('  - 사과\n  - ')
+  expect(continueList(at('* 사과|'))!.value).toBe('* 사과\n* ')
+  const end = continueList(at('- 사과\n- |'))!
+  expect(end.value).toBe('- 사과\n')
+  expect(end.start).toBe('- 사과\n'.length)
+  expect(continueList(at('사과|'))).toBeNull()
+  expect(continueList(at('- 사|과'))).toBeNull()
+})
+
+test('AC-3.6 코드 블록 안에서는 목록을 이어쓰지 않는다', () => {
+  expect(continueList(at('```\n- x|\n```'))).toBeNull()
+  expect(continueList(at('```\ncode\n```\n- x|'))!.value).toBe('```\ncode\n```\n- x\n- ')
+})
+
+test('적대적 검토 반영: 굵게 안 기울임 토글, 기호까지 선택한 경우', () => {
+  const italic = runCommand('italic', at('**[abc]**'))
+  expect(italic.value).toBe('***abc***')
+  expect(runCommand('italic', italic).value).toBe('**abc**')
+  expect(runCommand('bold', at('***[abc]***')).value).toBe('*abc*')
+  expect(runCommand('bold', at('[**abc**]')).value).toBe('abc')
+  expect(runCommand('italic', at('[*abc*]')).value).toBe('abc')
+  expect(runCommand('italic', at('[**abc**]')).value).toBe('***abc***')
+})
+
+test('적대적 검토 반영: 울타리 종류·길이, 목록 안 울타리, 구분선', () => {
+  expect(continueList(at('```\n~~~\n```\n- a|'))!.value).toBe('```\n~~~\n```\n- a\n- ')
+  expect(continueList(at('- 항목\n    ```\n    - x|\n    ```'))).toBeNull()
+  expect(continueList(at('````\n```\n- x|'))).toBeNull()
+  expect(continueList(at('* * *|'))).toBeNull()
+  expect(continueList(at('- - -|'))).toBeNull()
+})
+
+test('적대적 검토 반영: 코드 블록은 걸친 줄 전체를 감싸고 끝 줄바꿈을 넣지 않는다', () => {
+  expect(runCommand('codeBlock', at('a [x] b')).value).toBe('```\na x b\n```')
+  expect(runCommand('codeBlock', at('[x\n]y')).value).toBe('```\nx\n```\n\ny')
+})
+
+test('AC-4.2·AC-4.3 `/` 검색은 줄 처음에서만, 친 글자로 좁힌다', () => {
+  expect(slashQuery(at('/|'))).toEqual({ from: 0, query: '' })
+  expect(slashQuery(at('a\n  /표|'))).toEqual({ from: 4, query: '표' })
+  expect(slashQuery(at('글자 /|'))).toBeNull()
+  expect(slashQuery(at('```\n/|'))).toBeNull()
+  expect(filterCommands('').length).toBe(12)
+  expect(filterCommands('표').map((c) => c.id)).toEqual(['table'])
+  expect(filterCommands('목록').map((c) => c.id)).toEqual(['bullet', 'ordered'])
+  expect(filterCommands('없는이름')).toEqual([])
+})
+
+test('AC-4.5·AC-4.6 `/` 메뉴로 고르면 검색 글자를 지우고 명령을 적용한다', () => {
+  const table = applySlash('table', at('abc\n/표|'), 4)
+  expect(table.value).toBe('abc\n\n| 열 1 | 열 2 |\n| --- | --- |\n|  |  |')
+  const heading = applySlash('h2', at('/제목 2|'), 0)
+  expect(heading.value).toBe('## ')
+  expect([heading.start, heading.end]).toEqual([3, 3])
+})
+
+test('toEdit는 바뀐 가운데 부분만 넣는 편집 하나로 만든다', () => {
+  const before = 'x abc y'
+  const edit = toEdit(before, { value: 'x **abc** y', start: 4, end: 7 })
+  expect(edit).toEqual({ from: 2, to: 5, insert: '**abc**', selectStart: 4, selectEnd: 7 })
+  const emoji = toEdit('😀a', { value: '😀ba', start: 3, end: 3 })
+  expect(emoji.from).toBe(2)
 })
