@@ -24,7 +24,7 @@ export default defineConfig({
   projects: [
     {
       name: 'agent-disabled',
-      testIgnore: ['notes.spec.ts', 'notionImport.spec.ts', 'quizFlow.spec.ts', 'agentTransport.spec.ts', 'guides.spec.ts', ...AGENT_ENABLED_SPECS, ...WIKI_SPECS],
+      testIgnore: ['notes.spec.ts', 'notionImport.spec.ts', 'quizFlow.spec.ts', 'agentTransport.spec.ts', 'guides.spec.ts', 'markdownEditorPreview.spec.ts', ...AGENT_ENABLED_SPECS, ...WIKI_SPECS],
       use: { ...SHARED, baseURL: 'http://127.0.0.1:4183' },
     },
     {
