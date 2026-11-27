@@ -36,6 +36,8 @@ export type MarkdownEditorProps = {
   hint?: string
   error?: string
   className?: string
+  // 나란히 보이는 기준(Phase 4에서 구현). 사전 설명은 (min-width: 1280px)
+  wideQuery?: string
 }
 
 export function MarkdownEditor(props: MarkdownEditorProps) {
