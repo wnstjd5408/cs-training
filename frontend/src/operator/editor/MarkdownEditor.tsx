@@ -1,11 +1,13 @@
 // 운영자 마크다운 편집기(MEG-225). 서식 버튼·단축키·목록 이어쓰기를 붙인 본문 입력 칸이다.
 // 원문은 바꾸지 않고 그대로 저장한다(ADR-225-1). 글자는 되돌리기 기록에 쌓이는 방식으로 넣는다(ADR-225-2).
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent } from 'react'
 import type { NoteReadResponse } from '../../api/types.ts'
 import { TextField } from '../../components/TextField.tsx'
+import { cx } from '../../components/cx.ts'
 import { applyEdit } from './applyEdit.ts'
-import { COMMANDS, continueList, runCommand, toEdit } from './textCommands.ts'
+import { caretCoords } from './caretCoords.ts'
+import { COMMANDS, applySlash, continueList, filterCommands, runCommand, slashQuery, toEdit } from './textCommands.ts'
 import type { CommandId, TextState } from './textCommands.ts'
 import styles from './MarkdownEditor.module.css'
 
@@ -15,6 +17,8 @@ const EDITOR_MESSAGES = {
   toolbar: '서식',
   // 확정 문구(2026-11-27 김준성). 한도는 칸마다 다를 수 있어 숫자를 넣어 만든다.
   tooLong: (max: number) => `최대 ${max.toLocaleString('ko-KR')}자를 넘어서 이 서식을 넣지 못했어요.`,
+  menu: '서식 고르기',
+  menuStatus: (label: string, index: number, total: number) => `서식 고르기, ${label}, ${total}개 중 ${index + 1}번째`,
 }
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
@@ -43,6 +47,54 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   const [notice, setNotice] = useState('')
   const area = useRef<HTMLTextAreaElement>(null)
 
+  type Menu = { from: number; query: string; active: number; top: number; left: number }
+  const [menu, setMenu] = useState<Menu | null>(null)
+  const menuId = useId()
+  const items = menu ? filterCommands(menu.query) : []
+  const menuOpen = menu !== null && items.length > 0
+
+  // 입력이 바뀔 때 메뉴를 맞춘다. opening은 방금 `/`를 친 경우다. 메뉴가 닫힌 뒤에는 새 `/` 전까지 다시 열지 않는다.
+  // composing은 한글 등을 조합하는 중이다. 조합 중에는 'ㅍ'처럼 자모만 있어 맞는 이름이 없으므로 닫지 않고,
+  // 조합이 끝날 때(compositionend) 다시 판정한다. 조합 중에는 마지막으로 맞았던 목록을 그대로 보인다.
+  function syncMenu(opening: boolean, composing = false) {
+    const el = area.current
+    if (!el) return
+    const found = slashQuery(read())
+    if (!found || (!menu && !opening)) {
+      if (menu) setMenu(null)
+      return
+    }
+    if (filterCommands(found.query).length === 0) {
+      if (composing) return
+      if (menu) setMenu(null)
+      return
+    }
+    const at = caretCoords(el, found.from)
+    setMenu((prev) => ({
+      from: found.from,
+      query: found.query,
+      active: prev && prev.query === found.query ? prev.active : 0,
+      top: el.offsetTop + at.top + at.height,
+      left: el.offsetLeft + at.left,
+    }))
+  }
+
+  // 조합이 끝나면 완성된 글자로 메뉴를 다시 맞춘다.
+  useEffect(() => {
+    const el = area.current
+    if (!el) return
+    const onEnd = () => syncMenu(false)
+    el.addEventListener('compositionend', onEnd)
+    return () => el.removeEventListener('compositionend', onEnd)
+  })
+
+  function choose(id: CommandId) {
+    if (!menu) return
+    const from = menu.from
+    setMenu(null)
+    commit(applySlash(id, read(), from))
+  }
+
   function read(): TextState {
     const el = area.current!
     return { value: el.value, start: el.selectionStart, end: el.selectionEnd }
@@ -67,6 +119,24 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     if (event.key === 'Enter') plainEnter.current = !event.shiftKey && !event.altKey
     // 한글 등 입력기 조합 중 키는 건드리지 않는다(spec FR-3).
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (menu && items.length > 0) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        setMenu({ ...menu, active: (menu.active + step + items.length) % items.length })
+        return
+      }
+      if (event.key === 'Enter') {
+        event.preventDefault()
+        choose(items[menu.active].id)
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setMenu(null)
+        return
+      }
+    }
     const mod = IS_MAC ? event.metaKey : event.ctrlKey
     if (mod && !event.altKey && !event.shiftKey) {
       const id = SHORTCUTS[event.code]
@@ -98,6 +168,9 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
     setNotice('')
     onChange(event.target.value)
+    const native = event.nativeEvent as Partial<InputEvent>
+    const composing = native.isComposing === true || native.inputType === 'insertCompositionText'
+    syncMenu(native.data === '/' && (native.inputType?.startsWith('insert') ?? false), composing)
   }
 
   const toolbar = (
@@ -122,7 +195,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   )
 
   return (
-    <div className={className}>
+    <div className={cx(styles.root, className)}>
       <TextField
         ref={area}
         label={label}
@@ -137,12 +210,39 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         value={value}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
+        onBlur={() => setMenu(null)}
+        onSelect={() => syncMenu(false)}
+        // 보조 기술이 강조 항목을 따라가게 한다(textbox 역할은 aria-activedescendant를 지원한다).
+        aria-controls={menuOpen ? menuId : undefined}
+        aria-expanded={menuOpen ? true : undefined}
+        aria-activedescendant={menuOpen ? `${menuId}-${items[menu.active].id}` : undefined}
       />
       {notice ? (
         <p role="status" className={styles.notice}>
           {notice}
         </p>
       ) : null}
+      {menuOpen ? (
+        <ul id={menuId} role="listbox" aria-label={EDITOR_MESSAGES.menu} className={styles.menu} style={{ top: menu.top, left: menu.left }}>
+          {items.map((item, index) => (
+            <li
+              key={item.id}
+              id={`${menuId}-${item.id}`}
+              role="option"
+              aria-selected={index === menu.active}
+              className={styles.option}
+              // 누를 때 입력 칸 포커스가 빠지지 않게 한다(빠지면 onBlur가 메뉴를 닫는다).
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => choose(item.id)}
+            >
+              {item.label}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className={styles.srOnly} aria-live="polite">
+        {menuOpen ? EDITOR_MESSAGES.menuStatus(items[menu.active].label, menu.active, items.length) : ''}
+      </p>
     </div>
   )
 }
