@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import type { ComponentPropsWithRef, InputHTMLAttributes, TextareaHTMLAttributes } from 'react'
+import type { ComponentPropsWithRef, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react'
 import { cx } from './cx.ts'
 import styles from './TextField.module.css'
 
@@ -9,6 +9,8 @@ type BaseProps = {
   hint?: string
   // 오류 문구. 있으면 "오류:"를 붙여 입력 칸 아래에 알리고 aria-invalid로 표시한다.
   error?: string
+  // 라벨과 입력 칸 사이에 둘 요소(예: 서식 버튼 줄, MEG-225)
+  addon?: ReactNode
 }
 type InputTextFieldProps = BaseProps & { multiline?: false } & Omit<ComponentPropsWithRef<'input'>, 'id'>
 type TextAreaTextFieldProps = BaseProps & { multiline: true } & Omit<ComponentPropsWithRef<'textarea'>, 'id'>
@@ -18,7 +20,7 @@ export function TextField(props: InputTextFieldProps | TextAreaTextFieldProps) {
   const id = useId()
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
-  const { label, hint, error, multiline, ...rest } = props
+  const { label, hint, error, multiline, addon, ...rest } = props
   const describedBy = [rest['aria-describedby'], hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined
   // 비활성은 disabled가 아니라 aria-disabled를 권장한다(포커스를 받아 스크린 리더가 존재를 알린다). 이때는 값을 못 바꾸게 readonly도 함께 건다.
   const ariaDisabled = rest['aria-disabled'] === true || rest['aria-disabled'] === 'true'
@@ -34,6 +36,7 @@ export function TextField(props: InputTextFieldProps | TextAreaTextFieldProps) {
       <label htmlFor={id} className={styles.label}>
         {label}
       </label>
+      {addon}
       {multiline ? (
         <textarea {...(rest as TextareaHTMLAttributes<HTMLTextAreaElement>)} {...common} />
       ) : (

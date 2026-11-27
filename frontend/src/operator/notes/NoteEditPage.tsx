@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { isApiError } from '../../api/client.ts'
 import { Button, StateMessage, TextField } from '../../components/index.ts'
 import { operatorPaths } from '../../routes/paths.ts'
+import { MarkdownEditor } from '../editor/MarkdownEditor.tsx'
 import { useOperatorApi } from '../useOperatorApi.ts'
 import { NoteDeleteDialog } from './NoteDeleteDialog.tsx'
 import { BODY_MAX, TITLE_MAX, deleteNote, getNote, saveNote } from './notesApi.ts'
@@ -135,15 +136,15 @@ function NoteForm({ note, onReload }: NoteFormProps) {
     <form className={styles.formCard} onSubmit={handleSubmit}>
       <TextField label="제목" required maxLength={TITLE_MAX} value={title} onChange={(event) => setTitle(event.target.value)} />
       <TextField label="학습일" type="date" required value={studiedOn} onChange={(event) => setStudiedOn(event.target.value)} />
-      <TextField
+      <MarkdownEditor
         label="본문"
-        multiline
         required
         maxLength={BODY_MAX}
-        className={styles.body}
+        previewMode="note"
+        images={note?.images}
         hint={MESSAGES.imageHint}
         value={body}
-        onChange={(event) => setBody(event.target.value)}
+        onChange={setBody}
       />
       {!creating ? <p className={styles.notice}>{MESSAGES.noticeEdit}</p> : null}
       {conflict ? (

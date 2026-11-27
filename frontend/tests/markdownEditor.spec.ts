@@ -1,0 +1,192 @@
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { goInApp } from './inApp.ts'
+
+// MEG-225 운영자 마크다운 편집기. 가짜 API(VITE_API_MOCK=true)의 합성 운영자 계정으로 새 노트 화면에서 시험한다.
+const PASSWORD = 'example-password'
+const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
+
+async function openNewNote(page: Page, width = 1280) {
+  await page.setViewportSize({ width, height: 900 })
+  await page.goto('/login')
+  await page.getByLabel('이메일').fill('operator@example.test')
+  await page.getByLabel('비밀번호').fill(PASSWORD)
+  await page.getByRole('button', { name: '로그인' }).click()
+  await expect(page).toHaveURL(/\/$/)
+  await goInApp(page, '/admin/notes/new')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('새 노트')
+}
+
+const body = (page: Page) => page.getByRole('textbox', { name: '본문' })
+const tool = (page: Page, name: string) => page.getByRole('group', { name: '서식' }).getByRole('button', { name, exact: true })
+
+async function select(page: Page, text: string) {
+  await body(page).evaluate((el: HTMLTextAreaElement, needle) => {
+    const start = el.value.indexOf(needle)
+    el.focus()
+    el.setSelectionRange(start, start + needle.length)
+  }, text)
+}
+
+test('AC-1.1·AC-8.2 굵게 버튼은 선택을 감싸고, 버튼마다 Tab으로 포커스가 간다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).fill('x abc y')
+  await select(page, 'abc')
+  await tool(page, '굵게').click()
+  await expect(body(page)).toHaveValue('x **abc** y')
+  await expect(body(page)).toBeFocused()
+  const names = await page.getByRole('group', { name: '서식' }).getByRole('button').allInnerTexts()
+  expect(names).toHaveLength(12)
+  await tool(page, '제목 1').focus()
+  await page.keyboard.press('Tab')
+  await expect(tool(page, '제목 2')).toBeFocused()
+})
+
+// 키를 누른 뒤 그 keydown의 기본 동작이 막혔는지 본다. 헤드리스 브라우저는 주소창으로 포커스를 옮기지 않으므로
+// 화면 결과가 아니라 defaultPrevented로 판정한다. 실제 주소창 동작은 Phase 6 수동 확인이 맡는다.
+async function preventedOn(page: Page, key: string, run: () => Promise<void>): Promise<boolean> {
+  await page.evaluate((k) => {
+    const w = window as unknown as { __prevented?: boolean }
+    w.__prevented = undefined
+    // 수정 키(Control·Meta)의 keydown이 먼저 오므로 once를 쓰지 않고, 찾는 키를 본 뒤에 직접 뗀다.
+    const listener = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== k) return
+      w.__prevented = event.defaultPrevented
+      document.removeEventListener('keydown', listener)
+    }
+    document.addEventListener('keydown', listener)
+  }, key)
+  await run()
+  return page.evaluate(() => (window as unknown as { __prevented?: boolean }).__prevented === true)
+}
+
+test('AC-2.1·AC-2.2 단축키는 버튼과 같은 결과다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).fill('abc')
+  await select(page, 'abc')
+  await page.keyboard.press(`${MOD}+b`)
+  await expect(body(page)).toHaveValue('**abc**')
+  await select(page, 'abc')
+  await page.keyboard.press(`${MOD}+i`)
+  await expect(body(page)).toHaveValue('***abc***')
+  await select(page, 'abc')
+  await page.keyboard.press(`${MOD}+i`)
+  await select(page, 'abc')
+  await page.keyboard.press(`${MOD}+k`)
+  await expect(body(page)).toHaveValue('**[abc](주소)**')
+  await select(page, '주소')
+  await page.keyboard.press(`${MOD}+e`)
+  await expect(body(page)).toHaveValue('**[abc](`주소`)**')
+  await expect(body(page)).toBeFocused()
+})
+
+test('AC-2.3·AC-2.4 입력 칸 안에서만 Ctrl+E·Ctrl+K 기본 동작을 막는다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).fill('abc')
+  await body(page).focus()
+  expect(await preventedOn(page, 'k', () => page.keyboard.press(`${MOD}+k`))).toBe(true)
+  expect(await preventedOn(page, 'e', () => page.keyboard.press(`${MOD}+e`))).toBe(true)
+  const title = page.getByRole('textbox', { name: '제목' })
+  await title.fill('제목')
+  await title.focus()
+  expect(await preventedOn(page, 'b', () => page.keyboard.press(`${MOD}+b`))).toBe(false)
+  expect(await preventedOn(page, 'k', () => page.keyboard.press(`${MOD}+k`))).toBe(false)
+  await expect(title).toHaveValue('제목')
+})
+
+test('AC-3.1·AC-3.4·AC-5.3 목록 이어쓰기와 되돌리기', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).click()
+  await page.keyboard.type('- 사과')
+  await page.keyboard.press('Enter')
+  await expect(body(page)).toHaveValue('- 사과\n- ')
+  await page.keyboard.press(`${MOD}+z`)
+  await expect(body(page)).toHaveValue('- 사과')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await expect(body(page)).toHaveValue('- 사과\n')
+})
+
+// AC-3.5(2026-11-27 개정): 이어쓰기는 브라우저가 실제로 줄바꿈을 넣을 때(beforeinput insertLineBreak)만 한다.
+// 조합을 확정만 하는 Enter(macOS 등)는 줄바꿈 입력이 없어 이어쓰지 않는다. 실제 한글 입력기 확인은 Phase 6 수동 항목이다.
+test('AC-3.5 줄바꿈 입력이 없는 조합 확정 Enter는 목록을 이어쓰지 않는다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).fill('- 사')
+  await body(page).evaluate((el: HTMLTextAreaElement) => {
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+    el.dispatchEvent(new CompositionEvent('compositionend', { data: '사', bubbles: true }))
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true }))
+  })
+  await expect(body(page)).toHaveValue('- 사')
+})
+
+test('AC-3.5 조합 중 줄바꿈 입력(Windows 동작)이면 목록을 이어쓴다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).fill('- 사과')
+  await body(page).evaluate((el: HTMLTextAreaElement) => {
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+    el.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertLineBreak', bubbles: true, cancelable: true }))
+  })
+  await expect(body(page)).toHaveValue('- 사과\n- ')
+})
+
+test('AC-5.1·AC-5.2 명령 하나와 직접 친 글자를 차례로 되돌린다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).click()
+  await page.keyboard.type('abc')
+  await select(page, 'abc')
+  await tool(page, '굵게').click()
+  await expect(body(page)).toHaveValue('**abc**')
+  await page.keyboard.press(`${MOD}+z`)
+  await expect(body(page)).toHaveValue('abc')
+  await page.keyboard.press(`${MOD}+z`)
+  // 직접 친 글자는 브라우저 기본 단위로 지워진다(시험 입력은 한 글자씩이라 Chrome은 한 글자씩 되돌린다).
+  const value = await body(page).inputValue()
+  expect(value.length).toBeLessThan(3)
+  expect('abc'.startsWith(value)).toBe(true)
+})
+
+test('Error Scenario 되돌리기 방식이 실패하면 같은 결과를 값 직접 변경으로 넣는다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).fill('abc')
+  await page.evaluate(() => { document.execCommand = () => false })
+  await select(page, 'abc')
+  await tool(page, '굵게').click()
+  await expect(body(page)).toHaveValue('**abc**')
+})
+
+test('AC-7.2 본문이 비면 지금과 같이 저장되지 않는다', async ({ page }) => {
+  await openNewNote(page)
+  await page.getByRole('textbox', { name: '제목' }).fill('합성 제목')
+  await page.getByLabel('학습일').fill('2026-11-27')
+  const invalid = body(page).evaluate((el: HTMLTextAreaElement) => new Promise<boolean>((resolve) => {
+    el.addEventListener('invalid', () => resolve(true), { once: true })
+    setTimeout(() => resolve(false), 2_000)
+  }))
+  await page.getByRole('button', { name: '저장' }).click()
+  // 저장을 눌렀을 때 본문 칸에서 필수 입력 검사가 실제로 일어나고, 화면을 떠나지 않는다.
+  expect(await invalid).toBe(true)
+  await expect(page).toHaveURL(/\/admin\/notes\/new$/)
+  await expect(page.getByText('노트를 저장했어요.')).toHaveCount(0)
+})
+
+test('AC-7.5 최대 글자 수를 넘는 명령은 원문을 바꾸지 않고 안내한다', async ({ page }) => {
+  await openNewNote(page)
+  const full = 'a'.repeat(200_000 - 2)
+  await body(page).fill(full)
+  await body(page).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 1))
+  await tool(page, '굵게').click()
+  await expect(page.getByText('최대 200,000자를 넘어서 이 서식을 넣지 못했어요.')).toBeVisible()
+  expect(await body(page).inputValue()).toBe(full)
+})
+
+test('AC-8.1 입력 칸에서 Tab을 누르면 다음 요소로 나간다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).fill('abc')
+  await body(page).focus()
+  await page.keyboard.press('Tab')
+  await expect(body(page)).not.toBeFocused()
+  await expect(body(page)).toHaveValue('abc')
+})

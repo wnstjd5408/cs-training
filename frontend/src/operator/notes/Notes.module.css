@@ -139,16 +139,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  max-width: 760px;
+  /* 편집기 화면은 본문 영역 전체 폭을 쓴다(MEG-225 디자인 결정 3, 예전 760px 제한 해제) */
   padding: var(--space-6);
   background: var(--surface-200);
   border: 1px solid var(--surface-300);
   border-radius: var(--radius-lg);
-}
-
-.body {
-  min-height: 200px;
-  resize: vertical;
 }
 
 .notice {
