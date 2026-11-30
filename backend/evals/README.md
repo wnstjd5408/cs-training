@@ -3,6 +3,7 @@
 현재 내부 위키 설명 프롬프트와 무과금 요청 준비는 [WIKI_V044.md](WIKI_V044.md)를 사용한다.
 기존 live 실행기는 과거 계약 재현용으로 유지한다.
 CS Agent 위키 검색의 무과금 검색 평가(WRAG-DEV, E1~E6)는 [WIKI_RETRIEVAL.md](WIKI_RETRIEVAL.md)를 사용한다.
+CS Agent 노트 검색 사전 측정(NRAG-DEV, 키워드·의미·RRF 비교, MEG-306)은 [NOTE_RETRIEVAL.md](NOTE_RETRIEVAL.md)를 사용한다. `embed` 명령만 AWS를 부르며 실행마다 승인이 필요하다.
 
 ## 사람 채점 집계
 

@@ -1,0 +1,105 @@
+# NRAG-DEV 노트 검색 사전 측정 (MEG-306 1.5단계)
+
+CS Agent 노트 검색에 의미 검색을 더할 가치가 있는지, Knowledge Base 인프라를 만들기 전에 잰다. 고정한 공개 노트 스냅숏에서 세 가지 순위를 나란히 비교한다.
+
+| 줄 | 방식 |
+| --- | --- |
+| `keyword` | 지금 앱 검색 `note-keyword-v1`(`app.agent_note_search`). 앱 코드를 그대로 쓴다 |
+| `semantic` | Titan Text Embeddings V2 벡터의 코사인 유사도. KB를 거치지 않는다 |
+| `hybrid` | 두 줄의 상위 20을 RRF(k=60)로 합친 결과 |
+
+결과는 언제나 `MEASURED`·`NOT_JUDGED`다. **수치가 좋다는 것이 KB 인프라로 가도 된다는 뜻은 아니다.** 판단 관문(기술 검토 3.1절)은 사람이 검사 분할로 판단한다. HOLD 자료는 쓰지 않는다.
+
+## 실행 (backend에서 PowerShell)
+
+```powershell
+uv run python -m evals.note_retrieval validate --snapshot C:/private/nrag/snapshot.json --cases C:/private/nrag/cases.jsonl
+uv run python -m evals.note_retrieval embed --snapshot C:/private/nrag/snapshot.json --cases C:/private/nrag/cases.jsonl --store C:/private/nrag/store --dry-run
+uv run python -m evals.note_retrieval embed --snapshot C:/private/nrag/snapshot.json --cases C:/private/nrag/cases.jsonl --store C:/private/nrag/store --approval C:/private/nrag/approval-R1.json --run-id R1 --profile meg
+uv run python -m evals.note_retrieval run --snapshot C:/private/nrag/snapshot.json --cases C:/private/nrag/cases.jsonl --store C:/private/nrag/store --output C:/private/nrag/result-R1.json --threshold 0.3 --threshold 0.4
+uv run pytest tests/test_eval_note_retrieval.py -q
+```
+
+- `validate`: 형식과 스냅숏 대조만 한다. 검수 완료나 품질 판단이 아니다.
+- `embed --dry-run`: 부를 횟수, 최악 비용, identity 해시를 출력한다. **AWS를 부르지 않는다.** 이 출력으로 승인을 요청한다.
+- `embed`: **AWS를 부르는 유일한 명령이다.** 아래 승인 절차를 거친 뒤에만 돈다.
+- `run`: 네트워크 없이 저장된 벡터로 잰다. `--threshold`(의미 점수 기준)를 여러 번 주면 기준값마다 결과를 낸다. 기준이 없으면 의미 검색은 관계없는 질문에도 문단을 돌려준다.
+- 종료 코드: 성공 0, 자료·파일·호출 오류 1, 인자 오류 2. 오류는 행 번호와 고정 코드만 출력한다. 질문·노트 원문은 출력하지 않는다.
+- 스냅숏·사례·벡터 저장소·결과는 Git 작업 폴더 밖에 둔다. `curated` 자료가 Git 안에 있거나 출력·저장소 경로가 Git 안이면 거부한다. 결과 파일은 덮어쓰지 않는다.
+
+## 승인 절차 (거버넌스 8절, 8.1 예외 2026-11-30)
+
+1. `embed --dry-run`으로 `identity_sha256`, `calls`, `reserved_cost_usd`를 얻는다.
+2. MEG-306 댓글로 `run_id`, 최대 호출 수, 비용 상한을 적고 사람의 승인을 받는다.
+3. 승인 파일을 저장소 밖에 만든다.
+
+```json
+{"format": "nrag-embed-approval-v1", "run_id": "R1", "identity_sha256": "<dry-run 값>",
+ "max_calls": 1000, "max_cost_usd": "0.05", "approved_by": "<승인자>", "approved_at": "<일시>",
+ "approval_ref": "<MEG-306 댓글 링크>"}
+```
+
+4. `embed`를 실행한 뒤, 실행 기록 `store/runs/<run_id>.json`의 호출 수·토큰·추정 비용을 같은 MEG-306 댓글 스레드에 남긴다.
+
+`embed`가 지키는 것:
+
+- 승인 파일의 `run_id`와 `identity_sha256`이 맞아야 한다. 스냅숏·사례·모델 설정·단가 버전 중 하나라도 바뀌면 identity가 달라져 이전 승인으로 돌지 않는다.
+- 회당 상한은 호출 1,000회, USD 0.05다. 승인 파일 값은 이보다 클 수 없다.
+- 부르기 전에 최악 비용을 예약한다. 입력의 UTF-8 바이트 수를 토큰 수 상한으로 본다(토크나이저 추정이 아니다). 예약액이 승인 상한을 넘으면 한 번도 부르지 않는다.
+- 자동 재시도가 없다(botocore `total_max_attempts` 1). 첫 오류에서 멈추고 오류 코드만 남긴다.
+- 초당 5건 이하로 보낸다.
+- 같은 `run_id`는 한 번만 쓸 수 있다(`runs/<run_id>.started`). 중간에 멈춘 실행은 사람이 확인한 뒤 새 `run_id`와 새 승인으로 다시 돌린다. 이미 저장된 벡터는 다시 부르지 않는다.
+- 비용은 응답의 `inputTextTokenCount`와 단가 버전으로 계산한 추정이며 AWS 청구 확정액이 아니다.
+
+## 임베딩 설정
+
+| 항목 | 값 |
+| --- | --- |
+| 모델 | `amazon.titan-embed-text-v2:0`, 리전 `ap-northeast-2`(서울) |
+| 요청 본문 | `{"inputText", "dimensions": 1024, "normalize": true}`. 필드 이름은 AWS 문서 "Amazon Titan Embeddings" 요청 형식(2026-11-30 확인) |
+| 문단 입력 | `제목\n절 이름\n\n문단 원문`(PRD 5.2, KB 파일 본문과 같은 모양) |
+| 질의 입력 | `질문\n주제 이름`(PRD 5.4). 선택 문맥은 넣지 않는다 |
+| 단가 | 서울 USD 0.0000246/1K 입력 토큰(MEG-306 Price List API 조회, 2026-11-27). 바뀌면 `PRICE_VERSION`을 올린다 |
+| 캐시 | `store/vectors.jsonl`. 키는 모델 설정과 입력 글의 SHA-256이다. 입력 글은 저장하지 않는다 |
+
+## 스냅숏 `nrag-snapshot-v1`
+
+`{"format": "nrag-snapshot-v1", "provenance": "synthetic"|"curated", "notes": [행...]}`. 행은 `SupabaseClient.list_published_note_bodies` 응답과 같은 모양이다: `id`, `revision`, `title`, `body_markdown`. 공개 노트(`is_published = true`)만 넣는다. 문단은 앱과 같은 `note_chunks`(`note-chunks-v1`)로 나누고, 제목이 빈 노트는 앱처럼 뺀다.
+
+## 사례 `nrag-dev-v1` (JSONL)
+
+줄마다 객체 하나. 모든 필드가 필수이고 알 수 없는 필드·중복 키·NaN은 실패한다.
+
+| 필드 | 형식/의미 |
+| --- | --- |
+| case_id | 고유 ID. 영문/숫자로 시작, 이후 영문/숫자/._-, 최대 100자 |
+| provenance | synthetic / curated |
+| author, reviewer, review_status | 작성자, 검수자, draft / approved(approved는 reviewer 필수) |
+| text | 질문(최대 1,000자) |
+| topic_label | 대화 주제(빈 문자열 가능). 키워드 검색의 문맥 낱말과 의미 검색 질의에 쓴다 |
+| type | A 바꿔 말한 질문 / B 다른 노트에 답 / C 같은 노트 다른 절 / D 정확한 용어 / E 한영 혼용 / F 근거가 없어야 하는 질문 / prototype(DEV 07·17·05·09 원형) |
+| split | tune(점수 기준 고르기) / check(관문 판단) |
+| gold | 정답 문단 `[{"note_id", "section", "text_sha256"}]`. 해시는 `note_chunks`로 나눈 문단 원문의 SHA-256. F는 빈 목록, 나머지는 하나 이상 |
+| origin_ref | prototype이면 원 사례 표시(예: CSA-DEV 턴 번호), 나머지는 null |
+
+정답 문단 기준: 그 문단만 읽어도 질문의 핵심 답(정의나 조건 한 문장)을 말할 수 있어야 한다. 낱말만 겹치는 문단은 정답이 아니다. 노트 본문이 바뀌면 해시가 달라지므로 사례를 다시 검수한다.
+
+## 지표 (k = 5)
+
+| 지표 | 분모 | 판정 |
+| --- | --- | --- |
+| `recall_at_5` | F가 아닌 사례 | 정답 문단이 하나라도 상위 5 안에 있다 |
+| `mrr_at_5` | F가 아닌 사례 | 첫 정답 문단 순위의 역수 평균. 상위 5 밖이면 0 |
+| `f_zero_returned` | F 사례 | 결과가 0개다 |
+| `recall_at_5_by_type` | 유형마다 | 위 Recall을 유형별로 |
+| `prototype_ranks` | prototype 사례 | 사례별 첫 정답 순위(없으면 null) |
+
+모든 비율은 분자·분모를 함께 낸다. 지표는 전체(`all`), `tune`, `check`로 따로 낸다. 작은 개발 셋의 결과로 목표 달성을 말하지 않는다.
+
+`keyword` 줄은 앱의 `search_notes`와 같은 점수 함수로 상위 20까지 만들고, 상위 5가 `search_notes` 결과와 같은지 매번 확인한다. 다르면 `run: keyword_ranking_drift`로 멈춘다(앱 검색이 바뀌었다는 뜻이다).
+
+## 결과 `nrag-retrieval-eval-v1`
+
+- `identity`: 스냅숏(노트 수, 문단 수, 해시), 사례 셋(개수, 해시, 유형·분할·검수 상태 개수), 임베딩 설정, `chunk_rule_version`, 키워드 검색 버전, k, RRF k, 후보 수, 문맥 가중치, 사용한 벡터 키 해시.
+- `results`: 점수 기준값마다 지표(`all`·`tune`·`check` × 세 줄)와 사례별 상위 5(순위, note_id, 원문 해시). 의미 줄은 점수도 남긴다.
+- 질문·노트 원문·절 이름은 넣지 않는다.
