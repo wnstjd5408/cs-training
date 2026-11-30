@@ -19,8 +19,10 @@ const noop = () => {}
 const PreviewBody = memo(NoteBody)
 
 // 1만 자 이하는 바로(뒤로 미뤄) 갱신하고, 넘으면 입력을 멈춘 뒤 갱신한다.
+// 짧은 본문일 때도 late를 따라 맞춰 둔다. 그러지 않으면 1만 자를 다시 넘는 순간 예전 본문이 잠깐 보인다.
 function usePreviewBody(body: string): string {
   const [late, setLate] = useState(body)
+  if (body.length <= LARGE_BODY && late !== body) setLate(body)
   useEffect(() => {
     if (body.length <= LARGE_BODY) return
     const timer = window.setTimeout(() => setLate(body), LARGE_DELAY_MS)
@@ -52,13 +54,15 @@ class PreviewBoundary extends Component<BoundaryProps, BoundaryState> {
 
 export function Preview({ body, mode, images }: { body: string; mode: 'note' | 'compact'; images: NoteReadResponse['images'] }) {
   const shown = usePreviewBody(body)
-  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set())
+  // 깨진 그림 표시는 이미지 주소 묶음이 바뀌면(서명 URL 갱신) 다시 시도하도록 비운다.
+  const [broken, setBroken] = useState<{ images: NoteReadResponse['images']; tokens: ReadonlySet<string> }>(() => ({ images, tokens: new Set() }))
+  if (broken.images !== images) setBroken({ images, tokens: new Set() })
   const onImageError = useCallback((token: string) => {
-    setBroken((prev) => (prev.has(token) ? prev : new Set(prev).add(token)))
+    setBroken((prev) => (prev.tokens.has(token) ? prev : { images: prev.images, tokens: new Set(prev.tokens).add(token) }))
   }, [])
   return (
     <PreviewBoundary resetKey={shown}>
-      <PreviewBody body={shown} spans={NO_SPANS} images={images} brokenImages={broken} onTerm={noop} onImageError={onImageError} compact={mode === 'compact'} />
+      <PreviewBody body={shown} spans={NO_SPANS} images={images} brokenImages={broken.tokens}onTerm={noop} onImageError={onImageError} compact={mode === 'compact'} />
     </PreviewBoundary>
   )
 }

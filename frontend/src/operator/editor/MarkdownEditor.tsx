@@ -15,7 +15,7 @@ import { COMMANDS, applySlash, continueList, filterCommands, runCommand, slashQu
 import type { CommandId, TextState } from './textCommands.ts'
 import styles from './MarkdownEditor.module.css'
 
-// 화면 문구. 디자인 승인본으로 바꾼다(문구 미정, 임시 문구. 확정되면 이 한 곳만 고친다).
+// 화면 문구. 캔버스 승인본 문구다(2026-11-27 디자인 결정 5, 바꿀 때는 이 한 곳만 고친다).
 // 컴포넌트 파일이라 내보내지 않는다(oxlint only-export-components).
 const EDITOR_MESSAGES = {
   toolbar: '서식',
@@ -66,6 +66,11 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   const menuId = useId()
   const items = menu ? filterCommands(menu.query) : []
   const menuOpen = menu !== null && items.length > 0
+  // DOM 이벤트(beforeinput)에서 최신 메뉴를 읽으려고 둔다. 조합 확정 직후에는 state가 아직 반영되지 않았을 수 있다.
+  const menuRef = useRef<Menu | null>(null)
+  useEffect(() => {
+    menuRef.current = menuOpen ? menu : null
+  })
 
   // 입력이 바뀔 때 메뉴를 맞춘다. opening은 방금 `/`를 친 경우다. 메뉴가 닫힌 뒤에는 새 `/` 전까지 다시 열지 않는다.
   // composing은 한글 등을 조합하는 중이다. 조합 중에는 'ㅍ'처럼 자모만 있어 맞는 이름이 없으므로 닫지 않고,
@@ -114,11 +119,16 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     return { value: el.value, start: el.selectionStart, end: el.selectionEnd }
   }
 
+  // 결과가 최대 글자 수를 넘고 원문보다 길어지는지. 이미 넘은 원문을 줄이는 명령(서식 풀기 등)은 막지 않는다.
+  function tooLong(next: TextState): boolean {
+    return next.value.length > maxLength && next.value.length > (area.current?.value.length ?? 0)
+  }
+
   // 명령 결과를 넣는다. 최대 글자 수를 넘으면 원문을 바꾸지 않고 안내한다(spec FR-6).
   function commit(next: TextState) {
     const el = area.current
     if (!el || readOnly) return
-    if (next.value.length > maxLength) {
+    if (tooLong(next)) {
       setNotice(EDITOR_MESSAGES.tooLong(maxLength))
       return
     }
@@ -130,8 +140,10 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   const plainEnter = useRef(true)
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === 'Enter') plainEnter.current = !event.shiftKey && !event.altKey
-    // 한글 등 입력기 조합 중 키는 건드리지 않는다(spec FR-3).
+    // 조합 중 Enter는 key가 'Process'로 온다(Windows Chrome). 키 위치(code)로도 판정한다.
+    const enter = event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter'
+    if (enter) plainEnter.current = !event.shiftKey && !event.altKey
+    // 한글 등 입력기 조합 중 키는 건드리지 않는다(spec FR-3). 조합을 확정하며 줄바꿈하는 Enter는 beforeinput이 맡는다.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (menu && items.length > 0) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -140,7 +152,8 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         setMenu({ ...menu, active: (menu.active + step + items.length) % items.length })
         return
       }
-      if (event.key === 'Enter') {
+      // Shift·Alt+Enter는 메뉴를 고르지 않고 일반 줄바꿈으로 둔다.
+      if (event.key === 'Enter' && plainEnter.current) {
         event.preventDefault()
         choose(items[menu.active].id)
         return
@@ -169,8 +182,23 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     if (!el) return
     function onBeforeInput(event: InputEvent) {
       if (event.inputType !== 'insertLineBreak' || event.isComposing || !plainEnter.current) return
+      // Windows 한글 입력기는 `/표`를 조합 중 Enter로 확정하면서 줄바꿈도 넣는다. keydown은 조합 중(229)이라 메뉴를 고르지 못하므로
+      // 여기서 줄바꿈 대신 강조 항목을 고른다. 확정된 글자로 다시 좁혀 고른다(조합 중 목록과 다를 수 있다).
+      const open = menuRef.current
+      const found = open ? slashQuery(read()) : null
+      const matches = found ? filterCommands(found.query) : []
+      if (open && found && matches.length > 0) {
+        event.preventDefault()
+        const pick = matches[open.query === found.query ? Math.min(open.active, matches.length - 1) : 0].id
+        queueMicrotask(() => {
+          setMenu(null)
+          commit(applySlash(pick, read(), found.from))
+        })
+        return
+      }
       const next = continueList(read())
-      if (!next) return
+      // 이어쓰면 한도를 넘을 때는 브라우저의 일반 줄바꿈에 맡긴다(입력 칸의 maxLength가 막는다).
+      if (!next || tooLong(next)) return
       event.preventDefault()
       // 진행 중인 편집 이벤트 안에서 다른 편집 명령을 부르지 않으려고 바로 뒤로 미룬다.
       queueMicrotask(() => commit(next))
@@ -210,7 +238,13 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
 
   // 입력 칸은 숨겨도 DOM에 그대로 두어 되돌리기 기록이 사라지지 않게 한다.
   const editPane = (
-    <div id={`${paneId}-edit`} role={wide ? undefined : 'tabpanel'} className={styles.pane} hidden={!wide && tab === 'preview'}>
+    <div
+      id={`${paneId}-edit`}
+      role={wide ? undefined : 'tabpanel'}
+      aria-labelledby={wide ? undefined : `${paneId}-tab-edit`}
+      className={styles.pane}
+      hidden={!wide && tab === 'preview'}
+    >
       <TextField
         ref={area}
         label={label}
@@ -230,8 +264,8 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         // 좁은 화면에서 미리보기 탭일 때 필수 입력 검사가 입력 칸을 찾을 수 있게 먼저 편집 탭으로 돌린다.
         onInvalid={() => flushSync(() => setTab('edit'))}
         // 보조 기술이 강조 항목을 따라가게 한다(textbox 역할은 aria-activedescendant를 지원한다).
+        // aria-expanded는 textbox 역할에 쓸 수 없어 넣지 않는다(aria-allowed-attr).
         aria-controls={menuOpen ? menuId : undefined}
-        aria-expanded={menuOpen ? true : undefined}
         aria-activedescendant={menuOpen ? `${menuId}-${items[menu.active].id}` : undefined}
       />
       {notice ? (
@@ -263,17 +297,30 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     </div>
   )
 
+  // 탭 사이는 좌우 방향키로 옮긴다(ARIA 탭 패턴, 고른 탭만 Tab 키로 들어온다).
+  function handleTabKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return
+    event.preventDefault()
+    const next = event.key === 'Home' ? 'edit' : event.key === 'End' ? 'preview' : tab === 'edit' ? 'preview' : 'edit'
+    setTab(next)
+    document.getElementById(`${paneId}-tab-${next}`)?.focus()
+  }
+
+  const previewHidden = !wide && tab === 'edit'
+
   return (
     <div className={cx(styles.root, wide && styles.wide, className)}>
       {!wide ? (
-        <div role="tablist" aria-label={EDITOR_MESSAGES.tabs} className={styles.tabs}>
+        <div role="tablist" aria-label={EDITOR_MESSAGES.tabs} className={styles.tabs} onKeyDown={handleTabKey}>
           {(['edit', 'preview'] as const).map((name) => (
             <button
               key={name}
+              id={`${paneId}-tab-${name}`}
               type="button"
               role="tab"
               aria-selected={tab === name}
               aria-controls={`${paneId}-${name}`}
+              tabIndex={tab === name ? 0 : -1}
               className={styles.tab}
               onClick={() => setTab(name)}
             >
@@ -285,8 +332,15 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       <div className={styles.panes}>
         {editPane}
         {/* 좁은 화면에서는 탭 패널이지만, 시험과 보조 기술이 같은 이름으로 찾도록 region 이름(aria-label)은 늘 둔다. */}
-        <section id={`${paneId}-preview`} aria-label={EDITOR_MESSAGES.preview} className={cx(styles.pane, styles.preview)} hidden={!wide && tab === 'edit'}>
-          <Preview body={value} mode={previewMode} images={images} />
+        <section
+          id={`${paneId}-preview`}
+          role={wide ? undefined : 'tabpanel'}
+          aria-label={EDITOR_MESSAGES.preview}
+          className={cx(styles.pane, styles.preview)}
+          hidden={previewHidden}
+        >
+          {/* 좁은 화면의 편집 탭에서는 보이지 않는 미리보기를 그리지 않는다(키마다 본문 전체를 다시 해석하지 않게). */}
+          {previewHidden ? null : <Preview body={value} mode={previewMode} images={images} />}
         </section>
       </div>
     </div>

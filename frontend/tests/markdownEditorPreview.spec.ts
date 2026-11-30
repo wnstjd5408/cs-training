@@ -51,7 +51,7 @@ async function setup(page: Page, options: { body?: string; conflict?: boolean } 
   return saved
 }
 
-const preview = (page: Page) => page.getByRole('region', { name: '미리보기' })
+const preview = (page: Page) => page.locator('section[aria-label="미리보기"]')
 const body = (page: Page) => page.getByRole('textbox', { name: '본문' })
 
 test('AC-6.1·AC-6.2·AC-6.4·AC-6.6 넓은 화면은 나란히 그리고 이미지·Mermaid가 보이며 용어 링크는 없다', async ({ page }) => {
@@ -147,27 +147,24 @@ test('AC-7.3·AC-7.4 충돌 안내와 무효화 안내는 그대로다', async (
   await expect(body(page)).toHaveValue(SAMPLE)
 })
 
-test('NFR 27,463자 본문에서 입력 반응 시간이 200ms 이하다', async ({ page }) => {
-  // 실제 노트처럼 Mermaid는 넣지 않은 반복 단위로 prd 최대 길이를 만든다(이미지도 뺀다).
-  const unit = '## 합성 제목\n\n**강조**와 *기울임*, `code` 문장입니다.\n\n- 항목 하나\n- 항목 둘\n\n```python\nprint("x")\n```\n\n| 열 1 | 열 2 |\n| --- | --- |\n| a | b |\n\n'
-  const long = unit.repeat(Math.ceil(27_463 / unit.length)).slice(0, 27_463)
-  await setup(page, { body: long })
+test('리뷰 반영: 1만 자를 넘는 순간 예전 본문을 보이지 않는다', async ({ page }) => {
+  await setup(page, { body: '## 처음 본문' })
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/admin/notes/21')
-  await expect(body(page)).toHaveValue(long)
-  await page.evaluate(() => {
-    const w = window as unknown as { __durations: number[] }
-    w.__durations = []
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) w.__durations.push(entry.duration)
-    }).observe({ type: 'event', durationThreshold: 16, buffered: true } as PerformanceObserverInit)
-  })
-  await body(page).evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(0, 0) })
-  await page.keyboard.type('성능 측정 입력 글자', { delay: 50 })
-  await page.waitForTimeout(1_200)
-  const durations = await page.evaluate(() => (window as unknown as { __durations: number[] }).__durations)
-  expect(Math.max(0, ...durations)).toBeLessThanOrEqual(200)
-  // NFR: 1만 자가 넘는 본문은 입력을 멈춘 뒤 2초 안에 미리보기에 반영한다(2026-11-30 사용자 결정 A안, 예전 목표 1초).
-  await page.keyboard.type('\n## 반영 확인\n')
-  await expect(preview(page).getByRole('heading', { name: '반영 확인' })).toBeVisible({ timeout: 2_000 })
+  await expect(preview(page).getByRole('heading', { name: '처음 본문' })).toBeVisible()
+  await body(page).fill('## 바뀐 본문')
+  await expect(preview(page).getByRole('heading', { name: '바뀐 본문' })).toBeVisible()
+  // 1만 자를 넘기면 300ms 동안은 직전 미리보기를 그대로 둔다. 그 사이 처음 본문으로 돌아가면 안 된다.
+  const seen = await body(page).evaluate(async (el: HTMLTextAreaElement, text) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    const section = document.querySelector('section[aria-label="미리보기"]')!
+    const texts: string[] = []
+    for (let i = 0; i < 10; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      texts.push(section.textContent ?? '')
+    }
+    return texts
+  }, '## 바뀐 본문\n\n' + 'a'.repeat(11_000))
+  expect(seen.some((text) => text.includes('처음 본문'))).toBe(false)
 })

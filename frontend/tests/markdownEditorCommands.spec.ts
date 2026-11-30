@@ -162,3 +162,29 @@ test('toEdit는 바뀐 가운데 부분만 넣는 편집 하나로 만든다', (
   const emoji = toEdit('😀a', { value: '😀ba', start: 3, end: 3 })
   expect(emoji.from).toBe(2)
 })
+test('리뷰 반영: 선택 앞뒤 공백은 기호 밖에 두고, 공백이 붙은 선택도 풀 수 있다', () => {
+  // Windows에서 단어를 더블클릭하면 뒤 공백까지 고른다.
+  expect(runCommand('bold', at('a [word ]here')).value).toBe('a **word** here')
+  expect(runCommand('italic', at('a[ word ]b')).value).toBe('a *word* b')
+  expect(runCommand('bold', at('a [**word** ]here')).value).toBe('a word here')
+  expect(runCommand('code', at('[  ]')).value).toBe('`  `')
+})
+
+test('리뷰 반영: 코드 블록이 든 선택은 더 긴 울타리로 감싼다', () => {
+  const next = runCommand('codeBlock', at('[설명\n```js\nx\n```\n끝]'))
+  expect(next.value).toBe('````\n설명\n```js\nx\n```\n끝\n````')
+  expect(next.start).toBe(4)
+})
+
+test('리뷰 반영: 줄 명령은 빈 줄을 건너뛰고, 목록 종류는 기호를 바꾼다', () => {
+  expect(runCommand('bullet', at('[a\n\nb]')).value).toBe('- a\n\n- b')
+  expect(runCommand('ordered', at('[a\n\nb]')).value).toBe('1. a\n\n2. b')
+  expect(runCommand('bullet', at('[1. a\n2. b]')).value).toBe('- a\n- b')
+  expect(runCommand('ordered', at('[- a\n- b]')).value).toBe('1. a\n2. b')
+  expect(runCommand('bullet', at('[- a\n\n- b]')).value).toBe('a\n\nb')
+})
+
+test('리뷰 반영: 들여쓴 줄을 제목으로 바꾸면 앞 공백을 지운다', () => {
+  expect(applySlash('h2', at('  /|'), 2).value).toBe('## ')
+  expect(runCommand('h1', at('   제목|')).value).toBe('# 제목')
+})

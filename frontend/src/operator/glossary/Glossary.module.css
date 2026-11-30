@@ -104,9 +104,6 @@
   font-weight: 700;
 }
 
-.description {
-  /* 설명 칸의 높이·크기 조절은 MarkdownEditor 입력 칸이 맡는다(MEG-225). 편집기 바깥 틀의 자리로만 남긴다. */
-}
 
 .imageField {
   display: flex;

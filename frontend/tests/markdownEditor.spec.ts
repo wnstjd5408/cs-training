@@ -299,6 +299,8 @@ test('입력 칸 밖을 누르면 메뉴를 닫고 글자는 남긴다', async (
 })
 
 test('AC-6.5·AC-7.6 사전 설명에도 같은 편집기가 있고 미리보기는 간결한 모양이다', async ({ page }) => {
+  // 원문과 미리보기를 나란히 보는 폭(사전 설명 기준 1280px 이상). 좁은 화면의 편집 탭에서는 미리보기를 그리지 않는다.
+  await page.setViewportSize({ width: 1400, height: 900 })
   await openNewNote(page)
   await goInApp(page, '/admin/glossary/new')
   const description = page.getByRole('textbox', { name: '설명' })
@@ -308,7 +310,7 @@ test('AC-6.5·AC-7.6 사전 설명에도 같은 편집기가 있고 미리보기
   await description.evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(0, 3) })
   await page.keyboard.press(`${MOD}+b`)
   await expect(description).toHaveValue('**abc**')
-  const preview = page.getByRole('region', { name: '미리보기' })
+  const preview = page.locator('section[aria-label="미리보기"]')
   await expect(preview.locator('strong')).toHaveText('abc')
   await expect(preview.locator('[data-note-body]')).toHaveCount(0)
   await description.press('End')
@@ -329,4 +331,75 @@ test('AC-7.6 사전 설명에 서식 버튼·단축키가 있다', async ({ page
   await page.keyboard.press(`${MOD}+b`)
   await expect(description).toHaveValue('**abc**')
   await expect(description).toBeFocused()
+})
+
+// 코드 리뷰 반영(2026-11-30)
+test('리뷰 반영: 조합을 확정하며 줄바꿈하는 Enter(Windows 한글)도 메뉴 항목을 고른다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).click()
+  await page.keyboard.type('/표')
+  await expect(menu(page).getByRole('option')).toHaveText(['표'])
+  // Windows 입력기는 keydown이 조합 중(229)이라 넘어가고, 확정 뒤 줄바꿈 입력(beforeinput insertLineBreak)만 온다. 그 이벤트를 그대로 보낸다.
+  const prevented = await body(page).evaluate((el: HTMLTextAreaElement) => {
+    const event = new InputEvent('beforeinput', { inputType: 'insertLineBreak', cancelable: true, bubbles: true })
+    el.dispatchEvent(event)
+    return event.defaultPrevented
+  })
+  expect(prevented).toBe(true)
+  await expect(body(page)).toHaveValue('| 열 1 | 열 2 |\n| --- | --- |\n|  |  |')
+  await expect(menu(page)).toHaveCount(0)
+})
+
+test('리뷰 반영: 메뉴가 열려 있어도 Shift+Enter는 일반 줄바꿈이다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).click()
+  await page.keyboard.type('/')
+  await expect(menu(page)).toBeVisible()
+  await page.keyboard.press('Shift+Enter')
+  await expect(body(page)).toHaveValue('/\n')
+  await expect(menu(page)).toHaveCount(0)
+})
+
+test('리뷰 반영: 메뉴가 열려도 입력 칸에 aria-expanded를 달지 않는다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).click()
+  await page.keyboard.type('/')
+  await expect(menu(page)).toBeVisible()
+  await expect(body(page)).not.toHaveAttribute('aria-expanded', /.*/)
+  await expect(body(page)).toHaveAttribute('aria-controls', /.+/)
+})
+
+test('리뷰 반영: 한도 가까이에서 목록 Enter는 일반 줄바꿈으로 넣고, 한도를 넘은 원문도 줄이는 서식은 된다', async ({ page }) => {
+  await openNewNote(page)
+  const near = 'a'.repeat(200_000 - 9) + '\n- item'
+  await body(page).fill(near)
+  await body(page).evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(el.value.length, el.value.length) })
+  await page.keyboard.press('Enter')
+  expect(await body(page).inputValue()).toBe(near + '\n')
+  // 한도를 넘은 원문은 서버에서 온 경우만 생긴다. fill은 maxLength에서 잘리므로 값을 직접 넣고 input 이벤트를 보낸다.
+  const over = '**b**' + 'a'.repeat(199_998)
+  await body(page).evaluate((el: HTMLTextAreaElement, text) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  }, over)
+  expect((await body(page).inputValue()).length).toBe(200_003)
+  await select(page, 'b')
+  await tool(page, '굵게').click()
+  expect(await body(page).inputValue()).toBe('b' + 'a'.repeat(199_998))
+})
+
+test('리뷰 반영: 좁은 화면 탭은 방향키로 옮기고 탭 패널로 읽힌다', async ({ page }) => {
+  await openNewNote(page, 390)
+  const tabs = page.getByRole('tablist', { name: '보기' })
+  const editTab = tabs.getByRole('tab', { name: '편집' })
+  const previewTab = tabs.getByRole('tab', { name: '미리보기' })
+  await expect(previewTab).toHaveAttribute('tabindex', '-1')
+  await editTab.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(previewTab).toBeFocused()
+  await expect(previewTab).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tabpanel', { name: '미리보기' })).toBeVisible()
+  await page.keyboard.press('Home')
+  await expect(editTab).toBeFocused()
+  await expect(page.getByRole('tabpanel', { name: '편집' })).toBeVisible()
 })

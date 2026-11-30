@@ -258,7 +258,6 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
         readOnly={busy}
         previewMode="compact"
         wideQuery="(min-width: 1280px)"
-        className={styles.description}
         value={description}
         error={fieldErrors.description}
         onChange={setDescription}

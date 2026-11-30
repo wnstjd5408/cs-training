@@ -95,7 +95,16 @@ function edgeStars(text: string): number {
   return Math.min(lead, trail, Math.floor(text.length / 2))
 }
 
+// 선택 앞뒤 공백은 기호 밖에 둔다. 더블클릭이 뒤 공백까지 고르면 `**글자 **`가 되어 굵게로 읽히지 않기 때문이다(CommonMark).
 function wrap(state: TextState, mark: string): TextState {
+  const selected = state.value.slice(state.start, state.end)
+  const inner = selected.trim()
+  if (inner === '' || inner === selected) return wrapExact(state, mark)
+  const start = state.start + selected.indexOf(inner)
+  return wrapExact({ ...state, start, end: start + inner.length }, mark)
+}
+
+function wrapExact(state: TextState, mark: string): TextState {
   const { value, start, end } = state
   const n = mark.length
   const selected = value.slice(start, end)
@@ -115,7 +124,8 @@ function wrap(state: TextState, mark: string): TextState {
 function heading(state: TextState, level: number): TextState {
   const { from, to } = lineRange(state)
   const lines = state.value.slice(from, to).split('\n')
-  const insert = lines.map((line) => `${'#'.repeat(level)} ${line.replace(HEADING, '')}`).join('\n')
+  // 제목에는 들여쓰기가 뜻이 없어 앞 공백도 지운다(`/` 메뉴를 들여쓴 줄에서 쓴 경우).
+  const insert = lines.map((line) => `${'#'.repeat(level)} ${line.trimStart().replace(HEADING, '')}`).join('\n')
   const single = lines.length === 1
   return replace(state, from, to, insert, single ? from + insert.length : from, from + insert.length)
 }
@@ -128,13 +138,20 @@ function prefixLines(state: TextState, kind: keyof typeof LINE_PATTERN): TextSta
   const { from, to } = lineRange(state)
   const pattern = LINE_PATTERN[kind]
   const lines = state.value.slice(from, to).split('\n')
-  const all = lines.every((line) => pattern.test(line))
+  // 여러 줄 중 빈 줄은 건드리지 않는다. 빈 줄 하나뿐이면(`/` 메뉴로 새 줄에 넣을 때) 그 줄에 기호를 넣는다.
+  const filled = lines.filter((line) => line.trim() !== '')
+  const skipBlank = filled.length > 0
+  const all = skipBlank && filled.every((line) => pattern.test(line))
+  let count = 0
   const next = all
     ? lines.map((line) => strip(line, pattern))
-    : lines.map((line, i) => {
-      const bare = strip(line, pattern)
+    : lines.map((line) => {
+      if (skipBlank && line.trim() === '') return line
+      // 목록 ↔ 번호 목록은 기호를 바꾼다(`- 1. a`가 되지 않게). 인용은 목록 위에 겹친다.
+      const bare = kind === 'quote' ? strip(line, pattern) : strip(strip(line, LINE_PATTERN.bullet), LINE_PATTERN.ordered)
       const indent = /^\s*/.exec(bare)![0]
-      const mark = kind === 'bullet' ? '- ' : kind === 'ordered' ? `${i + 1}. ` : '> '
+      count += 1
+      const mark = kind === 'bullet' ? '- ' : kind === 'ordered' ? `${count}. ` : '> '
       return indent + mark + bare.slice(indent.length)
     })
   const insert = next.join('\n')
@@ -156,15 +173,19 @@ function blockCommand(state: TextState, id: 'codeBlock' | 'table'): TextState {
   const { value, start, end } = state
   if (id === 'codeBlock' && start !== end) {
     // 줄 일부만 골라도 걸친 줄 전체를 감싼다. 끝의 줄바꿈은 울타리 안에 넣지 않는다.
+    // 선택 안에 코드 블록 울타리가 있으면 그보다 긴 울타리로 감싸야 안쪽 울타리가 바깥 블록을 닫지 않는다(CommonMark).
     const { from, to } = lineRange(state)
-    return insertBlock(state, from, to, '```\n' + value.slice(from, to) + '\n```', 3)
+    const text = value.slice(from, to)
+    const inner = Math.max(0, ...Array.from(text.matchAll(/^\s*(`{3,})/gm), (match) => match[1].length))
+    const fence = '`'.repeat(Math.max(3, inner + 1))
+    return insertBlock(state, from, to, fence + '\n' + text + '\n' + fence, fence.length)
   }
   const lineFrom = lineStartOf(value, start)
   const lineTo = lineEndOf(value, start)
   const emptyLine = value.slice(lineFrom, lineTo).trim() === ''
   // 빈 줄이면 그 줄 자리에, 글자가 있는 줄이면 그 줄 다음에 넣는다.
   const from = emptyLine ? lineFrom : lineTo
-  const to = emptyLine ? lineTo : lineTo
+  const to = lineTo
   if (id === 'codeBlock') return insertBlock(state, from, to, '```\n\n```', 3)
   return insertBlock(state, from, to, TABLE, 2, 5)
 }
