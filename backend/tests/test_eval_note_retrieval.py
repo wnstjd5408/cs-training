@@ -95,15 +95,27 @@ def numbered(cases):
     return list(enumerate(cases, 1))
 
 
-def approval(snapshot, cases, run_id="R1", **overrides):
+def approval(snapshot, cases, run_id="R1", store="store", **overrides):
     data = {
         "format": nr.APPROVAL_FORMAT, "run_id": run_id,
-        "identity_sha256": nr.run_identity(snapshot, cases)["identity_sha256"],
+        "identity_sha256": nr.run_identity(snapshot, cases)["identity_sha256"], "store": str(store),
         "max_calls": 50, "max_cost_usd": "0.05", "approved_by": "tester", "approved_at": "2026-11-30",
         "approval_ref": "synthetic-test",
     }
     data.update(overrides)
     return data
+
+
+def _strings(value):
+    """Every string value in a JSON-like structure (keys excluded)."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
 
 
 def write_json(path: Path, value) -> Path:
@@ -114,7 +126,7 @@ def write_json(path: Path, value) -> Path:
 def embed_all(snapshot, cases, store: Path, client=None, run_id="R1", **overrides):
     store.mkdir(parents=True, exist_ok=True)
     data = nr.load_approval(write_json(store.parent / f"{run_id}.approval.json",
-                                       approval(snapshot, cases, run_id, **overrides)))
+                                       approval(snapshot, cases, run_id, store, **overrides)))
     fake_time = FakeTime()
     log = nr.embed(snapshot, cases, store, data, run_id, client or FakeClient(),
                    clock=fake_time.clock, sleep=fake_time.sleep)
@@ -182,6 +194,7 @@ def test_curated_material_inside_git_is_refused(snapshot, cases):
         ({"max_cost_usd": "NaN"}, "approval: max_cost_out_of_range"),
         ({"max_cost_usd": 0.01}, "approval: max_cost_out_of_range"),
         ({"approval_ref": " "}, "approval: missing_approval_ref"),
+        ({"store": ""}, "approval: missing_store"),
         ({"run_id": "../x"}, "approval: invalid_run_id"),
     ],
 )
@@ -195,7 +208,7 @@ def test_the_plan_counts_calls_and_reserves_worst_case_cost_without_aws(tmp_path
     planned = nr.plan(snapshot, cases, tmp_path / "store")
     assert planned["inputs"] == 10 and planned["cached"] == 0 and planned["calls"] == 10
     texts = [nr.passage_input(p) for p in nr.corpus(snapshot)] + [nr.query_input(c) for c in cases]
-    assert planned["reserved_tokens"] == sum(len(t.encode("utf-8")) for t in texts)
+    assert planned["reserved_tokens"] == sum(len(t.encode("utf-8")) + nr.TOKEN_OVERHEAD for t in texts)
     assert Decimal(planned["reserved_cost_usd"]) <= nr.MAX_COST_USD
 
 
@@ -265,7 +278,7 @@ def test_embed_refuses_before_any_call_when_the_approval_does_not_cover_the_plan
 
 
 def test_embed_refuses_a_different_run_id(tmp_path, snapshot, cases):
-    data = nr.load_approval(write_json(tmp_path / "a.json", approval(snapshot, cases, "R1")))
+    data = nr.load_approval(write_json(tmp_path / "a.json", approval(snapshot, cases, "R1", tmp_path / "store")))
     client = FakeClient()
     with pytest.raises(DatasetError, match="embed: run_id_mismatch"):
         nr.embed(snapshot, cases, tmp_path / "store", data, "R9", client)
@@ -334,8 +347,11 @@ def test_run_measures_three_lines_and_is_not_judged(tmp_path, snapshot, cases):
     dumped = json.dumps(result, ensure_ascii=False)
     for case in cases:
         assert case["text"] not in dumped
+    values = set(_strings(result))
     for passage in nr.corpus(snapshot):
-        assert passage.text not in dumped and (passage.section or "") not in dumped.replace("section", "")
+        assert passage.text not in dumped and passage.title not in values
+        if passage.section is not None:
+            assert passage.section not in values
 
 
 def test_rrf_adds_reciprocal_ranks_and_breaks_ties_by_order(snapshot):
@@ -363,7 +379,7 @@ def test_the_cli_validates_plans_embeds_and_runs_outside_git(tmp_path, snapshot,
     printed = capsys.readouterr().out
     assert '"calls": 10' in printed and "no AWS call made" in printed
 
-    path = write_json(tmp_path / "approval.json", approval(snapshot, cases))
+    path = write_json(tmp_path / "approval.json", approval(snapshot, cases, store=store))
     calls = []
 
     def factory(profile):
@@ -396,3 +412,108 @@ def test_embed_without_approval_is_an_argument_error():
     with pytest.raises(SystemExit) as raised:
         nr.main(["embed", "--snapshot", str(SNAPSHOT), "--cases", str(CASES), "--store", "x"])
     assert raised.value.code == 2
+
+
+def test_a_second_embed_on_the_same_store_is_refused_while_one_runs(tmp_path, snapshot, cases):
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / ".embed.lock").write_text("", encoding="utf-8")
+    client = FakeClient()
+    with pytest.raises(DatasetError, match="embed: store_locked"):
+        embed_all(snapshot, cases, store, client)
+    assert client.calls == []
+
+
+def test_the_lock_is_released_after_a_run(tmp_path, snapshot, cases):
+    store = tmp_path / "store"
+    embed_all(snapshot, cases, store)
+    assert not (store / ".embed.lock").exists()
+
+
+def test_embed_stops_before_a_call_that_could_pass_the_cost_cap(tmp_path, snapshot, cases, monkeypatch):
+    # 실제 사용량이 예약보다 큰 경우를 만든다: 응답 토큰 수를 입력 길이의 10배로 돌려준다.
+    class Heavy(FakeClient):
+        def invoke_model(self, **kwargs):
+            response = super().invoke_model(**kwargs)
+            payload = json.loads(response["body"].read())
+            payload["inputTextTokenCount"] *= 10
+            return {"body": io.BytesIO(json.dumps(payload).encode("utf-8"))}
+
+    planned = nr.plan(snapshot, cases, tmp_path / "store")
+    cap = planned["reserved_cost"] * 2
+    client = Heavy()
+    log, _ = embed_all(snapshot, cases, tmp_path / "store", client, max_cost_usd=str(cap))
+    assert log["status"] == "stopped" and log["error"] == "max_cost_reached"
+    assert len(client.calls) < planned["calls"]
+
+
+def test_the_result_identity_binds_vector_values(tmp_path, snapshot, cases):
+    store = tmp_path / "store"
+    embed_all(snapshot, cases, store)
+    vectors = nr.load_vectors(store)
+    first = nr.evaluate(snapshot, cases, vectors, [None])["identity"]["vectors_sha256"]
+    changed = {key: list(value) for key, value in vectors.items()}
+    key = next(iter(changed))
+    changed[key][0] += 0.001
+    assert nr.evaluate(snapshot, cases, changed, [None])["identity"]["vectors_sha256"] != first
+
+
+def test_an_approval_cannot_be_replayed_against_another_store(tmp_path, snapshot, cases):
+    embed_all(snapshot, cases, tmp_path / "store")
+    data = nr.load_approval(tmp_path / "R1.approval.json")  # names tmp_path/store
+    client = FakeClient()
+    with pytest.raises(DatasetError, match="embed: store_mismatch"):
+        nr.embed(snapshot, cases, tmp_path / "other", data, "R1", client)
+    assert client.calls == []
+
+
+def test_the_run_log_is_written_when_the_loop_dies(tmp_path, snapshot, cases):
+    class Interrupting(FakeClient):
+        def invoke_model(self, **kwargs):
+            if len(self.calls) == 2:
+                self.calls.append(kwargs)
+                raise KeyboardInterrupt
+            return super().invoke_model(**kwargs)
+
+    store = tmp_path / "store"
+    with pytest.raises(KeyboardInterrupt):
+        embed_all(snapshot, cases, store, Interrupting())
+    log = json.loads((store / "runs" / "R1.json").read_text(encoding="utf-8"))
+    assert log["status"] == "aborted" and log["error"] == "KeyboardInterrupt" and log["calls"] == 3
+    assert Decimal(log["cost_estimate_usd"]) > 0
+    assert not (store / ".embed.lock").exists()
+
+
+def test_the_identity_binds_the_exact_model_inputs(snapshot, cases, monkeypatch):
+    base = nr.run_identity(snapshot, cases)["identity_sha256"]
+    monkeypatch.setattr(nr, "passage_input", lambda passage: passage.text)  # no label bump
+    assert nr.run_identity(snapshot, cases)["identity_sha256"] != base
+
+
+def test_conflicting_duplicate_vectors_are_refused(tmp_path, snapshot, cases):
+    store = tmp_path / "store"
+    embed_all(snapshot, cases, store)
+    path = store / "vectors.jsonl"
+    first = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+    first["vector"] = [-x for x in first["vector"]]
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(first) + "\n")
+    with pytest.raises(DatasetError, match="conflicting_duplicate"):
+        nr.load_vectors(store)
+
+
+def test_the_keyword_top_20_matches_the_app_search_beyond_rank_5(snapshot, cases, monkeypatch):
+    """RRF uses keyword ranks 6-20. Lift the app cap and compare the whole list with search_notes."""
+    import app.agent_note_search as ans
+
+    monkeypatch.setattr(ans, "MAX_RESULTS", nr.CANDIDATES)
+    wide = copy.deepcopy(snapshot)
+    # Enough matching paragraphs to go past rank 5.
+    wide["notes"].append({"id": 20, "revision": 1, "title": "TTL 모음", "body_markdown": "\n\n".join(
+        f"## TTL {i}\nTTL 예시 {i}" for i in range(12))})
+    by_id = {(p.note_id, p.index): p for p in nr.corpus(wide)}
+    case = dict(cases[1])  # "TTL이 뭐야?"
+    mine = [by_id[item] for item in nr.keyword_ranking(wide, case, nr.CANDIDATES)]
+    app_rows = ans.search_notes(wide["notes"], case["text"], nr._context(case))
+    assert len(mine) > 5
+    assert [(str(p.note_id), p.section, p.text) for p in mine] == [(p.source_id, p.section, p.text) for p in app_rows]

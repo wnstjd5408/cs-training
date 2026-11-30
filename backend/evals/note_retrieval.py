@@ -333,6 +333,9 @@ def run_identity(snapshot: dict[str, Any], cases: list[dict[str, Any]]) -> dict[
         "dataset": dataset_identity(cases),
         "embedding": embedding_identity(),
         "chunk_rule_version": CHUNK_RULE_VERSION,
+        # Hash of every vector key (model settings + exact input text). A change in how inputs are built
+        # (passage_input, query_input, the app's note_chunks) changes this even if no label was bumped.
+        "inputs_sha256": sha256(canonical(sorted(planned_inputs(snapshot, cases)))),
     }
     return {**identity, "identity_sha256": sha256(canonical(identity))}
 
@@ -352,9 +355,13 @@ def planned_inputs(snapshot: dict[str, Any], cases: list[dict[str, Any]]) -> dic
     return out
 
 
+# Margin for tokens a tokenizer may add around the text (start/end markers). Keeps very short inputs covered.
+TOKEN_OVERHEAD = 16
+
+
 def reserved_tokens(text: str) -> int:
-    """Worst case: no byte-level tokenizer emits more tokens than UTF-8 bytes. Not a tokenizer estimate."""
-    return len(text.encode("utf-8"))
+    """Reservation, not a tokenizer estimate: UTF-8 bytes plus a fixed per-input margin."""
+    return len(text.encode("utf-8")) + TOKEN_OVERHEAD
 
 
 def cost_usd(tokens: int) -> Decimal:
@@ -383,6 +390,8 @@ def load_vectors(store: Path) -> dict[str, list[float]]:
                 ):
                     raise DatasetError(f"vectors line {number}: invalid_row")
                 if (row["model_id"], row["dimensions"], row["normalize"]) == (MODEL_ID, DIMENSIONS, NORMALIZE):
+                    if row["key"] in vectors and vectors[row["key"]] != row["vector"]:
+                        raise DatasetError(f"vectors line {number}: conflicting_duplicate")
                     vectors[row["key"]] = row["vector"]
     except OSError:
         raise DatasetError("vectors: unreadable_file") from None
@@ -403,8 +412,8 @@ def load_approval(path: Path) -> dict[str, Any]:
         raise DatasetError("approval: unreadable_utf8_file") from None
     except (ValueError, TypeError, RecursionError):
         raise DatasetError("approval: invalid_json") from None
-    fields = {"format", "run_id", "identity_sha256", "max_calls", "max_cost_usd", "approved_by", "approved_at",
-              "approval_ref"}
+    fields = {"format", "run_id", "identity_sha256", "store", "max_calls", "max_cost_usd", "approved_by",
+              "approved_at", "approval_ref"}
     if not isinstance(data, dict) or set(data) != fields or data["format"] != APPROVAL_FORMAT:
         raise DatasetError("approval: invalid_shape")
     if not isinstance(data["run_id"], str) or not _RUN_ID.fullmatch(data["run_id"]):
@@ -419,7 +428,7 @@ def load_approval(path: Path) -> dict[str, Any]:
         max_cost = None
     if max_cost is None or not max_cost.is_finite() or not Decimal(0) < max_cost <= MAX_COST_USD:
         raise DatasetError("approval: max_cost_out_of_range")
-    for name in ("approved_by", "approved_at", "approval_ref"):
+    for name in ("store", "approved_by", "approved_at", "approval_ref"):
         if not isinstance(data[name], str) or not data[name].strip():
             raise DatasetError(f"approval: missing_{name}")
     return {**data, "max_cost": max_cost}
@@ -472,6 +481,8 @@ def plan(snapshot: dict[str, Any], cases: list[dict[str, Any]], store: Path) -> 
         "cached": len(inputs) - len(missing),
         "calls": len(missing),
         "reserved_tokens": tokens,
+        "reserved_cost": cost_usd(tokens),
+        # Display only (rounded). Cap checks use the unrounded reserved_cost.
         "reserved_cost_usd": str(cost_usd(tokens).quantize(Decimal("0.000001"))),
         "missing": missing,
     }
@@ -491,16 +502,34 @@ def embed(
     """Embed every passage/query not yet cached. One approval = one run; stops at the first error."""
     if approval["run_id"] != run_id:
         raise DatasetError("embed: run_id_mismatch")
+    # The single-use marker lives in the store, so the approval names its store: the same approval cannot be
+    # replayed against another directory.
+    if Path(approval["store"]).resolve() != store.resolve():
+        raise DatasetError("embed: store_mismatch")
     planned = plan(snapshot, cases, store)
     if approval["identity_sha256"] != planned["identity_sha256"]:
         raise DatasetError("embed: identity_mismatch")
     if planned["calls"] > approval["max_calls"]:
         raise DatasetError("embed: calls_over_approval")
-    if Decimal(planned["reserved_cost_usd"]) > approval["max_cost"]:
+    if planned["reserved_cost"] > approval["max_cost"]:
         raise DatasetError("embed: cost_over_approval")
 
     runs = store / "runs"
     runs.mkdir(parents=True, exist_ok=True)
+    # One embed at a time per store: two runs planned from the same cache would pay twice for the same inputs.
+    # A lock left by a killed process must be removed by a human after checking the run log.
+    lock = store / ".embed.lock"
+    try:
+        lock.open("x", encoding="utf-8").close()
+    except FileExistsError:
+        raise DatasetError("embed: store_locked") from None
+    try:
+        return _embed_locked(planned, store, runs, approval, run_id, client, clock, sleep)
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def _embed_locked(planned, store, runs, approval, run_id, client, clock, sleep) -> dict[str, Any]:
     # A started marker makes an approval single-use. A crashed run leaves it behind for a human to inspect.
     try:
         with (runs / f"{run_id}.started").open("x", encoding="utf-8") as marker:
@@ -514,19 +543,43 @@ def embed(
         "reserved_cost_usd": planned["reserved_cost_usd"], "calls": 0, "input_tokens": 0, "status": "running",
         "error": None, "embedding": embedding_identity(),
     }
-    spent = Decimal(0)
+    state = {"spent": Decimal(0), "in_flight": None}
+    try:
+        _embed_loop(planned, store, approval, client, clock, sleep, log, state)
+    except BaseException as error:  # disk full, KeyboardInterrupt, ...: record what was spent, then re-raise
+        log["status"], log["error"] = "aborted", _error_code(error)
+        if state["in_flight"] is not None:
+            # The call may have been billed but its usage is unknown: settle at the reservation.
+            state["spent"] += cost_usd(reserved_tokens(state["in_flight"]))
+        raise
+    finally:
+        spent = state["spent"]
+        log["cost_estimate_usd"] = str(spent.quantize(Decimal("0.000001")))
+        log["cost_note"] = "estimate from inputTextTokenCount and the price version; not an AWS invoice"
+        log["finished_at"] = _now()
+        with (runs / f"{run_id}.json").open("x", encoding="utf-8") as stream:
+            json.dump(log, stream, ensure_ascii=False, allow_nan=False, indent=2)
+    return log
+
+
+def _embed_loop(planned, store, approval, client, clock, sleep, log, state) -> None:
     last = None
     with (store / "vectors.jsonl").open("a", encoding="utf-8") as out:
         for key, text in planned["missing"].items():
             if log["calls"] >= approval["max_calls"]:
                 log["status"], log["error"] = "stopped", "max_calls_reached"
-                break
+                return
+            # Check the cap before each call, not only after it.
+            if state["spent"] + cost_usd(reserved_tokens(text)) > approval["max_cost"]:
+                log["status"], log["error"] = "stopped", "max_cost_reached"
+                return
             if last is not None:
                 wait = MIN_INTERVAL_SECONDS - (clock() - last)
                 if wait > 0:
                     sleep(wait)
             last = clock()
             log["calls"] += 1
+            state["in_flight"] = text
             try:
                 response = client.invoke_model(
                     modelId=MODEL_ID,
@@ -538,30 +591,26 @@ def embed(
             except DatasetError as error:
                 log["status"], log["error"] = "stopped", str(error)
                 # Usage unknown: settle at the reservation for this input (governance 8.1).
-                spent += cost_usd(reserved_tokens(text))
-                break
+                state["spent"] += cost_usd(reserved_tokens(text))
+                state["in_flight"] = None
+                return
             except Exception as error:  # botocore ClientError / BotoCoreError and anything unexpected
                 log["status"], log["error"] = "stopped", _error_code(error)
-                spent += cost_usd(reserved_tokens(text))
-                break
+                state["spent"] += cost_usd(reserved_tokens(text))
+                state["in_flight"] = None
+                return
             log["input_tokens"] += tokens
-            spent += cost_usd(tokens)
+            state["spent"] += cost_usd(tokens)
+            state["in_flight"] = None
             out.write(canonical({
                 "format": VECTOR_FORMAT, "key": key, "model_id": MODEL_ID, "dimensions": DIMENSIONS,
                 "normalize": NORMALIZE, "input_tokens": tokens, "vector": vector,
             }) + "\n")
             out.flush()
-            if spent > approval["max_cost"]:
+            if state["spent"] > approval["max_cost"]:
                 log["status"], log["error"] = "stopped", "max_cost_reached"
-                break
-        else:
-            log["status"] = "completed"
-    log["cost_estimate_usd"] = str(spent.quantize(Decimal("0.000001")))
-    log["cost_note"] = "estimate from inputTextTokenCount and the price version; not an AWS invoice"
-    log["finished_at"] = _now()
-    with (runs / f"{run_id}.json").open("x", encoding="utf-8") as stream:
-        json.dump(log, stream, ensure_ascii=False, allow_nan=False, indent=2)
-    return log
+                return
+    log["status"] = "completed"
 
 
 def _now() -> str:
@@ -723,7 +772,8 @@ def evaluate(snapshot: dict[str, Any], cases: list[dict[str, Any]], vectors: dic
         "keyword_retriever_version": KEYWORD_VERSION,
         "max_chunk_chars": MAX_CHUNK_CHARS,
         "k": K, "rrf_k": RRF_K, "candidates_per_side": CANDIDATES, "context_weight": CONTEXT_WEIGHT,
-        "vectors_sha256": sha256(canonical(sorted(needed))),
+        # Binds the vector values actually used, not only their keys.
+        "vectors_sha256": sha256(canonical([[key, sha256(canonical(vectors[key]))] for key in sorted(needed)])),
     })
     return {
         "format": RESULT_FORMAT,

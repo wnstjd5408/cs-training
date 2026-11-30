@@ -34,7 +34,7 @@ uv run pytest tests/test_eval_note_retrieval.py -q
 3. 승인 파일을 저장소 밖에 만든다.
 
 ```json
-{"format": "nrag-embed-approval-v1", "run_id": "R1", "identity_sha256": "<dry-run 값>",
+{"format": "nrag-embed-approval-v1", "run_id": "R1", "identity_sha256": "<dry-run 값>", "store": "C:/private/nrag/store",
  "max_calls": 1000, "max_cost_usd": "0.05", "approved_by": "<승인자>", "approved_at": "<일시>",
  "approval_ref": "<MEG-306 댓글 링크>"}
 ```
@@ -45,10 +45,12 @@ uv run pytest tests/test_eval_note_retrieval.py -q
 
 - 승인 파일의 `run_id`와 `identity_sha256`이 맞아야 한다. 스냅숏·사례·모델 설정·단가 버전 중 하나라도 바뀌면 identity가 달라져 이전 승인으로 돌지 않는다.
 - 회당 상한은 호출 1,000회, USD 0.05다. 승인 파일 값은 이보다 클 수 없다.
-- 부르기 전에 최악 비용을 예약한다. 입력의 UTF-8 바이트 수를 토큰 수 상한으로 본다(토크나이저 추정이 아니다). 예약액이 승인 상한을 넘으면 한 번도 부르지 않는다.
+- 부르기 전에 최악 비용을 예약한다. 입력의 UTF-8 바이트 수에 입력마다 16토큰을 더해 토큰 수로 본다(토크나이저 추정이 아니라 넉넉한 예약이다). 예약액이 승인 상한을 넘으면 한 번도 부르지 않는다. 실행 중에도 "지금까지 쓴 금액 + 다음 입력 예약액"이 상한을 넘으면 그 호출 전에 멈춘다.
+- 한 저장소에서는 한 번에 하나만 돈다(`store/.embed.lock`). 프로세스가 강제로 끝나 잠금이 남으면, 실행 기록을 확인한 뒤 사람이 지운다.
 - 자동 재시도가 없다(botocore `total_max_attempts` 1). 첫 오류에서 멈추고 오류 코드만 남긴다.
 - 초당 5건 이하로 보낸다.
-- 같은 `run_id`는 한 번만 쓸 수 있다(`runs/<run_id>.started`). 중간에 멈춘 실행은 사람이 확인한 뒤 새 `run_id`와 새 승인으로 다시 돌린다. 이미 저장된 벡터는 다시 부르지 않는다.
+- 승인은 `store`에 적은 저장소 하나에만 쓸 수 있다. 같은 `run_id`는 그 저장소에서 한 번만 쓸 수 있다(`runs/<run_id>.started`). 중간에 멈춘 실행은 사람이 확인한 뒤 새 `run_id`와 새 승인으로 다시 돌린다. 이미 저장된 벡터는 다시 부르지 않는다.
+- 실행 기록(`runs/<run_id>.json`)은 중간에 멈추거나 예외로 끝나도 남긴다(`status`: completed / stopped / aborted). 사용량을 모르는 호출은 예약액으로 계산한다.
 - 비용은 응답의 `inputTextTokenCount`와 단가 버전으로 계산한 추정이며 AWS 청구 확정액이 아니다.
 
 ## 임베딩 설정
@@ -100,6 +102,6 @@ uv run pytest tests/test_eval_note_retrieval.py -q
 
 ## 결과 `nrag-retrieval-eval-v1`
 
-- `identity`: 스냅숏(노트 수, 문단 수, 해시), 사례 셋(개수, 해시, 유형·분할·검수 상태 개수), 임베딩 설정, `chunk_rule_version`, 키워드 검색 버전, k, RRF k, 후보 수, 문맥 가중치, 사용한 벡터 키 해시.
+- `identity`: 모델에 보내는 입력 전체의 해시(`inputs_sha256`), 스냅숏(노트 수, 문단 수, 해시), 사례 셋(개수, 해시, 유형·분할·검수 상태 개수), 임베딩 설정, `chunk_rule_version`, 키워드 검색 버전, k, RRF k, 후보 수, 문맥 가중치, 사용한 벡터 값의 해시.
 - `results`: 점수 기준값마다 지표(`all`·`tune`·`check` × 세 줄)와 사례별 상위 5(순위, note_id, 원문 해시). 의미 줄은 점수도 남긴다.
 - 질문·노트 원문·절 이름은 넣지 않는다.
