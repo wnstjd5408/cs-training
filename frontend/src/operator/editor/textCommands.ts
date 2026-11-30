@@ -1,0 +1,263 @@
+// 운영자 마크다운 편집기의 서식 명령(MEG-225 spec FR-1·FR-3·FR-4). 화면과 분리한 순수 함수만 둔다.
+// 명령은 원문과 선택을 받아 바뀐 원문과 선택을 돌려준다. 위치는 모두 JavaScript 문자열(UTF-16) 기준이다.
+
+export type TextState = { value: string; start: number; end: number }
+// 원문의 [from, to)를 insert로 바꾸고, 바꾼 뒤 선택을 [selectStart, selectEnd)로 둔다(바꾼 뒤 원문 기준).
+export type TextEdit = { from: number; to: number; insert: string; selectStart: number; selectEnd: number }
+
+export type CommandId = 'h1' | 'h2' | 'h3' | 'bold' | 'italic' | 'code' | 'codeBlock' | 'bullet' | 'ordered' | 'quote' | 'link' | 'table'
+
+// 버튼 줄과 `/` 메뉴의 순서와 이름. 이름은 디자인 승인본을 따른다(Phase 0).
+export const COMMANDS: ReadonlyArray<{ id: CommandId; label: string }> = [
+  { id: 'h1', label: '제목 1' },
+  { id: 'h2', label: '제목 2' },
+  { id: 'h3', label: '제목 3' },
+  { id: 'bold', label: '굵게' },
+  { id: 'italic', label: '기울임' },
+  { id: 'code', label: '인라인 코드' },
+  { id: 'codeBlock', label: '코드 블록' },
+  { id: 'bullet', label: '목록' },
+  { id: 'ordered', label: '번호 목록' },
+  { id: 'quote', label: '인용' },
+  { id: 'link', label: '링크' },
+  { id: 'table', label: '표' },
+]
+
+const WRAP_MARK: Partial<Record<CommandId, string>> = { bold: '**', italic: '*', code: '`' }
+const HEADING_LEVEL: Partial<Record<CommandId, number>> = { h1: 1, h2: 2, h3: 3 }
+const HEADING = /^#{1,6} /
+// 줄 앞 기호. 첫 묶음은 들여쓰기다(인용은 빈 묶음).
+const LINE_PATTERN = { bullet: /^(\s*)[-*+] /, ordered: /^(\s*)\d+\. /, quote: /^()> ?/ } as const
+const LIST_ITEM = /^(\s*)([-*+]|(\d+)\.) (.*)$/
+const FENCE = /^\s*(`{3,}|~{3,})/
+// 구분선(* * *, - - -, ___)은 목록이 아니다.
+const THEMATIC_BREAK = /^\s*([-*_])(\s*\1){2,}\s*$/
+const TABLE = '| 열 1 | 열 2 |\n| --- | --- |\n|  |  |'
+const LINK_TEXT = '링크 글자'
+const LINK_URL = '주소'
+const SLASH = /^(\s*)\/([^\n]{0,20})$/
+
+function lineStartOf(value: string, index: number): number {
+  return value.lastIndexOf('\n', index - 1) + 1
+}
+
+function lineEndOf(value: string, index: number): number {
+  const next = value.indexOf('\n', index)
+  return next === -1 ? value.length : next
+}
+
+// 선택이 걸친 줄 전체. 선택 끝이 줄바꿈 바로 뒤면 그 다음 줄은 넣지 않는다.
+function lineRange(state: TextState): { from: number; to: number } {
+  const end = state.end > state.start && state.value.charAt(state.end - 1) === '\n' ? state.end - 1 : state.end
+  return { from: lineStartOf(state.value, state.start), to: lineEndOf(state.value, end) }
+}
+
+// 이 줄이 울타리 코드 블록 안인지. 여는 울타리의 글자(` 또는 ~)와 길이를 기억하고,
+// 같은 글자로 같거나 더 긴 울타리만 닫는 것으로 본다(CommonMark). 목록 안 울타리도 있어 들여쓰기는 제한하지 않는다.
+function insideFence(value: string, lineStart: number): boolean {
+  let open: { char: string; size: number } | null = null
+  for (const line of value.slice(0, lineStart).split('\n')) {
+    const match = FENCE.exec(line)
+    if (!match) continue
+    const run = match[1]
+    if (!open) open = { char: run[0], size: run.length }
+    else if (run[0] === open.char && run.length >= open.size && line.trim() === run) open = null
+  }
+  return open !== null
+}
+
+function replace(state: TextState, from: number, to: number, insert: string, selectStart: number, selectEnd: number): TextState {
+  return { value: state.value.slice(0, from) + insert + state.value.slice(to), start: selectStart, end: selectEnd }
+}
+
+// 선택 바로 앞뒤에 같은 글자가 몇 개 이어지는지(양쪽 중 작은 값).
+function runAround(value: string, start: number, end: number, char: string): number {
+  let before = 0
+  while (value.charAt(start - 1 - before) === char) before += 1
+  let after = 0
+  while (value.charAt(end + after) === char) after += 1
+  return Math.min(before, after)
+}
+
+// 이 기호가 걸려 있는지. stars는 앞뒤로 이어진 별표 수(양쪽 중 작은 값)다.
+// 별표는 굵게(**)와 기울임(*)이 섞인다. 별표 수가 홀수면 기울임이, 2 이상이면 굵게가 걸려 있다.
+function marked(mark: string, stars: number, hasMark: boolean): boolean {
+  if (mark === '*') return stars % 2 === 1
+  if (mark === '**') return stars >= 2
+  return hasMark
+}
+
+function edgeStars(text: string): number {
+  let lead = 0
+  while (text.charAt(lead) === '*') lead += 1
+  let trail = 0
+  while (text.charAt(text.length - 1 - trail) === '*') trail += 1
+  return Math.min(lead, trail, Math.floor(text.length / 2))
+}
+
+// 선택 앞뒤 공백은 기호 밖에 둔다. 더블클릭이 뒤 공백까지 고르면 `**글자 **`가 되어 굵게로 읽히지 않기 때문이다(CommonMark).
+function wrap(state: TextState, mark: string): TextState {
+  const selected = state.value.slice(state.start, state.end)
+  const inner = selected.trim()
+  if (inner === '' || inner === selected) return wrapExact(state, mark)
+  const start = state.start + selected.indexOf(inner)
+  return wrapExact({ ...state, start, end: start + inner.length }, mark)
+}
+
+function wrapExact(state: TextState, mark: string): TextState {
+  const { value, start, end } = state
+  const n = mark.length
+  const selected = value.slice(start, end)
+  // 기호까지 함께 선택했으면(예: `**abc**` 전체) 안쪽만 남긴다.
+  const fullHasMark = selected.length >= 2 * n && selected.startsWith(mark) && selected.endsWith(mark)
+  if (fullHasMark && marked(mark, edgeStars(selected), true)) {
+    const inner = selected.slice(n, selected.length - n)
+    return replace(state, start, end, inner, start, start + inner.length)
+  }
+  const around = start >= n && value.slice(start - n, start) === mark && value.slice(end, end + n) === mark
+  if (around && marked(mark, runAround(value, start, end, '*'), true)) {
+    return replace(state, start - n, end + n, selected, start - n, end - n)
+  }
+  return replace(state, start, end, mark + selected + mark, start + n, end + n)
+}
+
+function heading(state: TextState, level: number): TextState {
+  const { from, to } = lineRange(state)
+  const lines = state.value.slice(from, to).split('\n')
+  // 제목에는 들여쓰기가 뜻이 없어 앞 공백도 지운다(`/` 메뉴를 들여쓴 줄에서 쓴 경우).
+  const insert = lines.map((line) => `${'#'.repeat(level)} ${line.trimStart().replace(HEADING, '')}`).join('\n')
+  const single = lines.length === 1
+  return replace(state, from, to, insert, single ? from + insert.length : from, from + insert.length)
+}
+
+function strip(line: string, pattern: RegExp): string {
+  return line.replace(pattern, (_match: string, indent: string) => indent)
+}
+
+function prefixLines(state: TextState, kind: keyof typeof LINE_PATTERN): TextState {
+  const { from, to } = lineRange(state)
+  const pattern = LINE_PATTERN[kind]
+  const lines = state.value.slice(from, to).split('\n')
+  // 여러 줄 중 빈 줄은 건드리지 않는다. 빈 줄 하나뿐이면(`/` 메뉴로 새 줄에 넣을 때) 그 줄에 기호를 넣는다.
+  const filled = lines.filter((line) => line.trim() !== '')
+  const skipBlank = filled.length > 0
+  const all = skipBlank && filled.every((line) => pattern.test(line))
+  let count = 0
+  const next = all
+    ? lines.map((line) => strip(line, pattern))
+    : lines.map((line) => {
+      if (skipBlank && line.trim() === '') return line
+      // 목록 ↔ 번호 목록은 기호를 바꾼다(`- 1. a`가 되지 않게). 인용은 목록 위에 겹친다.
+      const bare = kind === 'quote' ? strip(line, pattern) : strip(strip(line, LINE_PATTERN.bullet), LINE_PATTERN.ordered)
+      const indent = /^\s*/.exec(bare)![0]
+      count += 1
+      const mark = kind === 'bullet' ? '- ' : kind === 'ordered' ? `${count}. ` : '> '
+      return indent + mark + bare.slice(indent.length)
+    })
+  const insert = next.join('\n')
+  const single = lines.length === 1
+  return replace(state, from, to, insert, single ? from + insert.length : from, from + insert.length)
+}
+
+// 블록(코드 블록·표)을 앞뒤 문단과 빈 줄 하나로 떨어지게 넣는다. caret은 block 안에서 둘 커서 위치다.
+function insertBlock(state: TextState, from: number, to: number, block: string, caret: number, caretEnd = caret): TextState {
+  const head = state.value.slice(0, from)
+  const tail = state.value.slice(to)
+  const lead = head === '' || head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n'
+  const trail = tail === '' || tail.startsWith('\n\n') ? '' : tail.startsWith('\n') ? '\n' : '\n\n'
+  const base = from + lead.length
+  return replace(state, from, to, lead + block + trail, base + caret, base + caretEnd)
+}
+
+function blockCommand(state: TextState, id: 'codeBlock' | 'table'): TextState {
+  const { value, start, end } = state
+  if (id === 'codeBlock' && start !== end) {
+    // 줄 일부만 골라도 걸친 줄 전체를 감싼다. 끝의 줄바꿈은 울타리 안에 넣지 않는다.
+    // 선택 안에 코드 블록 울타리가 있으면 그보다 긴 울타리로 감싸야 안쪽 울타리가 바깥 블록을 닫지 않는다(CommonMark).
+    const { from, to } = lineRange(state)
+    const text = value.slice(from, to)
+    const inner = Math.max(0, ...Array.from(text.matchAll(/^\s*(`{3,})/gm), (match) => match[1].length))
+    const fence = '`'.repeat(Math.max(3, inner + 1))
+    return insertBlock(state, from, to, fence + '\n' + text + '\n' + fence, fence.length)
+  }
+  const lineFrom = lineStartOf(value, start)
+  const lineTo = lineEndOf(value, start)
+  const emptyLine = value.slice(lineFrom, lineTo).trim() === ''
+  // 빈 줄이면 그 줄 자리에, 글자가 있는 줄이면 그 줄 다음에 넣는다.
+  const from = emptyLine ? lineFrom : lineTo
+  const to = lineTo
+  if (id === 'codeBlock') return insertBlock(state, from, to, '```\n\n```', 3)
+  return insertBlock(state, from, to, TABLE, 2, 5)
+}
+
+function link(state: TextState): TextState {
+  const { value, start, end } = state
+  if (start === end) {
+    const insert = `[${LINK_TEXT}](${LINK_URL})`
+    return replace(state, start, end, insert, start + 1, start + 1 + LINK_TEXT.length)
+  }
+  const text = value.slice(start, end)
+  const urlStart = start + text.length + 3
+  return replace(state, start, end, `[${text}](${LINK_URL})`, urlStart, urlStart + LINK_URL.length)
+}
+
+export function runCommand(id: CommandId, state: TextState): TextState {
+  const mark = WRAP_MARK[id]
+  if (mark) return wrap(state, mark)
+  const level = HEADING_LEVEL[id]
+  if (level) return heading(state, level)
+  if (id === 'bullet' || id === 'ordered' || id === 'quote') return prefixLines(state, id)
+  if (id === 'codeBlock' || id === 'table') return blockCommand(state, id)
+  return link(state)
+}
+
+// 목록 줄 끝에서 Enter를 누를 때의 결과. 목록이 아니거나 줄 끝이 아니거나 코드 블록 안이면 null(기본 줄바꿈)이다.
+export function continueList(state: TextState): TextState | null {
+  const { value, start, end } = state
+  if (start !== end) return null
+  const lineStart = lineStartOf(value, start)
+  const lineEnd = lineEndOf(value, start)
+  if (start !== lineEnd || insideFence(value, lineStart)) return null
+  if (THEMATIC_BREAK.test(value.slice(lineStart, lineEnd))) return null
+  const match = LIST_ITEM.exec(value.slice(lineStart, lineEnd))
+  if (!match) return null
+  const [, indent, marker, number, content] = match
+  // 빈 항목: 기호를 지우고 목록을 끝낸다(새 줄을 더하지 않는다).
+  if (content.trim() === '') return replace(state, lineStart, lineEnd, '', lineStart, lineStart)
+  const next = `\n${indent}${number === undefined ? marker : `${Number(number) + 1}.`} `
+  return replace(state, start, end, next, start + next.length, start + next.length)
+}
+
+// 줄 처음(앞 공백 허용)의 `/`부터 커서까지. 메뉴 대상이 아니면 null이다.
+export function slashQuery(state: TextState): { from: number; query: string } | null {
+  if (state.start !== state.end) return null
+  const lineStart = lineStartOf(state.value, state.start)
+  const match = SLASH.exec(state.value.slice(lineStart, state.start))
+  if (!match || insideFence(state.value, lineStart)) return null
+  return { from: lineStart + match[1].length, query: match[2] }
+}
+
+export function filterCommands(query: string): Array<(typeof COMMANDS)[number]> {
+  const q = query.trim()
+  return COMMANDS.filter((command) => command.label.includes(q))
+}
+
+// `/` 메뉴에서 고른 명령. `/`부터 커서까지 지운 뒤 그 자리에 명령을 적용한다.
+export function applySlash(id: CommandId, state: TextState, from: number): TextState {
+  const removed = replace(state, from, state.start, '', from, from)
+  return runCommand(id, removed)
+}
+
+// 앞뒤가 같은 부분을 빼고 바뀐 가운데만 넣는 편집 하나로 만든다(되돌리기 한 번에 하나, ADR-225-2).
+export function toEdit(before: string, after: TextState): TextEdit {
+  const next = after.value
+  let prefix = 0
+  const max = Math.min(before.length, next.length)
+  while (prefix < max && before.charCodeAt(prefix) === next.charCodeAt(prefix)) prefix += 1
+  // 서로게이트 쌍 가운데서 자르지 않는다.
+  if (prefix > 0 && /[\uD800-\uDBFF]/.test(before.charAt(prefix - 1))) prefix -= 1
+  let suffix = 0
+  while (suffix < max - prefix && before.charCodeAt(before.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)) suffix += 1
+  if (suffix > 0 && /[\uDC00-\uDFFF]/.test(before.charAt(before.length - suffix))) suffix -= 1
+  return { from: prefix, to: before.length - suffix, insert: next.slice(prefix, next.length - suffix), selectStart: after.start, selectEnd: after.end }
+}

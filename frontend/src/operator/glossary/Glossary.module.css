@@ -33,7 +33,6 @@
 .formColumn {
   flex: 1 1 480px;
   min-width: 0;
-  max-width: 680px;
 }
 
 .row {
@@ -105,10 +104,6 @@
   font-weight: 700;
 }
 
-.description {
-  min-height: 140px;
-  resize: vertical;
-}
 
 .imageField {
   display: flex;
