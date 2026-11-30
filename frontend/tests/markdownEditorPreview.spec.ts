@@ -168,3 +168,46 @@ test('리뷰 반영: 1만 자를 넘는 순간 예전 본문을 보이지 않는
   }, '## 바뀐 본문\n\n' + 'a'.repeat(11_000))
   expect(seen.some((text) => text.includes('처음 본문'))).toBe(false)
 })
+
+// 학습자 노트 조회(E04) 합성 응답. 운영자 조회와 같은 본문·이미지를 주고, 비교를 위해 용어 위치는 비운다(AC-6.4).
+async function learnerNote(page: Page, markdown: string) {
+  await page.route('**/api/notes/21', (route) => route.fulfill({ json: {
+    id: 21, revision: 3, title: '합성 노트', studied_on: '2026-11-01', subjects: [], sources: [], body_markdown: markdown,
+    images: { blk1: { url: PIXEL, alt: '합성 그림', expires_at: '2099-01-01T00:00:00Z' } }, glossary_terms: [], glossary_spans: [],
+  } }))
+}
+
+// 그린 결과를 비교할 수 있게 고른다: 이미지 주소와 Mermaid가 만드는 임의 id는 화면마다 달라 지운다.
+const renderedShape = (root: ReturnType<Page['locator']>) => root.evaluate((element) => element.innerHTML
+  .replace(/ (src|id|aria-labelledby|aria-describedby)="[^"]*"/g, '')
+  .replace(/mermaid-[0-9a-z-]+/gi, 'mermaid'))
+
+test('AC-3 편집기 미리보기와 학습자 노트 화면이 같은 모양으로 그린다', async ({ page }, testInfo) => {
+  const markdown = SAMPLE.replace('\n![만료 그림](note-image:blk2)', '')
+  await setup(page, { body: markdown })
+  await learnerNote(page, markdown)
+  await page.setViewportSize({ width: 1280, height: 900 })
+
+  await page.goto('/notes/21')
+  const learner = page.locator('[data-note-body]')
+  await expect(learner.locator('img')).toHaveCount(2, { timeout: 10_000 })
+  const learnerShape = await renderedShape(learner)
+  await testInfo.attach('학습자 화면', { body: await learner.screenshot(), contentType: 'image/png' })
+
+  await page.goto('/admin/notes/21')
+  const operator = preview(page).locator('[data-note-body]')
+  await expect(operator.locator('img')).toHaveCount(2, { timeout: 10_000 })
+  await testInfo.attach('편집기 미리보기', { body: await operator.screenshot(), contentType: 'image/png' })
+
+  expect(await renderedShape(operator)).toBe(learnerShape)
+  // 글자 크기·줄 간격도 같은 규칙을 쓰는지 본다(폭은 화면 배치가 달라 비교하지 않는다).
+  const style = (root: typeof learner) => root.locator(':is(h1, h2, h3, h4, p, pre, table)').evaluateAll((elements) => elements.map((el) => {
+    const s = getComputedStyle(el)
+    return [el.tagName, s.fontSize, s.lineHeight, s.fontWeight, s.color, s.marginTop, s.marginBottom].join(' ')
+  }))
+  const operatorStyle = await style(operator)
+  await page.goto('/notes/21')
+  await expect(learner.locator('img')).toHaveCount(2, { timeout: 10_000 })
+  expect(operatorStyle.length).toBeGreaterThan(3)
+  expect(operatorStyle).toEqual(await style(learner))
+})
