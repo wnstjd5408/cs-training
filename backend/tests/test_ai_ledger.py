@@ -5,7 +5,7 @@ SQL 함수 자체의 한도·동시성은 tests/integration/test_ai_ledger_sql.p
 
 import io
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 import pytest
@@ -21,6 +21,7 @@ from botocore.exceptions import (
 
 from app import ai_ledger
 from app.ai_ledger import (
+    CALL_SPECS,
     AiBudget,
     AiLimitReached,
     AiSettlementFailed,
@@ -807,3 +808,151 @@ def test_supabase_store_settle_and_quiz_claim():
 def test_api_error_for_rejects_other_exceptions():
     with pytest.raises(TypeError):
         api_error_for(ValueError("x"))
+
+
+# --- MEG-313: CS Agent 전용 모델·리전·단가 ---
+
+SOLAR_ARN = "arn:aws:sagemaker:ap-northeast-2:111122223333:endpoint/owner-solar-mini-quant"
+BASE_ENV = {"AI_DAILY_BUDGET_USD": "1", "AI_MONTHLY_BUDGET_USD": "5", "AI_INPUT_USD_PER_MTOK": "0.1",
+            "AI_OUTPUT_USD_PER_MTOK": "0.5"}
+SOLAR = replace(API_KEY, agent_model_id=SOLAR_ARN, agent_region="ap-northeast-2")
+ZERO_PRICED = replace(BUDGET, agent_input_usd_per_mtok=Decimal("0"), agent_output_usd_per_mtok=Decimal("0"))
+
+
+class Recording(FakeBedrock):
+    def __init__(self, response, seen):
+        super().__init__(response)
+        self.seen = seen
+
+    def converse(self, **kwargs):
+        self.seen.update(kwargs)
+        return super().converse(**kwargs)
+
+
+def test_agent_prices_are_optional_may_be_zero_and_must_come_in_pairs():
+    budget = AiBudget.from_env(BASE_ENV)
+    assert budget.agent_input_usd_per_mtok is None and budget.for_kind("agent") is budget
+    both = AiBudget.from_env({**BASE_ENV, "AI_AGENT_INPUT_USD_PER_MTOK": "2", "AI_AGENT_OUTPUT_USD_PER_MTOK": "10"})
+    agent = both.for_kind("agent")
+    assert (agent.input_usd_per_mtok, agent.output_usd_per_mtok) == (Decimal("2"), Decimal("10"))
+    # 하루·월 예산은 모든 kind가 함께 쓴다. E09·퀴즈·꼬리 질문은 기본 단가다.
+    assert agent.daily_usd == both.daily_usd and agent.monthly_usd == both.monthly_usd
+    for kind in ("explain", "quiz", "followup"):
+        assert both.for_kind(kind).input_usd_per_mtok == Decimal("0.1")
+    # Marketplace 엔드포인트처럼 시간 과금인 모델은 토큰 단가 0을 넣을 수 있다.
+    zero = AiBudget.from_env({**BASE_ENV, "AI_AGENT_INPUT_USD_PER_MTOK": "0", "AI_AGENT_OUTPUT_USD_PER_MTOK": "0"})
+    assert zero.for_kind("agent").cost(1000, 1000) == Decimal("0")
+    for bad in ({"AI_AGENT_INPUT_USD_PER_MTOK": "2"}, {"AI_AGENT_OUTPUT_USD_PER_MTOK": "10"},
+                {"AI_AGENT_INPUT_USD_PER_MTOK": "-1", "AI_AGENT_OUTPUT_USD_PER_MTOK": "10"},
+                {"AI_AGENT_INPUT_USD_PER_MTOK": "x", "AI_AGENT_OUTPUT_USD_PER_MTOK": "10"}):
+        # 잘못된 CS Agent 단가는 CS Agent kind만 막는다. 다른 kind는 기본 단가로 그대로 돈다.
+        broken = AiBudget.from_env({**BASE_ENV, **bad})
+        with pytest.raises(AiConfigError):
+            broken.for_kind("agent")
+        assert broken.for_kind("explain").input_usd_per_mtok == Decimal("0.1")
+    with pytest.raises(ValueError):
+        replace(BUDGET, agent_input_usd_per_mtok=Decimal("2"))
+
+
+def test_the_agent_model_and_prices_must_be_set_together():
+    from app.ai_ledger import validate_kind
+
+    priced = replace(BUDGET, agent_input_usd_per_mtok=Decimal("2"), agent_output_usd_per_mtok=Decimal("10"))
+    for settings, budget in ((SOLAR, BUDGET), (API_KEY, priced)):
+        with pytest.raises(AiConfigError):
+            validate_kind(settings, budget, "agent")
+        for kind in ("explain", "quiz", "followup"):
+            validate_kind(settings, budget, kind)
+    validate_kind(SOLAR, ZERO_PRICED, "agent")
+    validate_kind(API_KEY, BUDGET, "agent")
+    # 기본 모델과 같은 값은 바꾼 것으로 보지 않는다. 리전만 바꾸는 것도 단가 없이 된다.
+    validate_kind(replace(API_KEY, agent_model_id=API_KEY.model_id), BUDGET, "agent")
+    validate_kind(replace(API_KEY, agent_region="ap-northeast-2"), BUDGET, "agent")
+
+
+def test_a_mismatched_agent_config_fails_before_any_reservation():
+    store = FakeStore()
+    with pytest.raises(AiConfigError):
+        run_ai_call(store, SOLAR, BUDGET, user_id=USER, kind="agent", request_key=f"{USER}:k", prompt="p",
+                    client_factory=lambda s, t: FakeBedrock(OK))
+    assert store.reserved == [] and store.settled == []
+
+
+def test_settings_for_kind_swaps_model_and_region_only_for_the_agent():
+    from app.ai_ledger import model_id_for, settings_for_kind
+
+    agent = settings_for_kind(SOLAR, "agent")
+    assert (agent.model_id, agent.region) == (SOLAR_ARN, "ap-northeast-2")
+    assert agent.auth_mode == SOLAR.auth_mode
+    for kind in ("explain", "quiz", "followup"):
+        assert settings_for_kind(SOLAR, kind) is SOLAR
+        assert model_id_for(SOLAR, kind) == "global.openai.gpt-6-luna"
+    assert settings_for_kind(API_KEY, "agent") is API_KEY
+    region_only = settings_for_kind(replace(API_KEY, agent_region="ap-northeast-2"), "agent")
+    assert (region_only.model_id, region_only.region) == (API_KEY.model_id, "ap-northeast-2")
+
+
+def test_the_agent_call_uses_the_agent_model_region_and_price_from_reservation_to_settlement():
+    seen, factories = {}, []
+    store = FakeStore()
+
+    def factory(settings, token):
+        factories.append(settings)
+        return Recording(OK, seen)
+
+    run_ai_call(store, SOLAR, ZERO_PRICED, user_id=USER, kind="agent", request_key=f"{USER}:k", prompt="자료: 문장",
+                client_factory=factory)
+    # 클라이언트는 전용 리전, 호출은 전용 모델이고 OpenAI 전용 추론 필드가 없다.
+    assert [s.region for s in factories] == ["ap-northeast-2"]
+    assert seen["modelId"] == SOLAR_ARN and "additionalModelRequestFields" not in seen
+    # 예약액·정산액은 전용 단가(0)다.
+    assert store.reserved[0]["reserved_usd"] == Decimal("0")
+    [(_, basis, values)] = store.settled
+    assert basis == "usage" and values["actual_usd"] == Decimal("0")
+
+
+@pytest.mark.parametrize("kind", ["quiz", "followup", "explain"])
+def test_other_kinds_keep_the_default_model_region_and_fields_when_the_agent_model_is_set(kind):
+    seen, factories = {}, []
+    store = FakeStore()
+
+    def factory(settings, token):
+        factories.append(settings)
+        return Recording(OK, seen)
+
+    run_ai_call(store, SOLAR, ZERO_PRICED, user_id=USER, kind=kind, request_key=f"{USER}:{kind}", prompt="p",
+                client_factory=factory)
+    assert [s.region for s in factories] == [API_KEY.region]
+    assert seen["modelId"] == API_KEY.model_id
+    assert seen["additionalModelRequestFields"] == {"reasoning": {"effort": CALL_SPECS[kind].effort}}
+    assert store.reserved[0]["reserved_usd"] == BUDGET.reserve_amount("p", CALL_SPECS[kind].max_tokens)
+
+
+def test_a_bad_agent_config_releases_a_claimed_first_reservation():
+    store = FakeStore()
+    claimed = Reservation(ledger_id=7, attempt_no=1)
+    with pytest.raises(AiConfigError):
+        run_ai_call(store, SOLAR, BUDGET, user_id=USER, kind="agent", request_key=f"{USER}:k", prompt="p",
+                    first_reservation=claimed, client_factory=lambda s, t: FakeBedrock(OK))
+    assert [(lid, outcome) for lid, outcome, _ in store.settled] == [(7, "released")]
+
+
+def test_an_endpoint_arn_must_match_the_call_region():
+    from app.ai_ledger import validate_kind
+
+    # ARN은 서울인데 리전을 빠뜨리면 기본 리전(도쿄)으로 부르게 된다. 예약 전에 막는다.
+    wrong = replace(API_KEY, agent_model_id=SOLAR_ARN)
+    with pytest.raises(AiConfigError):
+        validate_kind(wrong, ZERO_PRICED, "agent")
+    validate_kind(SOLAR, ZERO_PRICED, "agent")
+    # 리전이 빈 foundation-model ARN은 보지 않는다.
+    fm = replace(API_KEY, agent_model_id="arn:aws:bedrock:::foundation-model/openai.gpt-6-luna")
+    validate_kind(fm, ZERO_PRICED, "agent")
+
+
+def test_an_invalid_agent_price_reports_the_price_error_not_the_pairing_error():
+    from app.ai_ledger import validate_kind
+
+    broken = AiBudget.from_env({**BASE_ENV, "AI_AGENT_INPUT_USD_PER_MTOK": "-1", "AI_AGENT_OUTPUT_USD_PER_MTOK": "0"})
+    with pytest.raises(AiConfigError, match="0 이상"):
+        validate_kind(SOLAR, broken, "agent")
