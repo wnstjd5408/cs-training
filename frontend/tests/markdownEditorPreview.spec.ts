@@ -167,7 +167,7 @@ test('NFR 27,463자 본문에서 입력 반응 시간이 200ms 이하다', async
   await page.waitForTimeout(1_200)
   const durations = await page.evaluate(() => (window as unknown as { __durations: number[] }).__durations)
   expect(Math.max(0, ...durations)).toBeLessThanOrEqual(200)
-  // NFR: 5만 자 이하 본문은 입력을 멈춘 뒤 1초 안에 미리보기에 반영한다.
+  // NFR: 1만 자가 넘는 본문은 입력을 멈춘 뒤 2초 안에 미리보기에 반영한다(2026-11-30 사용자 결정 A안, 예전 목표 1초).
   await page.keyboard.type('\n## 반영 확인\n')
-  await expect(preview(page).getByRole('heading', { name: '반영 확인' })).toBeVisible({ timeout: 1_000 })
+  await expect(preview(page).getByRole('heading', { name: '반영 확인' })).toBeVisible({ timeout: 2_000 })
 })

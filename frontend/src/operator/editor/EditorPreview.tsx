@@ -10,13 +10,15 @@ const PREVIEW_MESSAGES = {
   previewFailed: '미리보기를 보여 주지 못했어요. 입력과 저장은 그대로 할 수 있어요.',
 }
 
-const LARGE_BODY = 50_000
-const LARGE_DELAY_MS = 400
+// 1만 자를 넘으면 본문 해석만 수백 ms라 입력이 막힌다. 입력을 멈춘 뒤에만 갱신한다
+// (2026-11-30 사용자 결정 A안: 긴 본문 반영 목표 1초 → 2초, 측정 근거는 MEG-225 기록).
+const LARGE_BODY = 10_000
+const LARGE_DELAY_MS = 300
 const NO_SPANS: NoteReadResponse['glossary_spans'] = []
 const noop = () => {}
 const PreviewBody = memo(NoteBody)
 
-// 5만 자 이하는 바로(뒤로 미뤄) 갱신하고, 넘으면 입력을 멈춘 뒤 갱신한다(spec NFR, PRD v0.1).
+// 1만 자 이하는 바로(뒤로 미뤄) 갱신하고, 넘으면 입력을 멈춘 뒤 갱신한다.
 function usePreviewBody(body: string): string {
   const [late, setLate] = useState(body)
   useEffect(() => {
