@@ -1,13 +1,12 @@
-// 운영자 마크다운 편집기의 미리보기(MEG-225 Phase 4). 학습자 렌더러(NoteBody)를 그대로 쓰고 용어 링크는 그리지 않는다.
-// 계획 v0.3 Complexity note에 따라 MarkdownEditor.tsx에서 나눈 파일이다. 기준 폭 훅은 컴포넌트 파일 규칙(oxlint only-export-components) 때문에 useMatches.ts에 둔다.
+// 운영자 편집기의 「학습자 화면으로 보기」 패널(MEG-225 Phase 4, MEG-316). 학습자 렌더러(NoteBody)를 그대로 쓰고 용어 링크는 그리지 않는다.
 import { Component, memo, useCallback, useDeferredValue, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { NoteReadResponse } from '../../api/types.ts'
 import { NoteBody } from '../../notes/NoteBody.tsx'
 
-// 화면 문구. 확정 문구(2026-11-27 김준성 디자인 결정 5).
+// 화면 문구. 캔버스 Version 148 승인본(F5-1b-live-notice 4번, 2026-12-01).
 const PREVIEW_MESSAGES = {
-  previewFailed: '미리보기를 보여 주지 못했어요. 입력과 저장은 그대로 할 수 있어요.',
+  previewFailed: '학습자 화면을 보여 주지 못했어요. 입력과 저장은 그대로 할 수 있어요.',
 }
 
 // 1만 자를 넘으면 본문 해석만 수백 ms라 입력이 막힌다. 입력을 멈춘 뒤에만 갱신한다

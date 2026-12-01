@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { getNote } from '../src/operator/notes/notesApi.ts'
 import type { OperatorFetch } from '../src/operator/notes/notesApi.ts'
-import { COMMANDS, applySlash, codeBlockCommand, continueList, fenceAround, filterCommands, runCommand, setFenceLanguage, slashQuery, toEdit } from '../src/operator/editor/textCommands.ts'
+import { COMMANDS, SLASH_COMMANDS, applySlash, codeBlockCommand, continueList, fenceAround, filterCommands, indentLines, runCommand, setFenceLanguage, slashQuery, taskShortcut, toEdit, toggleTask, unformatLine } from '../src/operator/editor/textCommands.ts'
 import type { TextState } from '../src/operator/editor/textCommands.ts'
 
 // MEG-225 운영자 편집기의 화면 계약. 브라우저 없이 Node에서 순수 함수만 시험한다.
@@ -29,8 +29,9 @@ function at(marked: string): TextState {
 }
 const sel = (s: TextState) => s.value.slice(s.start, s.end)
 
-test('명령은 12개이고 이름이 spec과 같다', () => {
-  expect(COMMANDS.map((c) => c.label)).toEqual(['제목 1', '제목 2', '제목 3', '굵게', '기울임', '인라인 코드', '코드 블록', '목록', '번호 목록', '인용', '링크', '표'])
+test('MEG-316 서식 버튼은 13개(할 일 추가), `/` 메뉴는 15개이고 이름이 캔버스 승인본과 같다', () => {
+  expect(COMMANDS.map((c) => c.label)).toEqual(['제목 1', '제목 2', '제목 3', '굵게', '기울임', '인라인 코드', '코드 블록', '목록', '번호 목록', '할 일', '인용', '링크', '표'])
+  expect(SLASH_COMMANDS.map((c) => c.label)).toEqual(['제목 1', '제목 2', '제목 3', '할 일 목록', '글머리 목록', '번호 목록', '인용', '코드 블록', '표', '구분선', '굵게', '기울임', '인라인 코드', '취소선', '링크'])
 })
 
 test('AC-1.1·AC-1.2 굵게는 감싸고, 다시 누르면 푼다', () => {
@@ -141,9 +142,11 @@ test('AC-4.2·AC-4.3 `/` 검색은 줄 처음에서만, 친 글자로 좁힌다'
   expect(slashQuery(at('a\n  /표|'))).toEqual({ from: 4, query: '표' })
   expect(slashQuery(at('글자 /|'))).toBeNull()
   expect(slashQuery(at('```\n/|'))).toBeNull()
-  expect(filterCommands('').length).toBe(12)
+  expect(filterCommands('').length).toBe(15)
   expect(filterCommands('표').map((c) => c.id)).toEqual(['table'])
-  expect(filterCommands('목록').map((c) => c.id)).toEqual(['bullet', 'ordered'])
+  expect(filterCommands('목록').map((c) => c.id)).toEqual(['todo', 'bullet', 'ordered'])
+  expect(filterCommands('h2').map((c) => c.id)).toEqual(['h2'])
+  expect(filterCommands('제목1').map((c) => c.id)).toEqual(['h1'])
   expect(filterCommands('없는이름')).toEqual([])
 })
 
@@ -187,6 +190,49 @@ test('리뷰 반영: 줄 명령은 빈 줄을 건너뛰고, 목록 종류는 기
 test('리뷰 반영: 들여쓴 줄을 제목으로 바꾸면 앞 공백을 지운다', () => {
   expect(applySlash('h2', at('  /|'), 2).value).toBe('## ')
   expect(runCommand('h1', at('   제목|')).value).toBe('# 제목')
+})
+
+// MEG-316 라이브 미리보기 편집기에서 더한 명령. `[` 표기가 할 일 기호와 겹쳐 TextState를 직접 만든다.
+const caret = (value: string, pos = value.length): TextState => ({ value, start: pos, end: pos })
+
+test('MEG-316 할 일·취소선·구분선 명령', () => {
+  expect(runCommand('todo', caret('우유')).value).toBe('- [ ] 우유')
+  expect(runCommand('todo', caret('- 우유')).value).toBe('- [ ] 우유')
+  expect(runCommand('todo', caret('- [ ] 우유')).value).toBe('우유')
+  expect(runCommand('bullet', caret('- [ ] 우유')).value).toBe('- 우유')
+  expect(runCommand('strike', { value: 'old', start: 0, end: 3 }).value).toBe('~~old~~')
+  expect(runCommand('hr', caret('')).value).toBe('---\n')
+})
+
+test('MEG-316 D-074 변경: 할 일은 할 일로 잇고, 빈 할 일은 목록을 끝낸다', () => {
+  expect(continueList(caret('- [ ] 우유'))!.value).toBe('- [ ] 우유\n- [ ] ')
+  expect(continueList(caret('- [x] 우유'))!.value).toBe('- [x] 우유\n- [ ] ')
+  expect(continueList(caret('- [ ] 우유\n- [ ] '))!.value).toBe('- [ ] 우유\n')
+  expect(continueList(caret('  - '))!.value).toBe('')
+})
+
+test('MEG-316 줄 처음 Backspace는 기호를 지우고, 들여쓴 목록은 한 단계 내어쓴다', () => {
+  expect(unformatLine(caret('# 제목', 2))!.value).toBe('제목')
+  expect(unformatLine(caret('> 인용', 2))!.value).toBe('인용')
+  expect(unformatLine(caret('- [ ] 할 일', 6))!.value).toBe('할 일')
+  expect(unformatLine(caret('1. 번호', 3))!.value).toBe('번호')
+  expect(unformatLine(caret('  - 하위', 4))).toEqual({ value: '- 하위', start: 2, end: 2 })
+  expect(unformatLine(caret('  - [ ] 하위', 8))!.value).toBe('- [ ] 하위')
+  expect(unformatLine(caret('# 제목', 3))).toBeNull()
+  expect(unformatLine(caret('```\n# x', 6))).toBeNull()
+})
+
+test('MEG-316 할 일 체크, `[]` 바로 치기, 들여쓰기', () => {
+  expect(toggleTask(caret('- [ ] 우유', 3))!.value).toBe('- [x] 우유')
+  expect(toggleTask(caret('- [X] 우유', 3))!.value).toBe('- [ ] 우유')
+  expect(toggleTask(caret('우유'))).toBeNull()
+  const task = taskShortcut(caret('[]'))!
+  expect(task.value).toBe('- [ ] ')
+  expect(task.start).toBe(6)
+  expect(taskShortcut(caret('글자 []'))).toBeNull()
+  expect(indentLines(caret('- 하위', 2), 1)).toEqual({ value: '  - 하위', start: 4, end: 4 })
+  expect(indentLines(caret('  - 하위', 4), -1)).toEqual({ value: '- 하위', start: 2, end: 2 })
+  expect(indentLines({ value: 'a\n b', start: 0, end: 4 }, -1).value).toBe('a\nb')
 })
 
 // ---- MEG-315 코드 블록 언어(기술 검토 8절) ----
