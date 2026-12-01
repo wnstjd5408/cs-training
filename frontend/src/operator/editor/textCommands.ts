@@ -8,9 +8,10 @@ export type TextState = { value: string; start: number; end: number }
 // 원문의 [from, to)를 insert로 바꾸고, 바꾼 뒤 선택을 [selectStart, selectEnd)로 둔다(바꾼 뒤 원문 기준).
 export type TextEdit = { from: number; to: number; insert: string; selectStart: number; selectEnd: number }
 
-export type CommandId = 'h1' | 'h2' | 'h3' | 'bold' | 'italic' | 'code' | 'codeBlock' | 'bullet' | 'ordered' | 'quote' | 'link' | 'table'
+export type CommandId =
+  | 'h1' | 'h2' | 'h3' | 'bold' | 'italic' | 'code' | 'strike' | 'codeBlock' | 'bullet' | 'ordered' | 'todo' | 'quote' | 'link' | 'table' | 'hr'
 
-// 버튼 줄과 `/` 메뉴의 순서와 이름. 이름은 디자인 승인본을 따른다(Phase 0).
+// 서식 버튼 줄의 순서와 이름. MEG-316 캔버스 Version 148 승인본(2026-12-01): v0.1의 12개에 「할 일」을 번호 목록 뒤에 더한다.
 export const COMMANDS: ReadonlyArray<{ id: CommandId; label: string }> = [
   { id: 'h1', label: '제목 1' },
   { id: 'h2', label: '제목 2' },
@@ -21,17 +22,40 @@ export const COMMANDS: ReadonlyArray<{ id: CommandId; label: string }> = [
   { id: 'codeBlock', label: '코드 블록' },
   { id: 'bullet', label: '목록' },
   { id: 'ordered', label: '번호 목록' },
+  { id: 'todo', label: '할 일' },
   { id: 'quote', label: '인용' },
   { id: 'link', label: '링크' },
   { id: 'table', label: '표' },
 ]
 
-const WRAP_MARK: Partial<Record<CommandId, string>> = { bold: '**', italic: '*', code: '`' }
+// `/` 메뉴 항목. 오른쪽 hint는 바로 치는 기호나 단축키다(캔버스 F5-1b-live-slash, 15개).
+// keys는 좁히기에 쓰는 다른 이름이다. 한글 이름과 영문 이름(h1, table 등)으로 좁힐 수 있다.
+export type SlashCommand = { id: CommandId; label: string; hint: string; keys: string }
+export const SLASH_COMMANDS: ReadonlyArray<SlashCommand> = [
+  { id: 'h1', label: '제목 1', hint: '# 띄어쓰기', keys: 'h1 heading 제목 큰' },
+  { id: 'h2', label: '제목 2', hint: '## 띄어쓰기', keys: 'h2 heading 제목 중간' },
+  { id: 'h3', label: '제목 3', hint: '### 띄어쓰기', keys: 'h3 heading 제목 작은' },
+  { id: 'todo', label: '할 일 목록', hint: '[] 띄어쓰기', keys: 'todo task check 할일 체크 목록' },
+  { id: 'bullet', label: '글머리 목록', hint: '- 띄어쓰기', keys: 'bullet list ul 목록 글머리' },
+  { id: 'ordered', label: '번호 목록', hint: '1. 띄어쓰기', keys: 'number ordered ol 목록 번호' },
+  { id: 'quote', label: '인용', hint: '> 띄어쓰기', keys: 'quote 인용' },
+  { id: 'codeBlock', label: '코드 블록', hint: '```', keys: 'code block 코드 블록' },
+  { id: 'table', label: '표', hint: '| --- |', keys: 'table 표' },
+  { id: 'hr', label: '구분선', hint: '---', keys: 'divider hr line 구분선' },
+  { id: 'bold', label: '굵게', hint: 'Ctrl+B', keys: 'bold strong 굵게' },
+  { id: 'italic', label: '기울임', hint: 'Ctrl+I', keys: 'italic em 기울임' },
+  { id: 'code', label: '인라인 코드', hint: 'Ctrl+E', keys: 'inline code 코드' },
+  { id: 'strike', label: '취소선', hint: 'Ctrl+Shift+S', keys: 'strike 취소선' },
+  { id: 'link', label: '링크', hint: 'Ctrl+K', keys: 'link url 링크 주소' },
+]
+
+const WRAP_MARK: Partial<Record<CommandId, string>> = { bold: '**', italic: '*', code: '`', strike: '~~' }
 const HEADING_LEVEL: Partial<Record<CommandId, number>> = { h1: 1, h2: 2, h3: 3 }
 const HEADING = /^#{1,6} /
-// 줄 앞 기호. 첫 묶음은 들여쓰기다(인용은 빈 묶음).
-const LINE_PATTERN = { bullet: /^(\s*)[-*+] /, ordered: /^(\s*)\d+\. /, quote: /^()> ?/ } as const
+// 줄 앞 기호. 첫 묶음은 들여쓰기다(인용은 빈 묶음). 할 일은 글머리 목록보다 먼저 지운다(`- [ ] `가 `- `로도 맞기 때문).
+const LINE_PATTERN = { todo: /^(\s*)[-*+] \[[ xX]\] /, bullet: /^(\s*)[-*+] /, ordered: /^(\s*)\d+\. /, quote: /^()> ?/ } as const
 const LIST_ITEM = /^(\s*)([-*+]|(\d+)\.) (.*)$/
+const TASK = /^\[[ xX]\](?: (.*))?$/
 const FENCE = /^\s*(`{3,}|~{3,})/
 // 구분선(* * *, - - -, ___)은 목록이 아니다.
 const THEMATIC_BREAK = /^\s*([-*_])(\s*\1){2,}\s*$/
@@ -144,17 +168,19 @@ function prefixLines(state: TextState, kind: keyof typeof LINE_PATTERN): TextSta
   // 여러 줄 중 빈 줄은 건드리지 않는다. 빈 줄 하나뿐이면(`/` 메뉴로 새 줄에 넣을 때) 그 줄에 기호를 넣는다.
   const filled = lines.filter((line) => line.trim() !== '')
   const skipBlank = filled.length > 0
-  const all = skipBlank && filled.every((line) => pattern.test(line))
   let count = 0
+  // 할 일 줄은 글머리 목록 기호(`- `)로도 맞지만 글머리 목록이 걸린 것으로 보지 않는다.
+  const has = (line: string) => pattern.test(line) && (kind !== 'bullet' || !LINE_PATTERN.todo.test(line))
+  const all = skipBlank && filled.every(has)
   const next = all
     ? lines.map((line) => strip(line, pattern))
     : lines.map((line) => {
       if (skipBlank && line.trim() === '') return line
-      // 목록 ↔ 번호 목록은 기호를 바꾼다(`- 1. a`가 되지 않게). 인용은 목록 위에 겹친다.
-      const bare = kind === 'quote' ? strip(line, pattern) : strip(strip(line, LINE_PATTERN.bullet), LINE_PATTERN.ordered)
+      // 목록·번호 목록·할 일 사이는 기호를 바꾼다(`- 1. a`가 되지 않게). 인용은 목록 위에 겹친다.
+      const bare = kind === 'quote' ? strip(line, pattern) : strip(strip(strip(line, LINE_PATTERN.todo), LINE_PATTERN.bullet), LINE_PATTERN.ordered)
       const indent = /^\s*/.exec(bare)![0]
       count += 1
-      const mark = kind === 'bullet' ? '- ' : kind === 'ordered' ? `${count}. ` : '> '
+      const mark = kind === 'bullet' ? '- ' : kind === 'ordered' ? `${count}. ` : kind === 'todo' ? '- [ ] ' : '> '
       return indent + mark + bare.slice(indent.length)
     })
   const insert = next.join('\n')
@@ -196,6 +222,16 @@ function blockCommand(state: TextState, id: 'codeBlock' | 'table', language?: st
   return insertBlock(state, from, to, TABLE, 2, 5)
 }
 
+// 구분선. 블록처럼 앞뒤를 빈 줄로 떼고 다음 줄에 커서를 둔다.
+function rule(state: TextState): TextState {
+  const lineFrom = lineStartOf(state.value, state.start)
+  const lineTo = lineEndOf(state.value, state.start)
+  const emptyLine = state.value.slice(lineFrom, lineTo).trim() === ''
+  const from = emptyLine ? lineFrom : lineTo
+  const done = insertBlock(state, from, lineTo, '---\n', 4)
+  return done
+}
+
 function link(state: TextState): TextState {
   const { value, start, end } = state
   if (start === end) {
@@ -214,8 +250,9 @@ export function runCommand(id: CommandId, state: TextState, options: { language?
   if (mark) return wrap(state, mark)
   const level = HEADING_LEVEL[id]
   if (level) return heading(state, level)
-  if (id === 'bullet' || id === 'ordered' || id === 'quote') return prefixLines(state, id)
+  if (id === 'bullet' || id === 'ordered' || id === 'todo' || id === 'quote') return prefixLines(state, id)
   if (id === 'codeBlock' || id === 'table') return blockCommand(state, id)
+  if (id === 'hr') return rule(state)
   return link(state)
 }
 
@@ -225,15 +262,72 @@ export function continueList(state: TextState): TextState | null {
   if (start !== end) return null
   const lineStart = lineStartOf(value, start)
   const lineEnd = lineEndOf(value, start)
-  if (start !== lineEnd || insideFence(value, lineStart)) return null
-  if (THEMATIC_BREAK.test(value.slice(lineStart, lineEnd))) return null
-  const match = LIST_ITEM.exec(value.slice(lineStart, lineEnd))
-  if (!match) return null
+  if (start !== lineEnd) return null
+  const text = value.slice(lineStart, lineEnd)
+  if (THEMATIC_BREAK.test(text)) return null
+  const match = LIST_ITEM.exec(text)
+  // 코드 블록 검사는 원문 앞부분을 모두 읽으니 목록 줄일 때만 한다.
+  if (!match || insideFence(value, lineStart)) return null
   const [, indent, marker, number, content] = match
+  // 할 일(`- [ ] 글자`)은 다음 항목도 할 일로 잇는다(MEG-316, D-074 변경). 빈 할 일은 목록을 끝낸다.
+  const task = number === undefined ? TASK.exec(content) : null
+  const itemText = task ? task[1] ?? '' : content
   // 빈 항목: 기호를 지우고 목록을 끝낸다(새 줄을 더하지 않는다).
-  if (content.trim() === '') return replace(state, lineStart, lineEnd, '', lineStart, lineStart)
-  const next = `\n${indent}${number === undefined ? marker : `${Number(number) + 1}.`} `
+  if (itemText.trim() === '') return replace(state, lineStart, lineEnd, '', lineStart, lineStart)
+  const next = `\n${indent}${number === undefined ? marker : `${Number(number) + 1}.`} ${task ? '[ ] ' : ''}`
   return replace(state, start, end, next, start + next.length, start + next.length)
+}
+
+// 줄 처음 기호 바로 뒤에서 Backspace를 누르면 그 기호를 지워 본문으로 되돌린다(MEG-316, Notion 방식).
+// 들여쓴 글머리·번호·할 일 목록은 기호를 지우지 않고 한 단계 내어쓴다.
+const ANY_PREFIX = /^(\s*)(#{1,6} |> |[-*+] \[[ xX]\] |[-*+] |\d+[.)] )/
+export function unformatLine(state: TextState): TextState | null {
+  const { value, start, end } = state
+  if (start !== end) return null
+  const lineStart = lineStartOf(value, start)
+  const match = ANY_PREFIX.exec(value.slice(lineStart, lineEndOf(value, lineStart)))
+  if (!match || start !== lineStart + match[0].length || insideFence(value, lineStart)) return null
+  if (match[1].length > 0 && /^[-*+\d]/.test(match[2])) return indentLines(state, -1)
+  const from = lineStart + match[1].length
+  return replace(state, from, start, '', from, from)
+}
+
+// 할 일 체크와 해제(Ctrl/Cmd+Enter). 할 일 줄이 아니면 null이다.
+export function toggleTask(state: TextState): TextState | null {
+  const lineStart = lineStartOf(state.value, state.start)
+  const match = /^(\s*[-*+] \[)([ xX])\]/.exec(state.value.slice(lineStart, lineEndOf(state.value, lineStart)))
+  if (!match) return null
+  const at = lineStart + match[1].length
+  return replace(state, at, at + 1, match[2] === ' ' ? 'x' : ' ', state.start, state.end)
+}
+
+// 줄 처음에 `[]`를 치고 띄어쓰기를 누르면 할 일로 바꾼다(Notion 방식). 바꿀 줄이 아니면 null이다.
+export function taskShortcut(state: TextState): TextState | null {
+  const { value, start, end } = state
+  if (start !== end) return null
+  const lineStart = lineStartOf(value, start)
+  const match = /^(\s*)\[\]$/.exec(value.slice(lineStart, start))
+  if (!match || insideFence(value, lineStart)) return null
+  const from = lineStart + match[1].length
+  return replace(state, from, start, '- [ ] ', from + 6, from + 6)
+}
+
+// 들여쓰기(Tab)·내어쓰기(Shift+Tab). 선택이 걸친 줄마다 앞 공백 2칸을 넣거나 뺀다(MEG-316).
+export function indentLines(state: TextState, direction: 1 | -1): TextState {
+  const { from, to } = lineRange(state)
+  const lines = state.value.slice(from, to).split('\n')
+  let shiftStart = 0
+  let shiftTotal = 0
+  const next = lines.map((line, index) => {
+    const delta = direction > 0 ? 2 : -/^ {0,2}/.exec(line)![0].length
+    if (index === 0) shiftStart = delta
+    shiftTotal += delta
+    return direction > 0 ? `  ${line}` : line.slice(-delta)
+  })
+  const insert = next.join('\n')
+  const start = Math.max(from, state.start + shiftStart)
+  const end = Math.max(start, state.end + shiftTotal)
+  return replace(state, from, to, insert, start, end)
 }
 
 // 줄 처음(앞 공백 허용)의 `/`부터 커서까지. 메뉴 대상이 아니면 null이다.
@@ -245,9 +339,11 @@ export function slashQuery(state: TextState): { from: number; query: string } | 
   return { from: lineStart + match[1].length, query: match[2] }
 }
 
-export function filterCommands(query: string): Array<(typeof COMMANDS)[number]> {
-  const q = query.trim()
-  return COMMANDS.filter((command) => command.label.includes(q))
+// `/` 뒤 글자로 메뉴를 좁힌다. 이름(띄어쓰기 무시) 일부 또는 다른 이름의 앞부분이 맞으면 남긴다.
+export function filterCommands(query: string): SlashCommand[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return [...SLASH_COMMANDS]
+  return SLASH_COMMANDS.filter((command) => command.label.replace(/\s/g, '').toLowerCase().includes(q.replace(/\s/g, '')) || command.keys.split(' ').some((key) => key.startsWith(q)))
 }
 
 // `/` 메뉴에서 고른 명령. `/`부터 커서까지 지운 뒤 그 자리에 명령을 적용한다.

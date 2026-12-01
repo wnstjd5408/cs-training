@@ -19,6 +19,12 @@
     "test:e2e:deployed": "playwright test -c playwright.deployed.config.ts"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
     "highlight.js": "~11.11.1",
     "lowlight": "^3.3.0",
     "mdast-util-from-markdown": "^2.1.0",

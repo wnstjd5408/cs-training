@@ -1,7 +1,8 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import { docOf, editor, setDoc, typeText, withView } from './liveEditor.ts'
 
-// MEG-225 미리보기. VITE_API_MOCK을 끈 빌드(playwright.notes.config.ts)에서 합성 응답으로 운영자 노트 편집 화면을 시험한다.
+// MEG-225 미리보기, MEG-316에서 「학습자 화면으로 보기」 패널로 바뀜. VITE_API_MOCK을 끈 빌드(playwright.notes.config.ts)에서 합성 응답으로 운영자 노트 편집 화면을 시험한다.
 // 본문은 합성 자료다(prd 노트 원문을 쓰지 않는다).
 const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 const SAMPLE = [
@@ -51,15 +52,20 @@ async function setup(page: Page, options: { body?: string; conflict?: boolean } 
   return saved
 }
 
-const preview = (page: Page) => page.locator('section[aria-label="미리보기"]')
-const body = (page: Page) => page.getByRole('textbox', { name: '본문' })
+const preview = (page: Page) => page.getByRole('region', { name: '학습자 화면' })
+const body = (page: Page) => editor(page)
+// 패널은 기본으로 닫혀 있다(MEG-316). 넓은 화면은 버튼 줄 오른쪽, 좁은 화면은 편집 칸 아래의 버튼으로 연다.
+async function openPanel(page: Page) {
+  await page.getByRole('button', { name: '학습자 화면으로 보기' }).filter({ visible: true }).click()
+  await expect(preview(page)).toBeVisible()
+}
 
 test('AC-6.1·AC-6.2·AC-6.4·AC-6.6 넓은 화면은 나란히 그리고 이미지·Mermaid가 보이며 용어 링크는 없다', async ({ page }) => {
   await setup(page)
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/admin/notes/21')
   await expect(body(page)).toBeVisible()
-  await expect(preview(page)).toBeVisible()
+  await openPanel(page)
   await expect(preview(page).getByRole('heading', { name: '합성 제목' })).toBeVisible()
   await expect(preview(page).locator('img[alt="합성 그림"]')).toBeVisible()
   // AC-6.4는 구조로 보장한다: 미리보기는 용어 위치(spans)를 넘기지 않는다(E15에도 없다). 시험은 회귀만 막는다.
@@ -68,9 +74,7 @@ test('AC-6.1·AC-6.2·AC-6.4·AC-6.6 넓은 화면은 나란히 그리고 이미
   await expect(preview(page).getByText('이미지를 불러오지 못했어요 (만료 그림)')).toBeVisible()
   await expect(preview(page).getByRole('radio', { name: '다이어그램만' })).toBeVisible()
   await expect(preview(page).locator('img')).toHaveCount(2, { timeout: 10_000 })
-  await body(page).press('End')
-  await body(page).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0))
-  await page.keyboard.type('# 새 머리\n')
+  await setDoc(body(page), '# 새 머리\n' + (await docOf(body(page))))
   await expect(preview(page).getByRole('heading', { name: '새 머리' })).toBeVisible({ timeout: 1_000 })
 })
 
@@ -82,6 +86,7 @@ test('AC-6.3 만료된 이미지는 대체 문구로 보이고 노트를 다시 
   })
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/admin/notes/21')
+  await openPanel(page)
   await expect(preview(page).getByText('이미지를 불러오지 못했어요')).toBeVisible()
   // 개발 서버는 StrictMode라 처음 읽기가 두 번일 수 있다. 실패를 본 뒤에 더 읽지 않는지를 본다.
   const seen = reads
@@ -93,34 +98,24 @@ test('Error Scenario Mermaid 문법 오류는 학습자 화면과 같은 안내�
   await setup(page, { body: '```mermaid\ngraph ??? -->\n```' })
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/admin/notes/21')
+  await openPanel(page)
   await expect(preview(page).getByText('Mermaid 문법 오류로 다이어그램을 표시할 수 없어요.')).toBeVisible({ timeout: 10_000 })
 })
 
-test('좁은 화면 미리보기 탭에서 빈 본문을 저장하면 편집 탭으로 돌아가 필수 입력을 알린다', async ({ page }) => {
-  await setup(page, { body: '' })
-  await page.setViewportSize({ width: 375, height: 812 })
-  await page.goto('/admin/notes/21')
-  const tabs = page.getByRole('tablist', { name: '보기' })
-  await tabs.getByRole('tab', { name: '미리보기' }).click()
-  await page.getByRole('button', { name: '저장' }).click()
-  await expect(tabs.getByRole('tab', { name: '편집' })).toHaveAttribute('aria-selected', 'true')
-  await expect(body(page)).toBeVisible()
-  await expect(body(page)).toBeFocused()
-})
-
-test('AC-6.7·AC-6.8 375px에서는 탭으로 바꿔 보고, 서식 버튼으로 고쳐 저장한다', async ({ page }) => {
+test('AC-7 375px에서 서식 버튼으로 고치고, 편집 칸 아래에서 학습자 화면을 열고, 저장한다', async ({ page }) => {
   const saved = await setup(page, { body: 'abc' })
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/admin/notes/21')
-  const tabs = page.getByRole('tablist', { name: '보기' })
-  await expect(tabs.getByRole('tab', { name: '편집' })).toHaveAttribute('aria-selected', 'true')
+  await expect(body(page)).toBeVisible()
   await expect(preview(page)).toBeHidden()
-  await body(page).evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(0, 3) })
+  await setDoc(body(page), 'abc')
+  await body(page).press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+a`)
   await page.getByRole('group', { name: '서식' }).getByRole('button', { name: '굵게', exact: true }).click()
-  await tabs.getByRole('tab', { name: '미리보기' }).click()
-  await expect(body(page)).toBeHidden()
+  await openPanel(page)
+  const editorBox = (await body(page).boundingBox())!
+  const panelBox = (await preview(page).boundingBox())!
+  expect(panelBox.y).toBeGreaterThan(editorBox.y + editorBox.height)
   await expect(preview(page).locator('strong')).toHaveText('abc')
-  await tabs.getByRole('tab', { name: '편집' }).click()
   await page.getByRole('button', { name: '저장' }).click()
   await expect.poll(() => saved.status).toBe(200)
   expect((saved.body as { body_markdown: string }).body_markdown).toBe('**abc**')
@@ -130,7 +125,8 @@ test('AC-7.1 바꾸지 않고 저장하면 원문이 글자 단위로 같다', a
   const saved = await setup(page)
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/admin/notes/21')
-  await expect(body(page)).toHaveValue(SAMPLE)
+  await expect(body(page)).toBeVisible()
+  expect(await docOf(body(page))).toBe(SAMPLE)
   await page.getByRole('button', { name: '저장' }).click()
   await expect.poll(() => saved.status).toBe(200)
   expect((saved.body as { body_markdown: string }).body_markdown).toBe(SAMPLE)
@@ -144,28 +140,27 @@ test('AC-7.3·AC-7.4 충돌 안내와 무효화 안내는 그대로다', async (
   await page.getByRole('button', { name: '저장' }).click()
   await expect(page.getByText('이 노트가 다른 곳에서 바뀌었어요.', { exact: false })).toBeVisible()
   await expect(page.getByRole('button', { name: '다시 불러오기' })).toBeVisible()
-  await expect(body(page)).toHaveValue(SAMPLE)
+  expect(await docOf(body(page))).toBe(SAMPLE)
 })
 
 test('리뷰 반영: 1만 자를 넘는 순간 예전 본문을 보이지 않는다', async ({ page }) => {
   await setup(page, { body: '## 처음 본문' })
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/admin/notes/21')
+  await openPanel(page)
   await expect(preview(page).getByRole('heading', { name: '처음 본문' })).toBeVisible()
-  await body(page).fill('## 바뀐 본문')
+  await setDoc(body(page), '## 바뀐 본문')
   await expect(preview(page).getByRole('heading', { name: '바뀐 본문' })).toBeVisible()
   // 1만 자를 넘기면 300ms 동안은 직전 미리보기를 그대로 둔다. 그 사이 처음 본문으로 돌아가면 안 된다.
-  const seen = await body(page).evaluate(async (el: HTMLTextAreaElement, text) => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text)
-    el.dispatchEvent(new Event('input', { bubbles: true }))
-    const section = document.querySelector('section[aria-label="미리보기"]')!
+  await setDoc(body(page), '## 바뀐 본문\n\n' + 'a'.repeat(11_000))
+  const seen = await preview(page).evaluate(async (section) => {
     const texts: string[] = []
     for (let i = 0; i < 10; i += 1) {
       await new Promise((resolve) => setTimeout(resolve, 20))
       texts.push(section.textContent ?? '')
     }
     return texts
-  }, '## 바뀐 본문\n\n' + 'a'.repeat(11_000))
+  })
   expect(seen.some((text) => text.includes('처음 본문'))).toBe(false)
 })
 
@@ -182,7 +177,7 @@ const renderedShape = (root: ReturnType<Page['locator']>) => root.evaluate((elem
   .replace(/ (src|id|aria-labelledby|aria-describedby)="[^"]*"/g, '')
   .replace(/mermaid-[0-9a-z-]+/gi, 'mermaid'))
 
-test('AC-3 편집기 미리보기와 학습자 노트 화면이 같은 모양으로 그린다', async ({ page }, testInfo) => {
+test('AC-5 학습자 화면 패널과 학습자 노트 화면이 같은 모양으로 그린다', async ({ page }, testInfo) => {
   const markdown = SAMPLE.replace('\n![만료 그림](note-image:blk2)', '')
   await setup(page, { body: markdown })
   await learnerNote(page, markdown)
@@ -197,6 +192,7 @@ test('AC-3 편집기 미리보기와 학습자 노트 화면이 같은 모양으
   await testInfo.attach('학습자 화면', { body: await learner.screenshot(), contentType: 'image/png' })
 
   await page.goto('/admin/notes/21')
+  await openPanel(page)
   const operator = preview(page).locator('[data-note-body]')
   await expect(operator.locator('img')).toHaveCount(2, { timeout: 10_000 })
   await expect(operator.locator('pre[data-code-language] span[class]').first()).toBeVisible()
@@ -219,12 +215,16 @@ test('AC-3 편집기 미리보기와 학습자 노트 화면이 같은 모양으
 
 const codeButton = (page: Page) => page.getByRole('group', { name: '서식' }).getByRole('button', { name: '코드 블록' })
 const languageList = (page: Page) => page.getByRole('listbox', { name: /코드 블록/ })
+// 원문에서 needle 위치(+offset)에 커서를 둔다. needle이 ''이면 끝이다.
 const caretAt = (page: Page, needle: string, offset = 0) =>
-  body(page).evaluate((el: HTMLTextAreaElement, { needle, offset }) => {
-    const index = needle === '' ? el.value.length : el.value.indexOf(needle) + offset
-    el.focus()
-    el.setSelectionRange(index, index)
+  withView(body(page), (view, arg: { needle: string; offset: number }) => {
+    const text = view.state.doc.toString()
+    const index = arg.needle === '' ? text.length : text.indexOf(arg.needle) + arg.offset
+    view.dispatch({ selection: { anchor: index } })
+    view.focus()
   }, { needle, offset })
+// 원문이 기대한 값이 될 때까지 기다린다(편집 칸은 contenteditable이라 toHaveValue를 쓸 수 없다).
+const expectDoc = (page: Page, expected: string) => expect.poll(() => docOf(body(page))).toBe(expected)
 
 test('MEG-315 AC-4 「코드 블록」 버튼에서 언어를 고르면 ```언어가 들어가고 미리보기에 색이 보인다', async ({ page }, testInfo) => {
   const saved = await setup(page, { body: '## 합성 제목' })
@@ -251,10 +251,12 @@ test('MEG-315 AC-4 「코드 블록」 버튼에서 언어를 고르면 ```언�
   await expect(list).toBeHidden()
   await expect(codeButton(page)).toHaveAttribute('aria-expanded', 'false')
   await expect(body(page)).toBeFocused()
-  await expect(body(page)).toHaveValue('## 합성 제목\n\n```python\n\n```')
+  await expectDoc(page, '## 합성 제목\n\n```python\n\n```')
   await expect(page.getByText('Python 코드 블록을 넣었어요')).toBeAttached()
-  // 새 블록 안에 코드를 치면 미리보기가 색을 입힌다
+  // 새 블록 안에 코드를 치면 학습자 화면 패널이 색을 입힌다
   await page.keyboard.type('def f(): return 1')
+  await openPanel(page)
+  await body(page).focus()
   await expect(preview(page).locator('pre[data-code-language="python"] span[class]').first()).toHaveText('def')
   await testInfo.attach('미리보기 색', { body: await page.screenshot(), contentType: 'image/png' })
   await page.getByRole('button', { name: '저장' }).click()
@@ -277,15 +279,15 @@ test('MEG-315 D6 커서가 코드 블록 안이면 그 블록의 언어를 바�
   await page.keyboard.press('Escape')
   await expect(list).toBeHidden()
   await expect(codeButton(page)).toBeFocused()
-  await expect(body(page)).toHaveValue('앞\n\n```js\nconst a = 1\n```')
+  await expectDoc(page, '앞\n\n```js\nconst a = 1\n```')
   // 다시 열어 TypeScript로 바꾼다. 커서는 같은 글자에 남는다.
   await caretAt(page, 'const a', 6)
   await codeButton(page).click()
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  await expect(body(page)).toHaveValue('앞\n\n```typescript\nconst a = 1\n```')
+  await expectDoc(page, '앞\n\n```typescript\nconst a = 1\n```')
   await expect(page.getByText('코드 블록 언어를 바꿨어요: TypeScript')).toBeAttached()
-  const caret = await body(page).evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionStart + 1))
+  const caret = await withView(body(page), (view) => view.state.sliceDoc(view.state.selection.main.head, view.state.selection.main.head + 1))
   expect(caret).toBe('a')
   // 버튼을 다시 누르면 닫힌다
   await caretAt(page, 'const a', 6)
@@ -307,7 +309,7 @@ test('MEG-315 목록 밖 언어(go) 블록은 맨 위에 지금 언어(목록 �
   await expect(first).toHaveAttribute('aria-selected', 'true')
   await page.keyboard.press('Enter')
   await expect(languageList(page)).toBeHidden()
-  await expect(body(page)).toHaveValue('```go\nfunc main() {}\n```')
+  await expectDoc(page, '```go\nfunc main() {}\n```')
 })
 
 test('MEG-315 D8 / 메뉴에서 「코드 블록」을 고르면 같은 자리에 언어 목록이 이어진다(포커스는 입력 칸)', async ({ page }) => {
@@ -315,29 +317,29 @@ test('MEG-315 D8 / 메뉴에서 「코드 블록」을 고르면 같은 자리�
   await page.setViewportSize({ width: 1366, height: 900 })
   await page.goto('/admin/notes/21')
   await body(page).focus()
-  await page.keyboard.type('/코드 블록')
+  await typeText(page, '/코드블록')
   await expect(page.getByRole('listbox', { name: '서식 고르기' })).toBeVisible()
   await page.keyboard.press('Enter')
   const list = languageList(page)
   await expect(list).toHaveAccessibleName('코드 블록 언어')
   await expect(body(page)).toBeFocused()
-  await expect(body(page)).toHaveValue('')
+  await expectDoc(page, '')
   await expect(body(page)).toHaveAttribute('aria-activedescendant', /option-0$/)
   await page.keyboard.press('ArrowDown')
   await expect(page.getByText('코드 블록 언어, Bash (셸), 13개 중 2번째')).toBeAttached()
   await page.keyboard.press('Enter')
   await expect(list).toBeHidden()
-  await expect(body(page)).toHaveValue('```bash\n\n```')
+  await expectDoc(page, '```bash\n\n```')
   // Esc는 아무것도 넣지 않고 닫는다
   await page.keyboard.press('Control+End')
   await page.keyboard.press('Enter')
   await page.keyboard.press('Enter')
-  await page.keyboard.type('/코드 블록')
+  await typeText(page, '/코드블록')
   await page.keyboard.press('Enter')
   await expect(list).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(list).toBeHidden()
-  await expect(body(page)).toHaveValue('```bash\n\n```\n\n')
+  await expectDoc(page, '```bash\n\n```\n\n')
 })
 
 test('MEG-315 375px에서 언어 목록은 버튼 줄 폭 전체를 쓰고 화면을 넘지 않는다', async ({ page }, testInfo) => {
@@ -359,7 +361,7 @@ test('MEG-315 375px에서 언어 목록은 버튼 줄 폭 전체를 쓰고 화�
   await expect(page.getByText('항목을 누르면 넣어요.', { exact: false })).toBeVisible()
   await testInfo.attach('언어 목록(375)', { body: await page.screenshot(), contentType: 'image/png' })
   await list.getByRole('option', { name: /SQL/ }).click()
-  await expect(body(page)).toHaveValue('```sql\n\n```')
+  await expectDoc(page, '```sql\n\n```')
 })
 
 test('MEG-315 리뷰 반영: 버튼으로 다시 닫으면 포커스가 버튼에 남고, / 목록 안 제목을 눌러도 닫히지 않는다', async ({ page }) => {
@@ -374,7 +376,7 @@ test('MEG-315 리뷰 반영: 버튼으로 다시 닫으면 포커스가 버튼�
   await expect(codeButton(page)).toBeFocused()
   // / 메뉴로 연 목록: 제목·안내를 눌러도 입력 칸 포커스가 남아 목록이 그대로다
   await body(page).focus()
-  await page.keyboard.type('/코드 블록')
+  await typeText(page, '/코드블록')
   await page.keyboard.press('Enter')
   const list = languageList(page)
   await expect(list).toBeVisible()

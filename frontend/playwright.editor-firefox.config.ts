@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test'
 // 처음 한 번 `npx playwright install firefox`가 필요하다.
 export default defineConfig({
   testDir: './tests',
-  testMatch: ['markdownEditorApply.spec.ts', 'markdownEditor.spec.ts'],
+  testMatch: ['markdownEditor.spec.ts'],
   workers: 1,
   retries: 0,
   reporter: [['list']],
