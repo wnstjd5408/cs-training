@@ -1,0 +1,140 @@
+/* 노트 목록 맨 위 「단계별 가이드」 영역 (캔버스 Version 160 GA-1m·GA-1, 1안 세로 목록). 색은 tokens.css만 쓴다. */
+.area {
+  padding: var(--space-6) var(--space-4) 0;
+}
+
+.heading {
+  margin: 0 0 var(--space-3);
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 700;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--surface-200);
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-sm);
+}
+
+.item + .item {
+  border-top: 1px solid var(--surface-300);
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 52px;
+  padding: var(--space-3) var(--space-4);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.link:active {
+  background: var(--surface-300);
+}
+
+.link:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.link[aria-disabled] {
+  cursor: progress;
+}
+
+.title {
+  min-width: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+.opening {
+  flex-shrink: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.failedText {
+  min-width: 0;
+}
+
+.errorEyebrow {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.errorTitle {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.errorBody {
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.more:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* PC 폭: 본문 열(720px) 안에서 과목 제목과 같은 왼쪽 선에 맞춘다 */
+@media (min-width: 1024px) {
+  .area {
+    padding-inline: 0;
+  }
+}

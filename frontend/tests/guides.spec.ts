@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-// MEG-289 단계별 지도 가이드(PRD v0.5 AC-1~AC-6, AC-8~AC-11). guides 프로젝트(4189)에서만 돈다.
+// MEG-289·MEG-318 단계별 지도 가이드(PRD v0.6 AC-1~AC-6, AC-8~AC-12). guides 프로젝트(4189)에서만 돈다.
 // 그 서버는 가이드 플래그(VITE_GUIDES_ENABLED)를 켜고 시험용 목록(VITE_GUIDES_E2E, src/guides/fixtures/e2e)을 쓴다.
-//  - sample-handshake: 노트 11에 연결된 합성 예시(3단계: 준비 → 인사 → 답)
-//  - sample-orphan: 없는 노트(404)에 연결된 합성 예시
+//  - sample-handshake: 목록 첫 번째 합성 예시(3단계: 준비 → 인사 → 답)
+//  - sample-second~sample-fifth: 같은 내용에 제목만 다른 합성 예시. 5편이라 가이드 영역이 접힌다(4편 + 더 보기)
 // 실제 노트 본문이나 검수 전 초안은 쓰지 않는다.
 
 const GUIDE = '/guides/sample-handshake'
@@ -18,11 +18,14 @@ const map = (page: Page) => page.getByRole('img', { name: /단계 지도:/ })
 const nextButton = (page: Page) => page.getByRole('button', { name: '다음', exact: true })
 const prevButton = (page: Page) => page.getByRole('button', { name: '이전', exact: true })
 const currentChip = (page: Page) => page.getByRole('group', { name: '단계 고르기' }).locator('[aria-current="step"]')
-const guideLink = (page: Page) => page.getByRole('link', { name: '가이드 열기' })
+const guideArea = (page: Page) => page.getByRole('region', { name: '단계별 가이드' })
+const guideLink = (page: Page, title = TITLE) => guideArea(page).getByRole('link', { name: title })
+const moreButton = (page: Page) => guideArea(page).getByRole('button', { name: '가이드 1편 더 보기' })
+const FIFTH = '예시: 다섯 번째 가이드'
 
-async function openFromNote(page: Page) {
-  await page.goto('/notes/11')
-  await expect(page.getByRole('heading', { level: 1, name: 'Example Note' })).toBeVisible()
+async function openFromList(page: Page) {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { level: 1, name: '과목' })).toBeVisible()
   await guideLink(page).click()
   await expect(page).toHaveURL(new RegExp(`${GUIDE}$`))
   await expect(stepHeading(page, 0)).toBeVisible()
@@ -96,10 +99,10 @@ test.describe('AC-3 움직임 줄이기', () => {
   })
 })
 
-test('AC-4 키보드만으로 노트에서 들어가 모든 단계를 지나 닫고 돌아온다', async ({ page }) => {
+test('AC-4 키보드만으로 노트 목록에서 들어가 모든 단계를 지나 닫고 돌아온다', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
-  await page.goto('/notes/11')
-  await expect(page.getByRole('heading', { level: 1, name: 'Example Note' })).toBeVisible()
+  await page.goto('/')
+  await expect(page.getByRole('heading', { level: 1, name: '과목' })).toBeVisible()
   await guideLink(page).focus()
   await page.keyboard.press('Enter')
   await expect(stepHeading(page, 0)).toBeVisible()
@@ -120,7 +123,7 @@ test('AC-4 키보드만으로 노트에서 들어가 모든 단계를 지나 닫
   for (let i = 0; i < 30 && !(await close.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Shift+Tab')
   await expect(close).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(/\/notes\/11$/)
+  await expect(page).toHaveURL(/\/$/)
   await expect(guideLink(page)).toBeFocused()
 })
 
@@ -176,60 +179,96 @@ test.describe('AC-6 화면 폭', () => {
   })
 })
 
-test.describe('AC-8 노트에서 열고 닫기', () => {
-  test('노트 본문 첫머리의 연결로 첫 단계가 열리고, 닫으면 읽던 위치로 돌아와 연결에 포커스가 간다', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 400 })
+test.describe('AC-8 노트 목록의 가이드 영역에서 열고 닫기', () => {
+  test('목록 맨 위 영역에 목록 파일 순서대로 보이고, 과목을 바꿔도 그대로다', async ({ page }) => {
+    await page.goto('/')
+    await expect(guideArea(page)).toBeVisible()
+    await expect(guideArea(page).getByRole('heading', { level: 2, name: '단계별 가이드' })).toBeVisible()
+    await expect(guideArea(page).getByRole('link')).toHaveText([TITLE, '예시: 두 번째 가이드', '예시: 세 번째 가이드', '예시: 네 번째 가이드'])
+    // 영역은 과목 제목보다 앞에 있다
+    expect(await guideArea(page).evaluate((el) => {
+      const heading = [...document.querySelectorAll('h1')].find((h) => h.textContent === '과목')!
+      return Boolean(el.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING)
+    })).toBe(true)
+    await page.getByRole('group', { name: '과목 선택' }).getByRole('button', { name: '네트워크' }).click()
+    await expect(page).toHaveURL(/subject_id=1/)
+    await expect(guideArea(page).getByRole('link')).toHaveCount(4)
+    // 노트 본문에는 가이드 카드가 없다(PRD v0.6 AC-11)
     await page.goto('/notes/11')
     await expect(page.getByRole('heading', { level: 1, name: 'Example Note' })).toBeVisible()
-    await expect(page.getByText('단계별 가이드', { exact: true })).toBeVisible()
-    await expect(guideLink(page)).toHaveAccessibleDescription(TITLE)
-    // 연결은 본문보다 앞에 있다
-    expect(await guideLink(page).evaluate((el) => {
-      const body = document.querySelector('[data-note-body]')!
-      return Boolean(el.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING)
-    })).toBe(true)
+    await expect(page.getByText('단계별 가이드', { exact: true })).toHaveCount(0)
+  })
 
-    await page.evaluate(() => window.scrollTo(0, 80))
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(80)
+  test('닫으면 목록의 보던 위치와 과목으로 돌아오고 연 가이드에 포커스가 간다', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 400 })
+    await page.goto('/?subject_id=1')
+    await expect(guideLink(page)).toBeVisible()
+    await page.evaluate(() => window.scrollTo(0, 40))
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(40)
     // Playwright의 click은 대상을 화면 안으로 굴려 위치가 바뀔 수 있다. 위치를 그대로 두고 누른다.
     await guideLink(page).evaluate((el: HTMLElement) => el.click())
     await expect(stepHeading(page, 0)).toBeVisible()
 
     await page.getByRole('button', { name: '닫기' }).click()
-    await expect(page).toHaveURL(/\/notes\/11$/)
-    await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(80)
+    await expect(page).toHaveURL(/\/\?subject_id=1$/)
+    await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(40)
     await expect(guideLink(page)).toBeFocused()
   })
 
-  test('브라우저 뒤로 가기도 읽던 위치로 돌아온다', async ({ page }) => {
+  test('브라우저 뒤로 가기도 보던 위치로 돌아온다', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 400 })
-    await page.goto('/notes/11')
+    await page.goto('/')
     await expect(guideLink(page)).toBeVisible()
-    await page.evaluate(() => window.scrollTo(0, 80))
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(80)
+    await page.evaluate(() => window.scrollTo(0, 40))
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(40)
     await guideLink(page).evaluate((el: HTMLElement) => el.click())
     await expect(stepHeading(page, 0)).toBeVisible()
     await page.goBack()
-    await expect(page).toHaveURL(/\/notes\/11$/)
-    await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(80)
+    await expect(page).toHaveURL(/\/$/)
+    await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(40)
   })
 
-  test('주소로 바로 들어와 닫으면 연결된 노트의 처음으로 가고 기록을 늘리지 않는다', async ({ page }) => {
+  test('주소로 바로 들어와 닫으면 노트 목록 처음으로 가고 기록을 늘리지 않는다', async ({ page }) => {
     await page.goto(GUIDE)
     await expect(stepHeading(page, 0)).toBeVisible()
     const before = await page.evaluate(() => history.length)
     await page.getByRole('button', { name: '닫기' }).click()
-    await expect(page).toHaveURL(/\/notes\/11$/)
-    await expect(page.getByRole('heading', { level: 1, name: 'Example Note' })).toBeVisible()
+    await expect(page).toHaveURL(/\/$/)
+    await expect(page.getByRole('heading', { level: 1, name: '과목' })).toBeVisible()
     expect(await page.evaluate(() => history.length)).toBe(before)
     expect(await page.evaluate(() => window.scrollY)).toBe(0)
   })
+})
 
-  test('연결된 노트가 없으면(404) 닫을 때 노트 목록으로 간다', async ({ page }) => {
-    await page.goto('/guides/sample-orphan')
-    await expect(page.getByRole('heading', { level: 1, name: '예시: 노트가 사라진 가이드' })).toBeVisible()
+test.describe('5편부터 접고 더 보기로 펼치기 (MEG-318 결정 ④)', () => {
+  test('4편만 보이고, 더 보기를 누르면 같은 자리에서 펼쳐져 5번째 가이드에 포커스가 간다', async ({ page }) => {
+    await page.goto('/')
+    await expect(guideArea(page).getByRole('link')).toHaveCount(4)
+    await expect(guideLink(page, FIFTH)).toHaveCount(0)
+    await expect(moreButton(page)).toHaveAttribute('aria-expanded', 'false')
+    await moreButton(page).click()
+    await expect(guideArea(page).getByRole('link')).toHaveCount(5)
+    await expect(guideLink(page, FIFTH)).toBeFocused()
+    await expect(moreButton(page)).toHaveCount(0)
+  })
+
+  test('펼친 뒤 가이드를 열었다가 닫으면 펼친 상태가 그대로다', async ({ page }) => {
+    await page.goto('/')
+    await moreButton(page).click()
+    await guideLink(page, FIFTH).click()
+    await expect(page).toHaveURL(/\/guides\/sample-fifth$/)
     await page.getByRole('button', { name: '닫기' }).click()
     await expect(page).toHaveURL(/\/$/)
+    await expect(guideArea(page).getByRole('link')).toHaveCount(5)
+    await expect(guideLink(page, FIFTH)).toBeFocused()
+  })
+
+  test('목록에 새로 들어오면 다시 접혀 있다', async ({ page }) => {
+    await page.goto('/')
+    await moreButton(page).click()
+    await expect(guideArea(page).getByRole('link')).toHaveCount(5)
+    await page.goto('/')
+    await expect(guideArea(page).getByRole('link')).toHaveCount(4)
   })
 })
 
@@ -257,35 +296,57 @@ test.describe('AC-9 공개 목록에 없는 가이드', () => {
 })
 
 test.describe('AC-10 가이드를 불러오지 못했을 때', () => {
-  test('노트에서: 노트는 그대로이고 연결 자리에 오류와 다시 시도가 보이며, 다시 시도하면 열린다', async ({ page }) => {
+  test('목록에서: 목록은 그대로이고 그 항목 자리에 오류와 다시 시도가 보이며, 다시 시도하면 열린다', async ({ page }) => {
     let blocked = false
     await page.route(GUIDE_FILE, (route) => {
       if (blocked) return route.continue()
       blocked = true
       return route.abort()
     })
-    await page.goto('/notes/11')
+    await page.goto('/')
     await guideLink(page).click()
-    const alert = page.getByRole('alert').filter({ hasText: '가이드를 불러오지 못했어요' })
+    const alert = guideArea(page).getByRole('alert').filter({ hasText: '가이드를 불러오지 못했어요' })
     await expect(alert).toBeVisible()
-    await expect(page).toHaveURL(/\/notes\/11$/)
-    await expect(page.getByRole('heading', { level: 1, name: 'Example Note' })).toBeVisible()
-    await expect(page.getByRole('link', { name: 'ExampleTerm' })).toBeVisible()
+    await expect(alert).toContainText(TITLE)
+    await expect(page).toHaveURL(/\/$/)
+    await expect(page.getByRole('heading', { level: 1, name: '과목' })).toBeVisible()
+    // 다른 가이드는 그대로 누를 수 있다
+    await expect(guideLink(page, '예시: 두 번째 가이드')).toBeVisible()
     const retry = alert.getByRole('button', { name: '다시 시도' })
-    await expect(retry).toBeVisible()
+    await expect(retry).toBeFocused()
 
-    // 다시 시도. 브라우저가 실패한 모듈을 기억하면 두 번째 실패에서 페이지를 새로 고친다(GuideLink). 어느 쪽이든 결국 열려야 한다.
+    // 다시 시도. 브라우저가 실패한 모듈을 기억하면 두 번째 실패에서 페이지를 새로 고친다. 어느 쪽이든 결국 열려야 한다.
     await retry.click()
     await expect
       .poll(async () => {
         if (new URL(page.url()).pathname === GUIDE) return true
-        const again = page.getByRole('alert').getByRole('button', { name: '다시 시도' })
+        const again = guideArea(page).getByRole('alert').getByRole('button', { name: '다시 시도' })
         if (await again.isVisible().catch(() => false)) await again.click({ timeout: 500 }).catch(() => {})
         else if (await guideLink(page).isVisible().catch(() => false)) await guideLink(page).click({ timeout: 500 }).catch(() => {})
         return false
       }, { timeout: 15_000 })
       .toBe(true)
     await expect(stepHeading(page, 0)).toBeVisible()
+  })
+
+  test('여는 중에 다른 가이드를 누르면 나중에 누른 가이드가 열린다 (흐름 E8)', async ({ page }) => {
+    // 첫 가이드 파일은 응답을 늦춘다. 그 사이에 두 번째 가이드를 누른다.
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    await page.route(GUIDE_FILE, async (route) => {
+      await held
+      await route.continue()
+    })
+    await page.goto('/')
+    await guideLink(page).click()
+    await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(1)
+    await guideLink(page, '예시: 두 번째 가이드').click()
+    await expect(page).toHaveURL(/\/guides\/sample-second$/)
+    release()
+    await expect(page.getByRole('heading', { level: 1, name: '예시: 두 번째 가이드' })).toBeVisible()
+    // 늦게 도착한 첫 가이드 때문에 화면이 바뀌지 않는다
+    await page.waitForTimeout(300)
+    await expect(page).toHaveURL(/\/guides\/sample-second$/)
   })
 
   test('주소로 바로 들어와서: 닫기 막대와 오류, 다시 시도가 보이고, 다시 시도하면 열린다', async ({ page }) => {
@@ -350,11 +411,11 @@ test('AC-11 가이드를 보는 동안 기록 요청을 보내지 않는다', as
   page.on('request', (request) => {
     if (guideOpen && new URL(request.url()).pathname.startsWith('/api/')) network.push(request.url())
   })
-  await openFromNote(page)
+  await openFromList(page)
   guideOpen = true
-  // 기록 장치가 동작하는지 먼저 본다: 노트 화면은 E05를 불렀다
-  expect(await page.evaluate(() => (globalThis as { __mockApiCalls?: string[] }).__mockApiCalls ?? [])).toContain('GET /api/notes/11')
-  // 노트 화면에서 부른 요청은 빼고, 가이드 화면에 들어온 뒤의 요청만 본다
+  // 기록 장치가 동작하는지 먼저 본다: 노트 목록 화면은 E04를 불렀다
+  expect(await page.evaluate(() => (globalThis as { __mockApiCalls?: string[] }).__mockApiCalls ?? [])).toEqual(expect.arrayContaining([expect.stringMatching(/^GET \/api\/notes/)]))
+  // 목록 화면에서 부른 요청은 빼고, 가이드 화면에 들어온 뒤의 요청만 본다
   await page.evaluate(() => {
     ;(globalThis as { __mockApiCalls?: string[] }).__mockApiCalls = []
   })
