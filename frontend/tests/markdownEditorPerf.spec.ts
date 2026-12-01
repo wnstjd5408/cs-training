@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-// MEG-225 속도 목표(spec NFR). 개발 서버는 React 개발 모드라 느리고, 다른 시험과 함께 돌면 CPU를 나눠 써서 값이 흔들린다.
+// MEG-225 속도 목표(spec NFR), MEG-316 AC-8. 개발 서버는 React 개발 모드라 느리고, 다른 시험과 함께 돌면 CPU를 나눠 써서 값이 흔들린다.
 // 그래서 운영 빌드를 혼자(workers 1) 띄우는 playwright.editor-perf.config.ts에서만 돈다. 본문은 합성 자료다.
 async function setup(page: Page, bodyMarkdown: string) {
   await page.route('**/api/me', (route) => route.fulfill({ json: { authenticated: true, role: 'operator', display_name: '합성 운영자' } }))
@@ -12,8 +12,8 @@ async function setup(page: Page, bodyMarkdown: string) {
   } }))
 }
 
-const preview = (page: Page) => page.locator('section[aria-label="미리보기"]')
-const body = (page: Page) => page.getByRole('textbox', { name: '본문' })
+const preview = (page: Page) => page.getByRole('region', { name: '학습자 화면' })
+const body = (page: Page) => page.getByRole('textbox', { name: '본문', exact: true })
 
 test('NFR 27,463자 본문에서 입력 반응 시간이 200ms 이하다', async ({ page }) => {
   // 실제 노트처럼 Mermaid는 넣지 않은 반복 단위로 prd 최대 길이를 만든다(이미지도 뺀다).
@@ -22,7 +22,8 @@ test('NFR 27,463자 본문에서 입력 반응 시간이 200ms 이하다', async
   await setup(page, long)
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/admin/notes/21')
-  await expect(body(page)).toHaveValue(long)
+  // 운영 빌드라 편집기 내부 상태를 읽지 않는다. 첫 제목이 서식으로 그려졌는지로 원문이 들어왔음을 본다.
+  await expect(page.locator('.cm-lp-h2').first()).toHaveText('합성 제목')
   await page.evaluate(() => {
     const w = window as unknown as { __durations: number[] }
     w.__durations = []
@@ -30,12 +31,15 @@ test('NFR 27,463자 본문에서 입력 반응 시간이 200ms 이하다', async
       for (const entry of list.getEntries()) w.__durations.push(entry.duration)
     }).observe({ type: 'event', durationThreshold: 16, buffered: true } as PerformanceObserverInit)
   })
-  await body(page).evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(0, 0) })
-  await page.keyboard.type('성능 측정 입력 글자', { delay: 50 })
+  await page.locator('.cm-lp-h2').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' 성능 측정 입력 글자', { delay: 50 })
   await page.waitForTimeout(1_200)
   const durations = await page.evaluate(() => (window as unknown as { __durations: number[] }).__durations)
   expect(Math.max(0, ...durations)).toBeLessThanOrEqual(200)
-  // NFR: 1만 자가 넘는 본문은 입력을 멈춘 뒤 2초 안에 미리보기에 반영한다(2026-11-30 사용자 결정 A안, 예전 목표 1초).
+  // NFR: 1만 자가 넘는 본문은 입력을 멈춘 뒤 2초 안에 학습자 화면 패널에 반영한다(2026-11-30 사용자 결정 A안).
+  await page.getByRole('button', { name: '학습자 화면으로 보기' }).filter({ visible: true }).click()
+  await body(page).focus()
   await page.keyboard.type('\n## 반영 확인\n')
   await expect(preview(page).getByRole('heading', { name: '반영 확인' })).toBeVisible({ timeout: 2_000 })
 })
