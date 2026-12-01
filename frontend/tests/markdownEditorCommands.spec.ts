@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { getNote } from '../src/operator/notes/notesApi.ts'
 import type { OperatorFetch } from '../src/operator/notes/notesApi.ts'
-import { COMMANDS, applySlash, continueList, filterCommands, runCommand, slashQuery, toEdit } from '../src/operator/editor/textCommands.ts'
+import { COMMANDS, applySlash, codeBlockCommand, continueList, fenceAround, filterCommands, runCommand, setFenceLanguage, slashQuery, toEdit } from '../src/operator/editor/textCommands.ts'
 import type { TextState } from '../src/operator/editor/textCommands.ts'
 
 // MEG-225 운영자 편집기의 화면 계약. 브라우저 없이 Node에서 순수 함수만 시험한다.
@@ -187,4 +187,98 @@ test('리뷰 반영: 줄 명령은 빈 줄을 건너뛰고, 목록 종류는 기
 test('리뷰 반영: 들여쓴 줄을 제목으로 바꾸면 앞 공백을 지운다', () => {
   expect(applySlash('h2', at('  /|'), 2).value).toBe('## ')
   expect(runCommand('h1', at('   제목|')).value).toBe('# 제목')
+})
+
+// ---- MEG-315 코드 블록 언어(기술 검토 8절) ----
+
+test('MEG-315 AC-4 언어를 고르면 새 코드 블록의 여는 울타리에 붙고 커서는 코드를 쓸 빈 줄에 간다', () => {
+  const next = runCommand('codeBlock', at('앞 문단|'), { language: 'python' })
+  expect(next.value).toBe('앞 문단\n\n```python\n\n```')
+  expect(next.start).toBe(next.value.indexOf('```python\n') + '```python\n'.length)
+  expect(next.end).toBe(next.start)
+  // 언어 없음은 지금처럼 ``` 만 넣고, 커서는 빈 줄에 간다
+  const none = runCommand('codeBlock', at('|'), { language: '' })
+  expect(none.value).toBe('```\n\n```')
+  expect(none.start).toBe(4)
+  // 고른 줄을 감쌀 때도 언어가 붙는다
+  expect(runCommand('codeBlock', at('[x = 1]'), { language: 'python' }).value).toBe('```python\nx = 1\n```')
+  // 언어 인자가 없으면 지금과 같다(여는 울타리 뒤 커서)
+  const plain = runCommand('codeBlock', at('|'))
+  expect(plain.value).toBe('```\n\n```')
+  expect(plain.start).toBe(3)
+})
+
+test('MEG-315 fenceAround는 커서가 든 울타리 블록과 언어 자리를 찾는다(여는 줄·닫는 줄 포함)', () => {
+  const value = '앞\n\n```js title=x\nconst a = 1\n```\n\n뒤'
+  const fence = fenceAround(value, value.indexOf('const'))
+  expect(fence).not.toBeNull()
+  expect(fence!.language).toBe('js')
+  expect(value.slice(fence!.langFrom, fence!.langTo)).toBe('js')
+  expect(value.slice(fence!.from, fence!.to)).toBe('```js title=x\nconst a = 1\n```')
+  expect(fenceAround(value, value.indexOf('```js'))).toEqual(fence)
+  expect(fenceAround(value, value.lastIndexOf('```') + 3)).toEqual(fence)
+  expect(fenceAround(value, 0)).toBeNull()
+  expect(fenceAround(value, value.length)).toBeNull()
+  // 언어가 없으면 빈 자리, 물결 울타리와 더 긴 울타리, 닫히지 않은 블록
+  const bare = '```\nx\n```'
+  const bareFence = fenceAround(bare, 4)!
+  expect(bareFence.language).toBe('')
+  expect(bareFence.langFrom).toBe(3)
+  expect(bareFence.langTo).toBe(3)
+  const nested = '````md\n```\ninner\n```\n````'
+  expect(fenceAround(nested, nested.indexOf('inner'))!.language).toBe('md')
+  const tilde = '~~~ sql\nselect 1\n~~~'
+  expect(fenceAround(tilde, 9)!.language).toBe('sql')
+  const open = '```py\nx'
+  expect(fenceAround(open, open.length)).toMatchObject({ language: 'py', to: open.length })
+})
+
+test('MEG-315 D6 커서가 코드 블록 안이면 언어 표시만 바꾸고 커서는 같은 글자에 머문다', () => {
+  const state = at('```js\nconst |a = 1\n```')
+  const next = codeBlockCommand(state, 'typescript')
+  expect(next.value).toBe('```typescript\nconst a = 1\n```')
+  expect(next.value.slice(next.start, next.start + 1)).toBe('a')
+  // 언어 없는 블록에 언어를 붙이고, 언어 없음으로 지운다
+  expect(codeBlockCommand(at('```\nx|\n```'), 'bash').value).toBe('```bash\nx\n```')
+  expect(codeBlockCommand(at('```bash\nx|\n```'), '').value).toBe('```\nx\n```')
+  // 언어 뒤의 설명(meta)은 그대로 둔다
+  expect(codeBlockCommand(at('```js title=x\ny|\n```'), 'python').value).toBe('```python title=x\ny\n```')
+  // setFenceLanguage 단독: 언어 자리 앞 커서는 그대로
+  const before = at('|```js\nz\n```')
+  expect(setFenceLanguage(before, fenceAround(before.value, 0)!, 'sql').start).toBe(0)
+})
+
+test('MEG-315 mermaid 블록 안에서는 언어를 바꾸지 않고 닫는 울타리 다음 줄에 새 블록을 넣는다', () => {
+  const next = codeBlockCommand(at('```mermaid\ngraph |LR\n```\n\n끝'), 'python')
+  expect(next.value).toBe('```mermaid\ngraph LR\n```\n\n```python\n\n```\n\n끝')
+  expect(next.value.slice(next.start - '```python\n'.length, next.start)).toBe('```python\n')
+})
+
+test('MEG-315 리뷰 반영: 목록·인용 안 울타리를 찾고, 그 뒤 문단을 코드 블록으로 잘못 보지 않는다', () => {
+  const list = '- ```py\n  x = 1\n  ```\n\nAfter para here\n'
+  // 목록 블록 뒤 문단에 커서가 있으면 코드 블록이 아니다(새 블록을 넣는다)
+  expect(fenceAround(list, list.indexOf('para'))).toBeNull()
+  const after = codeBlockCommand(at('- ```py\n  x = 1\n  ```\n\nAfter para| here\n'), 'bash').value
+  expect(after.startsWith('- ```py\n  x = 1\n  ```\n\nAfter para here\n\n```bash\n\n```')).toBe(true)
+  // 목록 안 블록의 언어를 바꾼다
+  const inList = fenceAround(list, list.indexOf('x = 1'))!
+  expect(inList.language).toBe('py')
+  expect(codeBlockCommand(at('- ```py\n  x =| 1\n  ```'), 'python').value).toBe('- ```python\n  x = 1\n  ```')
+  // 인용 안 블록
+  expect(codeBlockCommand(at('> ```js\n> a|\n> ```'), 'sql').value).toBe('> ```sql\n> a\n> ```')
+  expect(fenceAround('> ```js\n> a\n> ```', 9)!.closed).toBe(true)
+})
+
+test('MEG-315 리뷰 반영: 언어 없음은 정보 문자열 전체를 지우고, 빈 정보 자리의 커서는 넣은 언어 뒤로 간다', () => {
+  expect(codeBlockCommand(at('```js title=x\ny|\n```'), '').value).toBe('```\ny\n```')
+  const next = codeBlockCommand(at('```|\nx\n```'), 'python')
+  expect(next.value).toBe('```python\nx\n```')
+  expect(next.start).toBe('```python'.length)
+})
+
+test('MEG-315 리뷰 반영: 닫히지 않은 mermaid 블록은 먼저 닫고 새 블록을 넣는다', () => {
+  const next = codeBlockCommand(at('```mermaid\ngraph|'), '')
+  expect(next.value).toBe('```mermaid\ngraph\n```\n\n```\n\n```')
+  expect(fenceAround(next.value, next.value.indexOf('graph'))!.closed).toBe(true)
+  expect(next.value.slice(next.start - 4, next.start)).toBe('```\n')
 })

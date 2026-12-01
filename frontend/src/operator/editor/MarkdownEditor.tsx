@@ -11,7 +11,8 @@ import { applyEdit } from './applyEdit.ts'
 import { caretCoords } from './caretCoords.ts'
 import { Preview } from './EditorPreview.tsx'
 import { useMatches } from './useMatches.ts'
-import { COMMANDS, applySlash, continueList, filterCommands, runCommand, slashQuery, toEdit } from './textCommands.ts'
+import { codeLanguage } from '../../notes/codeLanguage.ts'
+import { CODE_LANGUAGES, COMMANDS, applySlash, continueList, fenceAround, filterCommands, isMermaidFence, runCommand, slashQuery, toEdit } from './textCommands.ts'
 import type { CommandId, TextState } from './textCommands.ts'
 import styles from './MarkdownEditor.module.css'
 
@@ -24,11 +25,61 @@ const EDITOR_MESSAGES = {
   menu: '서식 고르기',
   menuStatus: (label: string, index: number, total: number) => `서식 고르기, ${label}, ${total}개 중 ${index + 1}번째`,
   tabs: '보기',
+  // 코드 블록 언어 목록(MEG-315). 캔버스 Version 153의 문구다(임시 문구, 바꿀 때는 이 한 곳만 고친다).
+  languageList: '코드 블록 언어',
+  languageListChange: '이 코드 블록의 언어',
+  languageNow: '지금 언어',
+  languageNowOther: '지금 언어(목록 밖)',
+  languageHintKeys: '위·아래로 고르고 Enter로 넣어요. Esc를 누르면 아무것도 넣지 않고 닫혀요.',
+  languageHintKeysChange: '위·아래로 고르고 Enter로 바꿔요. Esc를 누르면 바꾸지 않고 닫혀요.',
+  languageHintTouch: '항목을 누르면 넣어요. 「코드 블록」을 다시 누르거나 목록 밖을 누르면 아무것도 넣지 않고 닫혀요.',
+  languageHintTouchSlash: '항목을 누르면 넣어요. 목록 밖을 누르면 아무것도 넣지 않고 닫혀요.',
+  languageHintTouchChange: '항목을 누르면 이 블록의 언어가 바뀌어요. 「코드 블록」을 다시 누르거나 목록 밖을 누르면 바꾸지 않고 닫혀요.',
+  languageStatus: (label: string, index: number, total: number) => `코드 블록 언어, ${label}, ${total}개 중 ${index + 1}번째`,
+  languageInserted: (label: string | null) => (label ? `${label} 코드 블록을 넣었어요` : '코드 블록을 넣었어요'),
+  languageChanged: (label: string) => `코드 블록 언어를 바꿨어요: ${label}`,
   edit: '편집',
   preview: '미리보기',
 }
 
 const NO_IMAGES: NoteReadResponse['images'] = {}
+
+// 코드 블록 언어 목록의 항목. other는 목록 밖 언어(예: go)인 지금 언어다. 고르면 바꾸지 않고 닫는다.
+type LanguageOption = { id: string; label: string; other?: true }
+
+// 언어 목록(MEG-315 기술 검토 8절). button은 「코드 블록」 버튼으로 연 것(포커스가 목록으로 간다),
+// slash는 / 메뉴에서 「코드 블록」을 고른 것(포커스가 입력 칸에 남는다). change는 커서가 있는 코드 블록의 언어를 바꾸는 경우(D6)다.
+type LanguagePicker = {
+  origin: 'button' | 'slash'
+  change: boolean
+  options: ReadonlyArray<LanguageOption>
+  current: number | null
+  active: number
+  top: number
+  left: number | null
+  at: number
+}
+
+// 언어 목록 상자의 폭(MarkdownEditor.module.css의 .langPop과 같다)
+const PICKER_WIDTH = 300
+
+const CHECK_ICON = (
+  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M5 12l5 5 9-10" />
+  </svg>
+)
+
+// 커서 위치에 맞는 언어 목록. 커서가 mermaid가 아닌 코드 블록 안이면 그 블록의 언어를 바꾸는 목록이다.
+function pickerFor(state: TextState): Pick<LanguagePicker, 'change' | 'options' | 'current' | 'active'> {
+  const fence = state.start === state.end ? fenceAround(state.value, state.start) : null
+  if (!fence || isMermaidFence(fence)) return { change: false, options: CODE_LANGUAGES, current: null, active: 0 }
+  const known = fence.language === '' ? '' : codeLanguage(fence.language)
+  if (known === null) {
+    return { change: true, options: [{ id: fence.language, label: fence.language, other: true }, ...CODE_LANGUAGES], current: 0, active: 0 }
+  }
+  const index = Math.max(0, CODE_LANGUAGES.findIndex((option) => option.id === known))
+  return { change: true, options: CODE_LANGUAGES, current: index, active: index }
+}
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
 // 키 위치(code)로 판정한다. macOS에서 한글 입력 소스일 때 event.key가 라틴 글자가 아닐 수 있어서다.
@@ -72,12 +123,37 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     menuRef.current = menuOpen ? menu : null
   })
 
+  // 코드 블록 언어 목록(MEG-315)
+  const [picker, setPicker] = useState<LanguagePicker | null>(null)
+  const pickerId = useId()
+  const codeButton = useRef<HTMLButtonElement>(null)
+  const pickerList = useRef<HTMLUListElement>(null)
+  // 언어를 넣거나 바꾼 뒤 보조 기술에 알리는 문구
+  const [announce, setAnnounce] = useState('')
+  const slashPicker = picker?.origin === 'slash' ? picker : null
+  const optionId = (index: number) => `${pickerId}-option-${index}`
+  const buttonPickerOpen = picker?.origin === 'button'
+
+  // 버튼으로 연 목록은 포커스를 목록으로 옮긴다(aria-activedescendant로 고른 항목을 알린다).
+  useEffect(() => {
+    if (buttonPickerOpen) pickerList.current?.focus()
+  }, [buttonPickerOpen])
+
+  // 고른 항목이 보이게 목록을 넘긴다.
+  const pickerActive = picker?.active
+  useEffect(() => {
+    if (pickerActive === undefined) return
+    document.getElementById(`${pickerId}-option-${pickerActive}`)?.scrollIntoView({ block: 'nearest' })
+  }, [pickerActive, pickerId])
+
   // 입력이 바뀔 때 메뉴를 맞춘다. opening은 방금 `/`를 친 경우다. 메뉴가 닫힌 뒤에는 새 `/` 전까지 다시 열지 않는다.
   // composing은 한글 등을 조합하는 중이다. 조합 중에는 'ㅍ'처럼 자모만 있어 맞는 이름이 없으므로 닫지 않고,
   // 조합이 끝날 때(compositionend) 다시 판정한다. 조합 중에는 마지막으로 맞았던 목록을 그대로 보인다.
   function syncMenu(opening: boolean, composing = false) {
     const el = area.current
     if (!el) return
+    // / 메뉴에서 이어진 언어 목록은 커서가 연 자리에서 움직이면 닫는다.
+    if (slashPicker && (el.selectionStart !== slashPicker.at || el.selectionEnd !== slashPicker.at)) setPicker(null)
     const found = slashQuery(read())
     if (!found || (!menu && !opening)) {
       if (menu) setMenu(null)
@@ -111,7 +187,89 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     if (!menu) return
     const from = menu.from
     setMenu(null)
+    if (id === 'codeBlock') {
+      openSlashPicker(from, menu.top, menu.left)
+      return
+    }
     commit(applySlash(id, read(), from))
+  }
+
+  // / 메뉴에서 「코드 블록」을 고르면 `/`부터 커서까지 지우고 같은 자리에 언어 목록을 보인다(D8). 포커스는 입력 칸에 남는다.
+  function openSlashPicker(from: number, top: number, left: number) {
+    const state = read()
+    commit({ value: state.value.slice(0, from) + state.value.slice(state.start), start: from, end: from })
+    setAnnounce('')
+    // 목록(300px)이 입력 칸 오른쪽 끝을 넘지 않게 왼쪽 위치를 줄인다. 칸이 목록보다 좁으면 폭 전체를 쓴다.
+    const room = (area.current?.offsetParent as HTMLElement | null)?.clientWidth ?? 0
+    const clamped = wide && room >= PICKER_WIDTH ? Math.max(0, Math.min(left, room - PICKER_WIDTH)) : null
+    setPicker({ origin: 'slash', ...pickerFor(read()), top, left: clamped, at: from })
+  }
+
+  // 「코드 블록」 버튼: 언어 목록을 열고 닫는다. 읽기 전용이면 열지 않는다.
+  function toggleCodePicker() {
+    if (readOnly) return
+    // 버튼으로 연 목록을 버튼으로 다시 누르면 닫고 포커스를 버튼에 둔다(포커스를 가진 목록이 사라지므로).
+    if (picker?.origin === 'button') {
+      closePicker(true)
+      return
+    }
+    const button = codeButton.current
+    if (!button) return
+    setMenu(null)
+    setAnnounce('')
+    // 목록(300px)이 버튼 줄 오른쪽 끝을 넘지 않게 왼쪽 위치를 줄인다. 버튼 줄이 목록보다 좁으면 폭 전체를 쓴다.
+    const room = (button.offsetParent as HTMLElement | null)?.clientWidth ?? 0
+    const left = wide && room >= PICKER_WIDTH ? Math.min(button.offsetLeft, room - PICKER_WIDTH) : null
+    setPicker({ origin: 'button', ...pickerFor(read()), top: button.offsetTop + button.offsetHeight + 4, left, at: 0 })
+  }
+
+  // 목록을 닫는다. 버튼으로 연 목록을 Esc로 닫으면 포커스를 버튼으로 돌린다.
+  function closePicker(focusButton = false) {
+    const origin = picker?.origin
+    setPicker(null)
+    if (focusButton && origin === 'button') codeButton.current?.focus()
+  }
+
+  // 언어를 고른다. 지금 언어(또는 목록 밖의 지금 언어)를 고르면 바꾸지 않고 닫는다.
+  function chooseLanguage(index: number) {
+    if (!picker) return
+    const option = picker.options[index]
+    const { change, current } = picker
+    setPicker(null)
+    if (option.other || (change && index === current)) {
+      area.current?.focus()
+      return
+    }
+    const before = area.current?.value
+    commit(runCommand('codeBlock', read(), { language: option.id }))
+    if (area.current && area.current.value !== before) {
+      setAnnounce(change ? EDITOR_MESSAGES.languageChanged(option.label) : EDITOR_MESSAGES.languageInserted(option.id ? option.label : null))
+    }
+  }
+
+  // 위·아래 방향키로 옮긴 항목. 처리하지 않는 키는 null이다.
+  function movePicker(key: string): number | null {
+    if (!picker) return null
+    const total = picker.options.length
+    if (key === 'ArrowDown') return (picker.active + 1) % total
+    if (key === 'ArrowUp') return (picker.active - 1 + total) % total
+    return null
+  }
+
+  // 버튼으로 연 목록의 키보드(목록이 포커스를 가진다)
+  function handlePickerKey(event: KeyboardEvent<HTMLUListElement>) {
+    if (!picker) return
+    const moved = movePicker(event.key) ?? (event.key === 'Home' ? 0 : event.key === 'End' ? picker.options.length - 1 : null)
+    if (moved !== null) {
+      event.preventDefault()
+      setPicker({ ...picker, active: moved })
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      chooseLanguage(picker.active)
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      closePicker(true)
+    }
   }
 
   function read(): TextState {
@@ -145,6 +303,24 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     if (enter) plainEnter.current = !event.shiftKey && !event.altKey
     // 한글 등 입력기 조합 중 키는 건드리지 않는다(spec FR-3). 조합을 확정하며 줄바꿈하는 Enter는 beforeinput이 맡는다.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (slashPicker) {
+      const moved = movePicker(event.key)
+      if (moved !== null) {
+        event.preventDefault()
+        setPicker({ ...slashPicker, active: moved })
+        return
+      }
+      if (event.key === 'Enter' && plainEnter.current) {
+        event.preventDefault()
+        chooseLanguage(slashPicker.active)
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setPicker(null)
+        return
+      }
+    }
     if (menu && items.length > 0) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
@@ -192,7 +368,8 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         const pick = matches[open.query === found.query ? Math.min(open.active, matches.length - 1) : 0].id
         queueMicrotask(() => {
           setMenu(null)
-          commit(applySlash(pick, read(), found.from))
+          if (pick === 'codeBlock') openSlashPicker(found.from, open.top, open.left)
+          else commit(applySlash(pick, read(), found.from))
         })
         return
       }
@@ -209,30 +386,112 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
 
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
     setNotice('')
+    setAnnounce('')
     onChange(event.target.value)
     const native = event.nativeEvent as Partial<InputEvent>
     const composing = native.isComposing === true || native.inputType === 'insertCompositionText'
     syncMenu(native.data === '/' && (native.inputType?.startsWith('insert') ?? false), composing)
   }
 
-  const toolbar = (
-    <div role="group" aria-label={EDITOR_MESSAGES.toolbar} className={styles.toolbar}>
-      {COMMANDS.map((command) => (
-        <button
-          key={command.id}
-          type="button"
-          className={styles.tool}
-          aria-disabled={readOnly ? 'true' : undefined}
-          // 단축키 안내(2026-11-27 디자인 결정 1). macOS는 Cmd로 보인다.
-          title={SHORTCUT_OF[command.id] ? `${command.label} (${IS_MAC ? 'Cmd' : 'Ctrl'}+${SHORTCUT_OF[command.id]})` : undefined}
-          aria-keyshortcuts={SHORTCUT_OF[command.id] ? `${IS_MAC ? 'Meta' : 'Control'}+${SHORTCUT_OF[command.id]}` : undefined}
-          // 버튼을 눌러도 입력 칸의 선택이 풀리지 않게 포커스 이동을 막는다.
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => commit(runCommand(command.id, read()))}
+  // 언어 목록 상자(캔버스 Version 153: F5-1b-code-lang-*). 버튼으로 열면 버튼 아래, / 메뉴에서 열면 / 메뉴 자리에 놓는다.
+  function renderPicker(open: LanguagePicker) {
+    const touch = !wide
+    const hint = open.change
+      ? (touch ? EDITOR_MESSAGES.languageHintTouchChange : EDITOR_MESSAGES.languageHintKeysChange)
+      : touch
+        ? (open.origin === 'slash' ? EDITOR_MESSAGES.languageHintTouchSlash : EDITOR_MESSAGES.languageHintTouch)
+        : EDITOR_MESSAGES.languageHintKeys
+    const inButton = open.origin === 'button'
+    return (
+      <div
+        className={styles.langPop}
+        style={open.left === null ? { top: open.top, left: 0, right: 0, width: 'auto' } : { top: open.top, left: open.left }}
+        // / 메뉴로 연 목록은 포커스가 입력 칸에 있다. 목록 안(제목·안내·스크롤 막대)을 눌러도 입력 칸 포커스가 빠져 닫히지 않게 한다.
+        onMouseDown={inButton ? undefined : (event) => event.preventDefault()}
+      >
+        <p id={`${pickerId}-label`} className={styles.langLabel}>
+          {open.change ? EDITOR_MESSAGES.languageListChange : EDITOR_MESSAGES.languageList}
+        </p>
+        <ul
+          ref={pickerList}
+          id={`${pickerId}-list`}
+          role="listbox"
+          aria-labelledby={`${pickerId}-label`}
+          aria-describedby={`${pickerId}-hint`}
+          tabIndex={inButton ? 0 : undefined}
+          aria-activedescendant={inButton ? optionId(open.active) : undefined}
+          className={styles.langList}
+          onKeyDown={inButton ? handlePickerKey : undefined}
+          // 목록 밖으로 포커스가 나가면 닫는다(목록 밖을 누르거나 Tab으로 나간 경우).
+          onBlur={
+            inButton
+              ? (event) => {
+                  if (!event.currentTarget.parentElement?.contains(event.relatedTarget as Node | null)) setPicker(null)
+                }
+              : undefined
+          }
         >
-          {command.label}
-        </button>
-      ))}
+          {open.options.map((option, index) => (
+            <li
+              key={`${index}-${option.id}`}
+              id={optionId(index)}
+              role="option"
+              aria-selected={index === open.active}
+              className={styles.langOption}
+              // 누를 때 포커스가 목록(버튼으로 연 경우)이나 입력 칸(/ 메뉴로 연 경우)에서 빠지지 않게 한다.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => chooseLanguage(index)}
+            >
+              <span>{option.label}</span>
+              {index === open.current ? (
+                <span className={styles.langNow}>
+                  {CHECK_ICON}
+                  {option.other ? EDITOR_MESSAGES.languageNowOther : EDITOR_MESSAGES.languageNow}
+                </span>
+              ) : (
+                <span className={styles.langKey} aria-hidden="true">
+                  {'```' + option.id}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+        <p id={`${pickerId}-hint`} className={styles.langHint}>
+          {hint}
+        </p>
+      </div>
+    )
+  }
+
+  const toolbar = (
+    <div className={styles.toolbarWrap}>
+      <div role="group" aria-label={EDITOR_MESSAGES.toolbar} className={styles.toolbar}>
+        {COMMANDS.map((command) => {
+          const isCode = command.id === 'codeBlock'
+          return (
+            <button
+              key={command.id}
+              ref={isCode ? codeButton : undefined}
+              type="button"
+              className={styles.tool}
+              aria-disabled={readOnly ? 'true' : undefined}
+              // 단축키 안내(2026-11-27 디자인 결정 1). macOS는 Cmd로 보인다.
+              title={SHORTCUT_OF[command.id] ? `${command.label} (${IS_MAC ? 'Cmd' : 'Ctrl'}+${SHORTCUT_OF[command.id]})` : undefined}
+              aria-keyshortcuts={SHORTCUT_OF[command.id] ? `${IS_MAC ? 'Meta' : 'Control'}+${SHORTCUT_OF[command.id]}` : undefined}
+              // 「코드 블록」은 언어 목록을 연다(MEG-315).
+              aria-haspopup={isCode ? 'listbox' : undefined}
+              aria-expanded={isCode ? buttonPickerOpen : undefined}
+              aria-controls={isCode && buttonPickerOpen ? `${pickerId}-list` : undefined}
+              // 버튼을 눌러도 입력 칸의 선택이 풀리지 않게 포커스 이동을 막는다.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => (isCode ? toggleCodePicker() : commit(runCommand(command.id, read())))}
+            >
+              {command.label}
+            </button>
+          )
+        })}
+      </div>
+      {buttonPickerOpen && picker ? renderPicker(picker) : null}
     </div>
   )
 
@@ -259,14 +518,18 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         value={value}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
-        onBlur={() => setMenu(null)}
+        onBlur={() => {
+          setMenu(null)
+          if (slashPicker) setPicker(null)
+        }}
         onSelect={() => syncMenu(false)}
         // 좁은 화면에서 미리보기 탭일 때 필수 입력 검사가 입력 칸을 찾을 수 있게 먼저 편집 탭으로 돌린다.
         onInvalid={() => flushSync(() => setTab('edit'))}
         // 보조 기술이 강조 항목을 따라가게 한다(textbox 역할은 aria-activedescendant를 지원한다).
         // aria-expanded는 textbox 역할에 쓸 수 없어 넣지 않는다(aria-allowed-attr).
-        aria-controls={menuOpen ? menuId : undefined}
-        aria-activedescendant={menuOpen ? `${menuId}-${items[menu.active].id}` : undefined}
+        aria-controls={menuOpen ? menuId : slashPicker ? `${pickerId}-list` : undefined}
+        aria-activedescendant={menuOpen ? `${menuId}-${items[menu.active].id}` : slashPicker ? optionId(slashPicker.active) : undefined}
+        aria-describedby={slashPicker ? `${pickerId}-hint` : undefined}
       />
       {notice ? (
         <p role="status" className={styles.notice}>
@@ -291,8 +554,13 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
           ))}
         </ul>
       ) : null}
+      {slashPicker ? renderPicker(slashPicker) : null}
       <p className={styles.srOnly} aria-live="polite">
-        {menuOpen ? EDITOR_MESSAGES.menuStatus(items[menu.active].label, menu.active, items.length) : ''}
+        {menuOpen
+          ? EDITOR_MESSAGES.menuStatus(items[menu.active].label, menu.active, items.length)
+          : slashPicker
+            ? EDITOR_MESSAGES.languageStatus(slashPicker.options[slashPicker.active].label, slashPicker.active, slashPicker.options.length)
+            : announce}
       </p>
     </div>
   )
