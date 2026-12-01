@@ -144,7 +144,9 @@ export default function LiveEditor(props: LiveEditorProps) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const latest = useRef(props)
-  const emitted = useRef(props.value)
+  // 편집기가 onChange로 보냈지만 아직 props.value로 돌아오지 않은 값들(오래된 것부터).
+  // 렌더가 늦게 와서 앞서 보낸 값이 나중에 도착해도, 그 값으로 지금 원문을 덮지 않게 한다.
+  const emitted = useRef<string[]>([])
   const editable = useRef(new Compartment())
   const attributes = useRef(new Compartment())
   // Esc를 누른 바로 다음 Tab·Shift+Tab은 들여쓰지 않고 편집기 밖으로 초점을 옮긴다(키보드 함정 방지, WCAG 2.1.2).
@@ -280,7 +282,8 @@ export default function LiveEditor(props: LiveEditorProps) {
           }
           if (!update.docChanged) return
           const text = update.state.doc.toString()
-          emitted.current = text
+          // 렌더가 멈춰 쌓이기만 하는 경우를 막는다(오래된 값은 버린다).
+          emitted.current = [...emitted.current.slice(-19), text]
           latest.current.onEdit()
           latest.current.onChange(text)
         }),
@@ -298,11 +301,17 @@ export default function LiveEditor(props: LiveEditorProps) {
     }
   }, [])
 
-  // 바깥에서 값이 바뀌면(다시 불러오기 등) 편집기에 넣는다. 편집기가 보낸 값이면 건너뛴다.
+  // 바깥에서 값이 바뀌면(다시 불러오기 등) 편집기에 넣는다. 편집기가 보낸 값이면(늦게 도착한 앞선 값 포함) 건너뛴다.
   useEffect(() => {
     const current = view.current
-    if (!current || props.value === emitted.current) return
-    emitted.current = props.value
+    if (!current) return
+    const sent = emitted.current.lastIndexOf(props.value)
+    if (sent >= 0) {
+      emitted.current = emitted.current.slice(sent + 1)
+      return
+    }
+    emitted.current = []
+    if (props.value === current.state.doc.toString()) return
     current.dispatch({ changes: { from: 0, to: current.state.doc.length, insert: props.value }, annotations: [external.of(true), Transaction.addToHistory.of(false)] })
   }, [props.value])
 
