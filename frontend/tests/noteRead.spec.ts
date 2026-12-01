@@ -96,12 +96,52 @@ test.describe('AC-3 렌더된 글에서 드래그한 범위의 원문 위치', (
     expect(slice(await selectedSource(page, { text: '첫째 항목 ', offset: 0 }, { text: '첫째 항목 ', offset: 6 }))).toBe('첫째 항목 ')
     // 인라인 코드 안
     expect(slice(await selectedSource(page, { text: 'code ', offset: 0 }, { text: 'code ', offset: 4 }))).toBe('code')
-    // 코드 블록 안
-    expect(slice(await selectedSource(page, { text: 'const a', offset: 6 }, { text: 'const a', offset: 7 }))).toBe('a')
+    // 코드 블록 안. 구문 강조(MEG-315) 뒤에는 'const'와 ' a = '가 다른 글자 노드라 ' a = '로 찾는다.
+    expect(slice(await selectedSource(page, { text: ' a = ', offset: 1 }, { text: ' a = ', offset: 2 }))).toBe('a')
     // 빈 선택은 범위가 없다
     expect(await selectedSource(page, { text: '스케줄링', offset: 2 }, { text: '스케줄링', offset: 2 })).toBeNull()
     // 서로 다른 요소에 걸친 선택(제목 끝~본문 처음)
     expect(slice(await selectedSource(page, { text: '스케줄링', offset: 0 }, { text: '😀', offset: 2 }))).toBe('스케줄링**\n\n😀')
+  })
+
+  test('MEG-315 AC-2 구문 강조한 코드 블록에서도 모든 선택 범위의 원문 위치가 그 글자와 같고, 코드 안 용어가 남는다', async ({ page }) => {
+    const pre = page.locator('[data-note-body] pre[data-code-language="javascript"]')
+    // 강조 모듈을 불러온 뒤 키워드에 색 클래스가 붙는다
+    await expect(pre.locator('span[class]').first()).toHaveText('const')
+    await expect(pre.locator('[data-term-id]')).toHaveText('ExampleTerm')
+    const code = 'const a = ExampleTerm'
+    const start = RICH_BODY.indexOf(code)
+    // 코드 줄의 모든 (시작, 끝) 쌍을 글자 노드를 가로질러 선택하고 원문 위치를 비교한다(빈 선택 제외).
+    const mismatches = await page.evaluate(async ({ code, start }) => {
+      const { sourceRangeOfSelection } = await import('/src/notes/selection.ts')
+      const root = document.querySelector('[data-note-body]')!
+      const codeEl = root.querySelector('pre[data-code-language] code')!
+      const nodes: Text[] = []
+      const walker = document.createTreeWalker(codeEl, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text)
+      const point = (offset: number): [Text, number] => {
+        let rest = offset
+        for (const node of nodes) {
+          if (rest <= node.length) return [node, rest]
+          rest -= node.length
+        }
+        throw new Error('범위 밖')
+      }
+      const bad: string[] = []
+      for (let i = 0; i < code.length; i += 1) {
+        for (let j = i + 1; j <= code.length; j += 1) {
+          const range = document.createRange()
+          range.setStart(...point(i))
+          range.setEnd(...point(j))
+          const got = sourceRangeOfSelection(root, range)
+          if (!got || got.start !== start + i || got.end !== start + j) bad.push(`${i}-${j}:${JSON.stringify(got)}`)
+        }
+      }
+      return { bad, text: nodes.map((n) => n.data).join(''), count: nodes.length }
+    }, { code, start })
+    expect(mismatches.text).toBe(code)
+    expect(mismatches.count).toBeGreaterThan(2)
+    expect(mismatches.bad).toEqual([])
   })
 
   test('이스케이프·엔티티는 덩어리 경계로 밀어낸다', async ({ page }) => {

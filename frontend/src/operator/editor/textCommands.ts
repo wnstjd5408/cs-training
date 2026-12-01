@@ -1,6 +1,9 @@
 // 운영자 마크다운 편집기의 서식 명령(MEG-225 spec FR-1·FR-3·FR-4). 화면과 분리한 순수 함수만 둔다.
 // 명령은 원문과 선택을 받아 바뀐 원문과 선택을 돌려준다. 위치는 모두 JavaScript 문자열(UTF-16) 기준이다.
 
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import type { Nodes } from 'mdast'
+
 export type TextState = { value: string; start: number; end: number }
 // 원문의 [from, to)를 insert로 바꾸고, 바꾼 뒤 선택을 [selectStart, selectEnd)로 둔다(바꾼 뒤 원문 기준).
 export type TextEdit = { from: number; to: number; insert: string; selectStart: number; selectEnd: number }
@@ -169,8 +172,11 @@ function insertBlock(state: TextState, from: number, to: number, block: string, 
   return replace(state, from, to, lead + block + trail, base + caret, base + caretEnd)
 }
 
-function blockCommand(state: TextState, id: 'codeBlock' | 'table'): TextState {
+// language가 있으면(언어 목록에서 고른 경우, MEG-315) 여는 울타리에 붙이고, 새 블록이면 커서를 코드를 쓸 빈 줄에 둔다.
+// 없으면 지금처럼 여는 울타리 바로 뒤에 커서를 둔다(언어를 직접 칠 수 있게).
+function blockCommand(state: TextState, id: 'codeBlock' | 'table', language?: string): TextState {
   const { value, start, end } = state
+  const info = language ?? ''
   if (id === 'codeBlock' && start !== end) {
     // 줄 일부만 골라도 걸친 줄 전체를 감싼다. 끝의 줄바꿈은 울타리 안에 넣지 않는다.
     // 선택 안에 코드 블록 울타리가 있으면 그보다 긴 울타리로 감싸야 안쪽 울타리가 바깥 블록을 닫지 않는다(CommonMark).
@@ -178,7 +184,7 @@ function blockCommand(state: TextState, id: 'codeBlock' | 'table'): TextState {
     const text = value.slice(from, to)
     const inner = Math.max(0, ...Array.from(text.matchAll(/^\s*(`{3,})/gm), (match) => match[1].length))
     const fence = '`'.repeat(Math.max(3, inner + 1))
-    return insertBlock(state, from, to, fence + '\n' + text + '\n' + fence, fence.length)
+    return insertBlock(state, from, to, fence + info + '\n' + text + '\n' + fence, fence.length + info.length)
   }
   const lineFrom = lineStartOf(value, start)
   const lineTo = lineEndOf(value, start)
@@ -186,7 +192,7 @@ function blockCommand(state: TextState, id: 'codeBlock' | 'table'): TextState {
   // 빈 줄이면 그 줄 자리에, 글자가 있는 줄이면 그 줄 다음에 넣는다.
   const from = emptyLine ? lineFrom : lineTo
   const to = lineTo
-  if (id === 'codeBlock') return insertBlock(state, from, to, '```\n\n```', 3)
+  if (id === 'codeBlock') return insertBlock(state, from, to, '```' + info + '\n\n```', language === undefined ? 3 : 4 + info.length)
   return insertBlock(state, from, to, TABLE, 2, 5)
 }
 
@@ -201,7 +207,9 @@ function link(state: TextState): TextState {
   return replace(state, start, end, `[${text}](${LINK_URL})`, urlStart, urlStart + LINK_URL.length)
 }
 
-export function runCommand(id: CommandId, state: TextState): TextState {
+// options.language는 코드 블록 언어 목록에서 고른 언어다(MEG-315). 주면 codeBlockCommand를 따른다.
+export function runCommand(id: CommandId, state: TextState, options: { language?: string } = {}): TextState {
+  if (id === 'codeBlock' && options.language !== undefined) return codeBlockCommand(state, options.language)
   const mark = WRAP_MARK[id]
   if (mark) return wrap(state, mark)
   const level = HEADING_LEVEL[id]
@@ -260,4 +268,94 @@ export function toEdit(before: string, after: TextState): TextEdit {
   while (suffix < max - prefix && before.charCodeAt(before.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)) suffix += 1
   if (suffix > 0 && /[\uDC00-\uDFFF]/.test(before.charAt(before.length - suffix))) suffix -= 1
   return { from: prefix, to: before.length - suffix, insert: next.slice(prefix, next.length - suffix), selectStart: after.start, selectEnd: after.end }
+}
+// ---- 코드 블록 언어(MEG-315 기술 검토 8절) ----
+
+// 언어 목록(D2). id는 여는 울타리에 붙이는 정보 문자열이고, ''는 언어 없음이다. 이름은 캔버스 승인본(Version 153)을 따른다.
+export const CODE_LANGUAGES: ReadonlyArray<{ id: string; label: string }> = [
+  { id: '', label: '언어 없음' },
+  { id: 'bash', label: 'Bash (셸)' },
+  { id: 'python', label: 'Python' },
+  { id: 'javascript', label: 'JavaScript' },
+  { id: 'typescript', label: 'TypeScript' },
+  { id: 'java', label: 'Java' },
+  { id: 'c', label: 'C' },
+  { id: 'sql', label: 'SQL' },
+  { id: 'json', label: 'JSON' },
+  { id: 'yaml', label: 'YAML' },
+  { id: 'http', label: 'HTTP' },
+  { id: 'dockerfile', label: 'Dockerfile' },
+  { id: 'html', label: 'HTML·XML' },
+]
+
+// 울타리 코드 블록 하나. [from, to)는 여는 울타리부터 블록 끝까지다(닫히지 않으면 목록·인용·문서가 끝나는 곳까지).
+// [langFrom, langTo)는 여는 줄의 언어 표시(정보 문자열의 첫 단어), [langFrom, infoTo)는 정보 문자열 전체 자리다.
+// run은 여는 울타리 글자(``` 또는 ~~~), closed는 닫는 울타리가 있는지다.
+export type Fence = { from: number; to: number; langFrom: number; langTo: number; infoTo: number; language: string; run: string; closed: boolean }
+
+const OPEN_FENCE = /^(`{3,}|~{3,})([ \t]*)(\S*)/
+// 닫는 줄: 목록 들여쓰기·인용 기호(>) 뒤의 울타리
+const CLOSE_LINE = /^[\s>]*(`{3,}|~{3,})\s*$/
+
+// 커서(index)가 들어 있는 울타리 코드 블록. 여는 줄과 닫는 줄도 블록 안으로 본다. 없으면 null이다.
+// 목록(- ```py)·인용(> ```py) 안의 블록도 찾도록 줄 단위로 세지 않고 노트 화면과 같은 구문 트리(mdast)의 위치를 쓴다.
+// 들여쓴 코드 블록(울타리 없음)은 언어 표시가 없어 대상이 아니다.
+export function fenceAround(value: string, index: number): Fence | null {
+  let found: Fence | null = null
+  const visit = (node: Nodes) => {
+    if (found) return
+    if (node.type === 'code') {
+      const from = node.position?.start.offset
+      const to = node.position?.end.offset
+      if (from === undefined || to === undefined || index < from || index > to) return
+      const lineEnd = lineEndOf(value, from)
+      const open = OPEN_FENCE.exec(value.slice(from, lineEnd))
+      if (!open) return
+      const langFrom = from + open[1].length + open[2].length
+      const lastStart = lineStartOf(value, to)
+      const close = lastStart > from ? CLOSE_LINE.exec(value.slice(lastStart, to)) : null
+      const closed = close !== null && close[1][0] === open[1][0] && close[1].length >= open[1].length
+      found = {
+        from, to, langFrom, langTo: langFrom + open[3].length, infoTo: from + value.slice(from, lineEnd).trimEnd().length,
+        language: open[3], run: open[1], closed,
+      }
+      return
+    }
+    if ('children' in node) for (const child of node.children) visit(child as Nodes)
+  }
+  visit(fromMarkdown(value))
+  return found
+}
+
+export function isMermaidFence(fence: Fence): boolean {
+  return fence.language.toLowerCase() === 'mermaid'
+}
+
+// 여는 줄의 언어 표시만 바꾼다. 내용과 닫는 울타리는 그대로다. 커서는 바뀐 글자 수만큼 따라 옮긴다.
+// 언어 없음('')을 고르면 정보 문자열 전체를 지운다. 언어 뒤의 설명(예: title=x)만 남기면 그 글자가 언어로 읽히기 때문이다.
+export function setFenceLanguage(state: TextState, fence: Fence, language: string): TextState {
+  const from = fence.langFrom
+  const to = language === '' ? fence.infoTo : fence.langTo
+  const delta = language.length - (to - from)
+  const shift = (index: number) => (index >= to ? index + delta : index <= from ? index : from + language.length)
+  return { value: state.value.slice(0, from) + language + state.value.slice(to), start: shift(state.start), end: shift(state.end) }
+}
+
+// 언어 목록에서 고른 언어로 코드 블록을 넣거나 바꾼다.
+//  - 커서가 코드 블록 안이면 그 블록의 언어를 바꾼다(D6).
+//  - mermaid 블록 안이면 언어를 바꾸지 않고, 블록 다음에 새 블록을 넣는다(그림이 끊기지 않게). 닫히지 않은 mermaid 블록은 먼저 닫는다.
+//  - 그 밖에는 지금처럼 넣거나 고른 줄을 감싼다.
+export function codeBlockCommand(state: TextState, language: string): TextState {
+  if (state.start === state.end) {
+    const fence = fenceAround(state.value, state.start)
+    if (fence && !isMermaidFence(fence)) return setFenceLanguage(state, fence, language)
+    if (fence && fence.closed) return insertBlock(state, fence.to, fence.to, '```' + language + '\n\n```', 4 + language.length)
+    if (fence) {
+      const lead = state.value.slice(0, fence.to).endsWith('\n') ? '' : '\n'
+      const insert = lead + fence.run + '\n\n```' + language + '\n\n```'
+      const caret = fence.to + insert.length - 4
+      return replace(state, fence.to, fence.to, insert, caret, caret)
+    }
+  }
+  return blockCommand(state, 'codeBlock', language)
 }

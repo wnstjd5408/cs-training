@@ -13,6 +13,13 @@
 .body code { padding: 0 var(--space-1); border-radius: var(--radius-sm); background: var(--surface-300); font-family: var(--font-mono); font-size: 14px; }
 .body pre { padding: var(--space-3); overflow-x: auto; border: 1px solid var(--surface-300); border-radius: var(--radius-sm); background: var(--surface-200); }
 .body pre code { padding: 0; background: none; font-size: 14px; line-height: 22px; }
+/* 코드 구문 강조(MEG-315 D4·D9). 색은 tokens.css의 --code-* 토큰. 주석은 기울임을 더해 색에만 기대지 않는다. */
+.codeKeyword { color: var(--code-keyword); }
+.codeString { color: var(--code-string); }
+.codeComment { color: var(--code-comment); font-style: italic; }
+.codeNumber { color: var(--code-number); }
+.codeFunction { color: var(--code-function); }
+.codeType { color: var(--code-type); }
 .diagram { margin: 0 0 var(--space-4); padding: var(--space-3); overflow-x: auto; border: 1px solid var(--surface-300); border-radius: var(--radius-sm); background: var(--surface-200); }
 /* 그림을 화면 폭에 맞춰 줄이지 않는다. 넓은 그림은 글자를 읽을 수 있는 크기를 지키고 상자 안에서 가로로 스크롤한다. */
 .diagram img { display: block; max-width: none; height: auto; margin-inline: auto; }
