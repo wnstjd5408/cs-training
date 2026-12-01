@@ -1,7 +1,7 @@
 // 노트 목록 맨 위의 「단계별 가이드」 영역 (MEG-318, PRD v0.6 AC-8·AC-10·AC-12, 캔버스 Version 160 GA-1~GA-7).
 // 가이드는 노트에 붙이지 않고 목록 파일(content/index.json) 순서대로 여기서 연다. 과목 칩과 관계없이 늘 같은 자리에 있다.
 //  - 누르면 가이드 화면과 파일을 먼저 받은 뒤 이동한다. 그동안 그 항목만 「여는 중…」이다.
-//  - 불러오지 못하면 그 항목 자리에 오류와 다시 시도가 나온다. 두 번째 실패부터 다시 시도는 페이지를 새로 고친다(MEG-305).
+//  - 불러오지 못하면 그 항목 자리에 오류와 다시 시도가 나온다. 두 번째 실패부터 다시 시도는 가이드 주소를 새로 불러온다(MEG-305와 같은 대체 경로).
 //  - 여는 중에 다른 항목을 누르면 나중에 누른 항목을 연다. 먼저 누른 항목은 원래 모양으로 돌아간다(흐름 v0.1 E8).
 //  - 5편부터 4편만 보이고 「가이드 N편 더 보기」로 같은 자리에서 펼친다. 가이드를 닫고 돌아오면 펼친 상태·보던 위치를 되살린다.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
@@ -14,6 +14,7 @@ import styles from './GuideList.module.css'
 const MESSAGES = {
   heading: '단계별 가이드',
   opening: '여는 중…',
+  openingStatus: (title: string) => `${title} 여는 중…`,
   errorEyebrow: '오류',
   failed: '가이드를 불러오지 못했어요.',
   retry: '다시 시도',
@@ -24,22 +25,15 @@ const MESSAGES = {
 const COLLAPSE_FROM = 5
 const COLLAPSED_COUNT = 4
 
-// 가이드로 떠나기 직전에 이 기록 칸(location.key)에 남기는 값. 닫기·뒤로 가기로 돌아오면 되살린다(PRD v0.6 AC-8).
+// 가이드로 떠나기 직전에 지금 목록 기록 칸의 state에 남기는 값. 닫기·뒤로 가기로 그 칸에 돌아오면 되살린다(PRD v0.6 AC-8).
+// 기록 칸에 붙여 두므로 주소창·새로 고침·북마크로 새로 들어온 목록은 이 값이 없어 접힌 처음 상태로 시작한다.
 type ReturnState = { scrollY: number; expanded: boolean; slug: string }
-const returnKey = (key: string) => `guide-list-return:${key}`
+type ListLocationState = { guideReturn?: ReturnState } | null
 
-function readReturn(key: string): ReturnState | null {
-  try {
-    const raw = sessionStorage.getItem(returnKey(key))
-    sessionStorage.removeItem(returnKey(key))
-    if (!raw) return null
-    const value = JSON.parse(raw) as Partial<ReturnState>
-    if (typeof value.scrollY !== 'number' || typeof value.slug !== 'string') return null
-    return { scrollY: value.scrollY, expanded: value.expanded === true, slug: value.slug }
-  } catch {
-    // 저장소를 못 쓰면 목록 처음부터 보인다.
-    return null
-  }
+function readReturn(state: unknown): ReturnState | null {
+  const value = (state as ListLocationState)?.guideReturn
+  if (!value || typeof value.scrollY !== 'number' || typeof value.slug !== 'string') return null
+  return { scrollY: value.scrollY, expanded: value.expanded === true, slug: value.slug }
 }
 
 const slugSelector = (slug: string, target: 'link' | 'retry') =>
@@ -56,16 +50,21 @@ export function GuideList({ contentReady }: GuideListProps) {
   const location = useLocation()
   const headingId = useId()
   const listId = useId()
-  // 처음 그릴 때 한 번만 돌아온 기록을 읽는다.
-  const [restore] = useState(() => readReturn(location.key))
+  // 처음 그릴 때 이 기록 칸에 남은 값을 읽는다(지우지 않는다. 앞으로·뒤로 가기로 다시 와도 같은 값을 쓴다).
+  const [restore] = useState(() => readReturn(location.state))
   const [expanded, setExpanded] = useState(restore?.expanded ?? false)
   const [opening, setOpening] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  // 받는 동안 바뀔 수 있는 값(펼침, 과목을 바꾼 주소)은 떠나는 순간의 최신 값을 쓴다.
+  const latest = useRef({ expanded, location })
+  useLayoutEffect(() => {
+    latest.current = { expanded, location }
+  }, [expanded, location])
   // 가장 나중에 누른 항목만 이동한다(E8). 누를 때마다 번호를 올리고, 받은 뒤 번호가 같을 때만 움직인다.
   const ticket = useRef(0)
   const failures = useRef(new Map<string, number>())
   const listRef = useRef<HTMLUListElement>(null)
-  // 상태가 바뀐 뒤 포커스를 옮길 곳(실패하면 다시 시도, 펼치면 5번째 가이드).
+  // 상태가 바뀐 뒤 포커스를 옮길 곳(실패하면 다시 시도, 다시 시도하면 그 항목, 펼치면 5번째 가이드).
   const focusNext = useRef<{ slug: string; target: 'link' | 'retry' } | null>(null)
   const mounted = useRef(true)
   useEffect(() => {
@@ -95,21 +94,24 @@ export function GuideList({ contentReady }: GuideListProps) {
 
   const collapsed = guides.length >= COLLAPSE_FROM && !expanded
   const shown = collapsed ? guides.slice(0, COLLAPSED_COUNT) : guides
+  const openingTitle = guides.find((guide) => guide.slug === opening)?.title
 
   const open = (slug: string) => {
-    if ((failures.current.get(slug) ?? 0) >= 2) return window.location.reload()
+    // 같은 탭에서 두 번 실패하면 가이드 주소를 새로 불러온다. 가이드 화면이 자기 오류 안내와 다시 시도를 맡는다.
+    if ((failures.current.get(slug) ?? 0) >= 2) return window.location.assign(guidePath(slug))
     const mine = ++ticket.current
+    // 다시 시도에서 왔으면 버튼이 사라지므로 포커스를 그 항목으로 옮긴다.
+    if (failed === slug) focusNext.current = { slug, target: 'link' }
     setOpening(slug)
     setFailed(null)
     preloadGuide(slug).then(
       () => {
         if (!mounted.current || ticket.current !== mine) return
-        try {
-          const value: ReturnState = { scrollY: window.scrollY, expanded, slug }
-          sessionStorage.setItem(returnKey(location.key), JSON.stringify(value))
-        } catch {
-          // 저장소를 못 쓰면 돌아와서 목록 처음부터 보인다.
-        }
+        const here = latest.current.location
+        const guideReturn: ReturnState = { scrollY: window.scrollY, expanded: latest.current.expanded, slug }
+        // 지금 목록 기록 칸에 돌아올 때 쓸 값을 남기고(기록을 늘리지 않는다) 가이드로 간다.
+        navigate({ pathname: here.pathname, search: here.search, hash: here.hash },
+          { replace: true, state: { ...(here.state as object | null), guideReturn } })
         navigate(guidePath(slug), { state: { from: 'list' } satisfies GuideEntryState })
       },
       () => {
@@ -143,13 +145,14 @@ export function GuideList({ contentReady }: GuideListProps) {
         {shown.map((guide) => (
           <li key={guide.slug} className={styles.item}>
             {failed === guide.slug ? (
-              <div className={styles.failed} role="alert">
+              <div className={styles.failed}>
                 <div className={styles.failedText}>
                   <div className={styles.errorEyebrow}>{MESSAGES.errorEyebrow}</div>
                   <div className={styles.errorTitle}>{guide.title}</div>
                   <div className={styles.errorBody}>{MESSAGES.failed}</div>
                 </div>
-                <Button variant="primary" onClick={() => open(guide.slug)} data-guide-slug={guide.slug} data-guide-target="retry">
+                <Button variant="primary" onClick={() => open(guide.slug)} data-guide-slug={guide.slug} data-guide-target="retry"
+                  aria-label={`${guide.title} ${MESSAGES.retry}`}>
                   {MESSAGES.retry}
                 </Button>
               </div>
@@ -170,8 +173,10 @@ export function GuideList({ contentReady }: GuideListProps) {
           {MESSAGES.more(guides.length - COLLAPSED_COUNT)}
         </button>
       ) : null}
-      {/* 여는 중임을 화면 낭독기에 알린다. 항목 글자가 바뀌는 것만으로는 알려지지 않는다. */}
-      <span className={styles.visuallyHidden} role="status">{opening ? MESSAGES.opening : ''}</span>
+      {/* 여는 중·실패를 화면 낭독기에 알린다. 실패하면 포커스가 다시 시도로 가며 그 이름도 읽힌다. */}
+      <span className={styles.visuallyHidden} role="status">
+        {openingTitle ? MESSAGES.openingStatus(openingTitle) : failed ? MESSAGES.failed : ''}
+      </span>
     </section>
   )
 }

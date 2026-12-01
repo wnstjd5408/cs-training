@@ -203,15 +203,19 @@ test.describe('AC-8 노트 목록의 가이드 영역에서 열고 닫기', () =
     await page.setViewportSize({ width: 390, height: 400 })
     await page.goto('/?subject_id=1')
     await expect(guideLink(page)).toBeVisible()
-    await page.evaluate(() => window.scrollTo(0, 40))
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(40)
+    const target = await page.evaluate(() => Math.min(160, document.documentElement.scrollHeight - window.innerHeight))
+    expect(target).toBeGreaterThan(80)
+    await page.evaluate((y) => window.scrollTo(0, y), target)
+    await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(target)
     // Playwright의 click은 대상을 화면 안으로 굴려 위치가 바뀔 수 있다. 위치를 그대로 두고 누른다.
     await guideLink(page).evaluate((el: HTMLElement) => el.click())
     await expect(stepHeading(page, 0)).toBeVisible()
+    // 가이드 화면에서 위치를 바꿔 둔다. 돌아온 목록의 위치는 목록이 되살려야 한다.
+    await page.evaluate(() => window.scrollTo(0, 0))
 
     await page.getByRole('button', { name: '닫기' }).click()
     await expect(page).toHaveURL(/\/\?subject_id=1$/)
-    await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(40)
+    await expect.poll(() => page.evaluate(() => Math.round(window.scrollY))).toBe(target)
     await expect(guideLink(page)).toBeFocused()
   })
 
@@ -263,12 +267,16 @@ test.describe('5편부터 접고 더 보기로 펼치기 (MEG-318 결정 ④)', 
     await expect(guideLink(page, FIFTH)).toBeFocused()
   })
 
-  test('목록에 새로 들어오면 다시 접혀 있다', async ({ page }) => {
+  test('펼치고 가이드를 열었다가 주소로 목록에 새로 들어오면 다시 접혀 있다', async ({ page }) => {
     await page.goto('/')
     await moreButton(page).click()
-    await expect(guideArea(page).getByRole('link')).toHaveCount(5)
+    await guideLink(page, FIFTH).click()
+    await expect(page).toHaveURL(/\/guides\/sample-fifth$/)
+    // 닫기·뒤로 가기가 아니라 주소로 새로 들어온다(새 기록 칸)
     await page.goto('/')
     await expect(guideArea(page).getByRole('link')).toHaveCount(4)
+    await expect(moreButton(page)).toBeVisible()
+    await expect(guideLink(page, FIFTH)).toHaveCount(0)
   })
 })
 
@@ -305,14 +313,14 @@ test.describe('AC-10 가이드를 불러오지 못했을 때', () => {
     })
     await page.goto('/')
     await guideLink(page).click()
-    const alert = guideArea(page).getByRole('alert').filter({ hasText: '가이드를 불러오지 못했어요' })
-    await expect(alert).toBeVisible()
-    await expect(alert).toContainText(TITLE)
+    const retry = guideArea(page).getByRole('button', { name: `${TITLE} 다시 시도` })
+    await expect(retry).toBeVisible()
+    await expect(guideArea(page).getByRole('listitem').getByText('가이드를 불러오지 못했어요.', { exact: true })).toBeVisible()
+    await expect(guideArea(page).getByRole('status')).toHaveText('가이드를 불러오지 못했어요.')
     await expect(page).toHaveURL(/\/$/)
     await expect(page.getByRole('heading', { level: 1, name: '과목' })).toBeVisible()
     // 다른 가이드는 그대로 누를 수 있다
     await expect(guideLink(page, '예시: 두 번째 가이드')).toBeVisible()
-    const retry = alert.getByRole('button', { name: '다시 시도' })
     await expect(retry).toBeFocused()
 
     // 다시 시도. 브라우저가 실패한 모듈을 기억하면 두 번째 실패에서 페이지를 새로 고친다. 어느 쪽이든 결국 열려야 한다.
@@ -320,7 +328,7 @@ test.describe('AC-10 가이드를 불러오지 못했을 때', () => {
     await expect
       .poll(async () => {
         if (new URL(page.url()).pathname === GUIDE) return true
-        const again = guideArea(page).getByRole('alert').getByRole('button', { name: '다시 시도' })
+        const again = guideArea(page).getByRole('button', { name: `${TITLE} 다시 시도` })
         if (await again.isVisible().catch(() => false)) await again.click({ timeout: 500 }).catch(() => {})
         else if (await guideLink(page).isVisible().catch(() => false)) await guideLink(page).click({ timeout: 500 }).catch(() => {})
         return false
@@ -330,23 +338,35 @@ test.describe('AC-10 가이드를 불러오지 못했을 때', () => {
   })
 
   test('여는 중에 다른 가이드를 누르면 나중에 누른 가이드가 열린다 (흐름 E8)', async ({ page }) => {
-    // 첫 가이드 파일은 응답을 늦춘다. 그 사이에 두 번째 가이드를 누른다.
-    let release: () => void = () => {}
-    const held = new Promise<void>((resolve) => { release = resolve })
-    await page.route(GUIDE_FILE, async (route) => {
-      await held
-      await route.continue()
-    })
+    // 두 가이드 파일을 모두 붙잡아 둔다. 먼저 누른 쪽을 먼저 풀어도 목록에 머물러야 한다.
+    const gate = () => {
+      let release: () => void = () => {}
+      const held = new Promise<void>((resolve) => { release = resolve })
+      return { held, release: () => release() }
+    }
+    const first = gate()
+    const second = gate()
+    await page.route(GUIDE_FILE, async (route) => { await first.held; await route.continue() })
+    await page.route('**/sample-second.json*', async (route) => { await second.held; await route.continue() })
+    const opening = (title: string) => guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: title }).filter({ hasText: '여는 중…' })
+
     await page.goto('/')
     await guideLink(page).click()
-    await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(1)
+    await expect(opening(TITLE)).toHaveCount(1)
     await guideLink(page, '예시: 두 번째 가이드').click()
+    await expect(opening('예시: 두 번째 가이드')).toHaveCount(1)
+    await expect(opening(TITLE)).toHaveCount(0)
+    await expect(guideArea(page).getByRole('status')).toHaveText('예시: 두 번째 가이드 여는 중…')
+
+    // 먼저 누른 가이드가 다 받아져도 이동하지 않는다
+    first.release()
+    await page.waitForTimeout(500)
+    await expect(page).toHaveURL(/\/$/)
+    await expect(opening('예시: 두 번째 가이드')).toHaveCount(1)
+
+    second.release()
     await expect(page).toHaveURL(/\/guides\/sample-second$/)
-    release()
     await expect(page.getByRole('heading', { level: 1, name: '예시: 두 번째 가이드' })).toBeVisible()
-    // 늦게 도착한 첫 가이드 때문에 화면이 바뀌지 않는다
-    await page.waitForTimeout(300)
-    await expect(page).toHaveURL(/\/guides\/sample-second$/)
   })
 
   test('주소로 바로 들어와서: 닫기 막대와 오류, 다시 시도가 보이고, 다시 시도하면 열린다', async ({ page }) => {
@@ -402,6 +422,37 @@ test('AC-10 주소로 바로 들어와 두 번 실패하면 다시 시도가 페
   await expect(stepHeading(page, 0)).toBeVisible()
   expect(await page.evaluate(() => (window as { __beforeReload?: boolean }).__beforeReload)).toBeUndefined()
   await expect(page).toHaveURL(new RegExp(`${GUIDE}$`))
+})
+
+test('AC-10 목록에서 두 번 실패하면 다시 시도가 가이드 주소를 새로 불러와 연다 (MEG-305 대체 경로)', async ({ page }) => {
+  let blocked = true
+  let aborts = 0
+  await page.route(GUIDE_FILE, (route) => {
+    if (!blocked) return route.continue()
+    aborts += 1
+    return route.abort()
+  })
+  await page.goto('/')
+  await page.evaluate(() => {
+    ;(window as { __beforeReload?: boolean }).__beforeReload = true
+  })
+  const retry = guideArea(page).getByRole('button', { name: `${TITLE} 다시 시도` })
+  await guideLink(page).click()
+  await expect(retry).toBeVisible()
+  expect(aborts).toBe(1)
+
+  // 첫 실패 뒤: 같은 탭에서 다시 받는다(그래도 막혀 있어 다시 실패한다)
+  await retry.click()
+  await expect.poll(() => aborts).toBe(2)
+  await expect(retry).toBeVisible()
+  expect(await page.evaluate(() => (window as { __beforeReload?: boolean }).__beforeReload)).toBe(true)
+
+  // 두 번째 실패 뒤: 가이드 주소를 새로 불러오고, 이번에는 받아서 연다
+  blocked = false
+  await retry.click()
+  await expect(page).toHaveURL(new RegExp(`${GUIDE}$`))
+  await expect(stepHeading(page, 0)).toBeVisible()
+  expect(await page.evaluate(() => (window as { __beforeReload?: boolean }).__beforeReload)).toBeUndefined()
 })
 
 test('AC-11 가이드를 보는 동안 기록 요청을 보내지 않는다', async ({ page }) => {
