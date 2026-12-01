@@ -143,6 +143,8 @@ test('AC-1 점검 3 메뉴 항목마다 원문이 맞게 들어간다', async ({
     await setDoc(body(page), '')
     await typeText(page, '/')
     await menu(page).getByRole('option', { name: new RegExp(`^${name}`) }).click()
+    // 「코드 블록」은 언어 목록으로 이어진다(MEG-315 D8). 「언어 없음」을 고르면 언어 없는 블록이다.
+    if (name === '코드 블록') await page.getByRole('listbox', { name: '코드 블록 언어' }).getByRole('option', { name: /^언어 없음/ }).click()
     expect(await docOf(body(page)), name).toBe(expected)
   }
 })

@@ -21,6 +21,13 @@
   --red-pen: #c8352b; /* 빨간펜. 틀림 신고 */
   --diff-low: #e4e8ee; /* 난이도 하 */
   --diff-mid: #b9c3d1; /* 난이도 중 */
+  /* 코드 구문 강조(MEG-315 D4). 디자인 시스템의 "강조 색 없음" 규칙의 예외로 2026-12-01 승인. 코드 상자(--surface-200) 대비 6:1 이상 */
+  --code-keyword: #8a2bb8;
+  --code-string: #1d6b35;
+  --code-comment: #566474;
+  --code-number: #9a4a00;
+  --code-function: #1f57b5;
+  --code-type: #0b6a70;
 }
 
 [data-theme='dark'] {
@@ -35,6 +42,12 @@
   --red-pen: #ff8a80;
   --diff-low: #232b38;
   --diff-mid: #3c485a;
+  --code-keyword: #d4a8ff;
+  --code-string: #8fd6a2;
+  --code-comment: #a9b4c2;
+  --code-number: #f2b072;
+  --code-function: #94baff;
+  --code-type: #78d2d6;
 }
 
 :root {

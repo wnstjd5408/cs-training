@@ -1,0 +1,10 @@
+{
+  "format": "nrag-snapshot-v1",
+  "provenance": "synthetic",
+  "notes": [
+    {"id": 11, "revision": 3, "title": "캐시", "body_markdown": "## 개념\n캐시는 반복 조회되는 데이터를 메모리에 보관해 응답을 빠르게 한다.\n\n## TTL\nTTL은 캐시 항목의 유효 시간이다. 시간이 지나면 만료된다.\n"},
+    {"id": 12, "revision": 1, "title": "네트워크 기초", "body_markdown": "## CIDR\nCIDR은 네트워크 대역을 /24처럼 접두사 길이로 적는 방식이다.\n\n## 서브넷\n서브넷은 큰 네트워크를 작은 단위로 쪼갠 것이다.\n"},
+    {"id": 13, "revision": 2, "title": "인증 토큰", "body_markdown": "## JWT\nJWT는 서명된 토큰에 사용자 정보를 담아 전달한다.\n"},
+    {"id": 14, "revision": 1, "title": " ", "body_markdown": "## 숨김\n제목이 비어 있는 노트는 검색 후보가 아니다.\n"}
+  ]
+}

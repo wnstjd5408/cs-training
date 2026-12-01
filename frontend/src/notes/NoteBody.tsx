@@ -6,13 +6,17 @@ import { gfmTable } from 'micromark-extension-gfm-table'
 import type { Nodes, PhrasingContent, Root, RootContent } from 'mdast'
 import type { NoteReadResponse } from '../api/types.ts'
 import { TermLink } from '../components/TermLink.tsx'
+import type { Tone } from './codeHighlight.ts'
+import { codeLanguage } from './codeLanguage.ts'
+import type { CodeLanguage } from './codeLanguage.ts'
 import { MermaidBlock } from './MermaidBlock.tsx'
 import styles from './NoteBody.module.css'
 import { SRC_ATTR, SRC_END_ATTR, UNMAPPED_ATTR } from './selection.ts'
 import { alignText } from './sourceMap.ts'
 import type { Piece } from './sourceMap.ts'
-import { prepareSpans, splitBySpans } from './spans.ts'
-import type { Span } from './spans.ts'
+import { prepareSpans, splitBySpans, splitByTones } from './spans.ts'
+import type { Span, ToneSpan } from './spans.ts'
+import { useCodeTokens } from './useCodeTokens.ts'
 
 export const NOTE_IMAGE_SCHEME = 'note-image:'
 
@@ -128,17 +132,34 @@ function inline(nodes: PhrasingContent[], context: Context): ReactNode {
   return nodes.map((node, index) => <Fragment key={index}>{phrasing(node, context)}</Fragment>)
 }
 
+// 구문 강조 색 종류 → 글자 색 클래스(MEG-315 D4)
+const TONE_CLASS: Record<Tone, string> = {
+  keyword: styles.codeKeyword,
+  string: styles.codeString,
+  comment: styles.codeComment,
+  number: styles.codeNumber,
+  function: styles.codeFunction,
+  type: styles.codeType,
+}
+
 // 글자 조각을 그린다. pieces가 null이면 위치를 계산하지 못한 글자라 표시만 한다.
-function segments(value: string, pieces: Piece[] | null, context: Context): ReactNode {
+// tones가 있으면(구문 강조한 코드 블록) 용어가 아닌 조각을 색 구간 경계에서 한 번 더 자른다. 자른 조각마다 원문 위치를 따로 달아
+// 글자 노드마다 data-src를 가진 부모가 하나씩 있다는 selection.ts의 전제를 지킨다(MEG-315 기술 검토 4절).
+function segments(value: string, pieces: Piece[] | null, context: Context, tones?: ToneSpan<Tone>[]): ReactNode {
   if (context.ai) return aiText(value, context.ai)
   if (pieces === null) return <span {...{ [UNMAPPED_ATTR]: '' }}>{value}</span>
-  return splitBySpans(pieces, context.spans).map((segment) => {
+  const split = splitBySpans(pieces, context.spans)
+  const parts: Array<(typeof split)[number] & { tone?: Tone }> = tones ? splitByTones(split, tones) : split
+  // 구문 강조한 블록은 조각이 많고, 편집기 미리보기에서 글자를 칠 때마다 원문 위치가 밀린다. 순서로 키를 주어 조각을 다시 만들지 않게 한다.
+  return parts.map((segment, index) => {
+    const key = tones ? index : segment.srcStart
     const attrs: Record<string, string | number> = { [SRC_ATTR]: segment.srcStart }
     if (!segment.exact) attrs[SRC_END_ATTR] = segment.srcEnd
     const termId = segment.termId
+    const tone = segment.tone
     return termId === undefined
-      ? <span key={segment.srcStart} {...attrs}>{segment.text}</span>
-      : <TermLink key={segment.srcStart} href={`#term-${termId}`} data-term-id={termId} onClick={(event) => context.onTerm(termId, event.currentTarget)}
+      ? <span key={key} className={tone ? TONE_CLASS[tone] : undefined} {...attrs}>{segment.text}</span>
+      : <TermLink key={key} href={`#term-${termId}`} data-term-id={termId} onClick={(event) => context.onTerm(termId, event.currentTarget)}
           {...(context.panelId === undefined ? null : { 'aria-expanded': context.expandedTermId === termId, 'aria-controls': context.panelId })} {...attrs}>{segment.text}</TermLink>
   })
 }
@@ -185,7 +206,37 @@ function codeBlockOf(node: Extract<Nodes, { type: 'code' }>, context: Context): 
   const code = <pre><code>{segments(node.value, pieces, context)}</code></pre>
   // 언어 표시가 mermaid인 울타리는 보기 방식(다이어그램만·코드만·둘 다)에 따라 그림과 원래 코드 블록을 보인다.
   if (node.lang?.trim().toLowerCase() === 'mermaid') return <MermaidBlock source={node.value} fallback={code} />
+  // 지원 언어 표시가 있는 울타리 블록만 구문 강조한다(MEG-315). 언어 없음·목록 밖 언어·들여쓴 블록은 지금처럼 한 가지 색이다.
+  const language = codeLanguage(node.lang)
+  if (language && node.value !== '') return <HighlightedCode language={language} value={node.value} pieces={pieces} context={context} />
   return code
+}
+
+// 구문 강조한 코드 블록. 강조 모듈을 불러오기 전에는 한 가지 색으로 그리고, 불러온 뒤 같은 글자에 색만 입힌다.
+// pieces가 null이면(목록·인용 안에서 들여쓴 울타리 등) 원문 위치를 계산하지 못한 블록이라, 색만 입히고 위치는 지금처럼 모른다고 표시한다.
+function HighlightedCode({ language, value, pieces, context }: { language: CodeLanguage; value: string; pieces: Piece[] | null; context: Context }) {
+  const ranges = useCodeTokens(language, value)
+  // 울타리 블록은 내용 전체가 원문과 1:1인 조각 하나라, 블록 안 위치에 조각 시작을 더하면 원문 위치다.
+  const base = pieces?.[0]?.srcStart ?? 0
+  const tones = useMemo(() => ranges?.map((range) => ({ start: base + range.start, end: base + range.end, tone: range.tone })), [ranges, base])
+  const content = pieces === null && ranges ? unmappedTones(value, ranges) : segments(value, pieces, context, tones)
+  return <pre data-code-language={language}><code>{content}</code></pre>
+}
+
+// 원문 위치를 모르는 코드에 색 구간만 입힌다. 조각마다 위치를 모른다는 표시를 달아 선택 범위 계산이 지금처럼 거절한다.
+function unmappedTones(value: string, ranges: ToneSpan<Tone>[]): ReactNode {
+  const out: ReactNode[] = []
+  let cursor = 0
+  const push = (from: number, to: number, tone?: Tone) => {
+    out.push(<span key={from} className={tone ? TONE_CLASS[tone] : undefined} {...{ [UNMAPPED_ATTR]: '' }}>{value.slice(from, to)}</span>)
+  }
+  for (const range of ranges) {
+    if (range.start > cursor) push(cursor, range.start)
+    push(range.start, range.end, range.tone)
+    cursor = range.end
+  }
+  if (cursor < value.length) push(cursor, value.length)
+  return out
 }
 
 function safeHref(url: string): string | null {

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { docOf, editor, setDoc } from './liveEditor.ts'
+import { docOf, editor, setDoc, typeText, withView } from './liveEditor.ts'
 
 // MEG-225 미리보기, MEG-316에서 「학습자 화면으로 보기」 패널로 바뀜. VITE_API_MOCK을 끈 빌드(playwright.notes.config.ts)에서 합성 응답으로 운영자 노트 편집 화면을 시험한다.
 // 본문은 합성 자료다(prd 노트 원문을 쓰지 않는다).
@@ -186,6 +186,8 @@ test('AC-5 학습자 화면 패널과 학습자 노트 화면이 같은 모양�
   await page.goto('/notes/21')
   const learner = page.locator('[data-note-body]')
   await expect(learner.locator('img')).toHaveCount(2, { timeout: 10_000 })
+  // 구문 강조(MEG-315)는 모듈을 불러온 뒤 색을 입힌다. 두 화면 모두 색이 들어간 뒤 비교한다.
+  await expect(learner.locator('pre[data-code-language] span[class]').first()).toBeVisible()
   const learnerShape = await renderedShape(learner)
   await testInfo.attach('학습자 화면', { body: await learner.screenshot(), contentType: 'image/png' })
 
@@ -193,6 +195,7 @@ test('AC-5 학습자 화면 패널과 학습자 노트 화면이 같은 모양�
   await openPanel(page)
   const operator = preview(page).locator('[data-note-body]')
   await expect(operator.locator('img')).toHaveCount(2, { timeout: 10_000 })
+  await expect(operator.locator('pre[data-code-language] span[class]').first()).toBeVisible()
   await testInfo.attach('편집기 미리보기', { body: await operator.screenshot(), contentType: 'image/png' })
 
   expect(await renderedShape(operator)).toBe(learnerShape)
@@ -206,4 +209,182 @@ test('AC-5 학습자 화면 패널과 학습자 노트 화면이 같은 모양�
   await expect(learner.locator('img')).toHaveCount(2, { timeout: 10_000 })
   expect(operatorStyle.length).toBeGreaterThan(3)
   expect(operatorStyle).toEqual(await style(learner))
+})
+
+// ---- MEG-315 코드 블록 언어 목록(기술 검토 8절, 캔버스 Version 153 F5-1b-code-lang-*) ----
+
+const codeButton = (page: Page) => page.getByRole('group', { name: '서식' }).getByRole('button', { name: '코드 블록' })
+const languageList = (page: Page) => page.getByRole('listbox', { name: /코드 블록/ })
+// 원문에서 needle 위치(+offset)에 커서를 둔다. needle이 ''이면 끝이다.
+const caretAt = (page: Page, needle: string, offset = 0) =>
+  withView(body(page), (view, arg: { needle: string; offset: number }) => {
+    const text = view.state.doc.toString()
+    const index = arg.needle === '' ? text.length : text.indexOf(arg.needle) + arg.offset
+    view.dispatch({ selection: { anchor: index } })
+    view.focus()
+  }, { needle, offset })
+// 원문이 기대한 값이 될 때까지 기다린다(편집 칸은 contenteditable이라 toHaveValue를 쓸 수 없다).
+const expectDoc = (page: Page, expected: string) => expect.poll(() => docOf(body(page))).toBe(expected)
+
+test('MEG-315 AC-4 「코드 블록」 버튼에서 언어를 고르면 ```언어가 들어가고 미리보기에 색이 보인다', async ({ page }, testInfo) => {
+  const saved = await setup(page, { body: '## 합성 제목' })
+  await page.setViewportSize({ width: 1366, height: 900 })
+  await page.goto('/admin/notes/21')
+  await caretAt(page, '')
+  await codeButton(page).click()
+  const list = languageList(page)
+  await expect(list).toBeVisible()
+  await expect(list).toHaveAccessibleName('코드 블록 언어')
+  await expect(list).toBeFocused()
+  await expect(codeButton(page)).toHaveAttribute('aria-expanded', 'true')
+  await expect(list.getByRole('option')).toHaveCount(13)
+  await expect(list.getByRole('option').first()).toHaveAttribute('aria-selected', 'true')
+  // 버튼 아래, 화면 안에 놓인다
+  const button = (await codeButton(page).boundingBox())!
+  const box = (await list.boundingBox())!
+  expect(box.y).toBeGreaterThan(button.y + button.height - 1)
+  await testInfo.attach('언어 목록(PC)', { body: await page.screenshot(), contentType: 'image/png' })
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await expect(list.getByRole('option', { name: /Python/ })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Enter')
+  await expect(list).toBeHidden()
+  await expect(codeButton(page)).toHaveAttribute('aria-expanded', 'false')
+  await expect(body(page)).toBeFocused()
+  await expectDoc(page, '## 합성 제목\n\n```python\n\n```')
+  await expect(page.getByText('Python 코드 블록을 넣었어요')).toBeAttached()
+  // 새 블록 안에 코드를 치면 학습자 화면 패널이 색을 입힌다
+  await page.keyboard.type('def f(): return 1')
+  await openPanel(page)
+  await body(page).focus()
+  await expect(preview(page).locator('pre[data-code-language="python"] span[class]').first()).toHaveText('def')
+  await testInfo.attach('미리보기 색', { body: await page.screenshot(), contentType: 'image/png' })
+  await page.getByRole('button', { name: '저장' }).click()
+  await expect.poll(() => saved.status).toBe(200)
+  expect((saved.body as { body_markdown: string }).body_markdown).toBe('## 합성 제목\n\n```python\ndef f(): return 1\n```')
+})
+
+test('MEG-315 D6 커서가 코드 블록 안이면 그 블록의 언어를 바꾸고, Esc는 바꾸지 않고 버튼으로 돌아간다', async ({ page }) => {
+  await setup(page, { body: '앞\n\n```js\nconst a = 1\n```' })
+  await page.setViewportSize({ width: 1366, height: 900 })
+  await page.goto('/admin/notes/21')
+  await caretAt(page, 'const a', 6)
+  await codeButton(page).click()
+  const list = languageList(page)
+  await expect(list).toHaveAccessibleName('이 코드 블록의 언어')
+  const current = list.getByRole('option', { name: /JavaScript/ })
+  await expect(current).toHaveAttribute('aria-selected', 'true')
+  await expect(current).toContainText('지금 언어')
+  // Esc: 바꾸지 않고 닫고 버튼으로 포커스를 돌린다
+  await page.keyboard.press('Escape')
+  await expect(list).toBeHidden()
+  await expect(codeButton(page)).toBeFocused()
+  await expectDoc(page, '앞\n\n```js\nconst a = 1\n```')
+  // 다시 열어 TypeScript로 바꾼다. 커서는 같은 글자에 남는다.
+  await caretAt(page, 'const a', 6)
+  await codeButton(page).click()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expectDoc(page, '앞\n\n```typescript\nconst a = 1\n```')
+  await expect(page.getByText('코드 블록 언어를 바꿨어요: TypeScript')).toBeAttached()
+  const caret = await withView(body(page), (view) => view.state.sliceDoc(view.state.selection.main.head, view.state.selection.main.head + 1))
+  expect(caret).toBe('a')
+  // 버튼을 다시 누르면 닫힌다
+  await caretAt(page, 'const a', 6)
+  await codeButton(page).click()
+  await expect(list).toBeVisible()
+  await codeButton(page).click()
+  await expect(list).toBeHidden()
+})
+
+test('MEG-315 목록 밖 언어(go) 블록은 맨 위에 지금 언어(목록 밖)를 보이고, 고르면 바꾸지 않는다', async ({ page }) => {
+  await setup(page, { body: '```go\nfunc main() {}\n```' })
+  await page.setViewportSize({ width: 1366, height: 900 })
+  await page.goto('/admin/notes/21')
+  await caretAt(page, 'func', 1)
+  await codeButton(page).click()
+  const first = languageList(page).getByRole('option').first()
+  await expect(first).toContainText('go')
+  await expect(first).toContainText('지금 언어(목록 밖)')
+  await expect(first).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Enter')
+  await expect(languageList(page)).toBeHidden()
+  await expectDoc(page, '```go\nfunc main() {}\n```')
+})
+
+test('MEG-315 D8 / 메뉴에서 「코드 블록」을 고르면 같은 자리에 언어 목록이 이어진다(포커스는 입력 칸)', async ({ page }) => {
+  await setup(page, { body: '' })
+  await page.setViewportSize({ width: 1366, height: 900 })
+  await page.goto('/admin/notes/21')
+  await body(page).focus()
+  await typeText(page, '/코드블록')
+  await expect(page.getByRole('listbox', { name: '서식 고르기' })).toBeVisible()
+  await page.keyboard.press('Enter')
+  const list = languageList(page)
+  await expect(list).toHaveAccessibleName('코드 블록 언어')
+  await expect(body(page)).toBeFocused()
+  await expectDoc(page, '')
+  await expect(body(page)).toHaveAttribute('aria-activedescendant', /option-0$/)
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByText('코드 블록 언어, Bash (셸), 13개 중 2번째')).toBeAttached()
+  await page.keyboard.press('Enter')
+  await expect(list).toBeHidden()
+  await expectDoc(page, '```bash\n\n```')
+  // Esc는 아무것도 넣지 않고 닫는다
+  await page.keyboard.press('Control+End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await typeText(page, '/코드블록')
+  await page.keyboard.press('Enter')
+  await expect(list).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(list).toBeHidden()
+  await expectDoc(page, '```bash\n\n```\n\n')
+})
+
+test('MEG-315 375px에서 언어 목록은 버튼 줄 폭 전체를 쓰고 화면을 넘지 않는다', async ({ page }, testInfo) => {
+  await setup(page, { body: '' })
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto('/admin/notes/21')
+  await caretAt(page, '')
+  await codeButton(page).click()
+  const list = languageList(page)
+  await expect(list).toBeVisible()
+  const group = (await page.getByRole('group', { name: '서식' }).boundingBox())!
+  const box = (await list.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(375)
+  expect(box.width).toBeGreaterThan(group.width - 20)
+  const optionHeight = (await list.getByRole('option').first().boundingBox())!.height
+  expect(optionHeight).toBeGreaterThanOrEqual(44)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await expect(page.getByText('항목을 누르면 넣어요.', { exact: false })).toBeVisible()
+  await testInfo.attach('언어 목록(375)', { body: await page.screenshot(), contentType: 'image/png' })
+  await list.getByRole('option', { name: /SQL/ }).click()
+  await expectDoc(page, '```sql\n\n```')
+})
+
+test('MEG-315 리뷰 반영: 버튼으로 다시 닫으면 포커스가 버튼에 남고, / 목록 안 제목을 눌러도 닫히지 않는다', async ({ page }) => {
+  await setup(page, { body: '' })
+  await page.setViewportSize({ width: 1366, height: 900 })
+  await page.goto('/admin/notes/21')
+  await caretAt(page, '')
+  await codeButton(page).click()
+  await expect(languageList(page)).toBeFocused()
+  await codeButton(page).click()
+  await expect(languageList(page)).toBeHidden()
+  await expect(codeButton(page)).toBeFocused()
+  // / 메뉴로 연 목록: 제목·안내를 눌러도 입력 칸 포커스가 남아 목록이 그대로다
+  await body(page).focus()
+  await typeText(page, '/코드블록')
+  await page.keyboard.press('Enter')
+  const list = languageList(page)
+  await expect(list).toBeVisible()
+  await page.getByText('코드 블록 언어', { exact: true }).click()
+  await page.getByText('위·아래로 고르고 Enter로 넣어요.', { exact: false }).click()
+  await expect(list).toBeVisible()
+  await expect(body(page)).toBeFocused()
+  // 목록 밖(입력 칸 아닌 곳)을 누르면 닫힌다
+  await page.getByRole('heading', { level: 1 }).click()
+  await expect(list).toBeHidden()
 })

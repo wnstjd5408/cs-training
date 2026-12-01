@@ -2,7 +2,7 @@
 // 운영자 화면에서만 늦게 불러오는 덩어리다(MarkdownEditor.tsx가 lazy로 부른다). 학습자 화면 번들에는 들어가지 않는다.
 import { useEffect, useImperativeHandle, useRef } from 'react'
 import type { Ref } from 'react'
-import { Annotation, Compartment, EditorSelection, EditorState, Transaction } from '@codemirror/state'
+import { Annotation, Compartment, EditorSelection, EditorState, Prec, Transaction } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { history, historyKeymap, defaultKeymap, insertNewline, isolateHistory } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
@@ -16,7 +16,15 @@ import './liveEditor.css'
 export type LiveEditorHandle = {
   run: (id: CommandId) => void
   focus: () => void
+  // 지금 원문과 선택(코드 블록 언어 목록이 커서 자리를 보고 목록을 고른다, MEG-315)
+  read: () => TextState | null
+  // 바뀐 원문과 선택을 편집 하나로 넣는다(되돌리기 한 번에 돌아간다).
+  apply: (next: TextState) => void
 }
+
+// / 메뉴에서 이어서 연 코드 블록 언어 목록(MEG-315 D8). 포커스는 편집 칸에 남고, 편집 칸이 목록을 가리킨다.
+export type LivePicker = { listId: string; activeId: string; hintId: string }
+export type PickerKey = 'ArrowUp' | 'ArrowDown' | 'Enter' | 'Escape'
 
 export type LiveEditorProps = {
   value: string
@@ -32,6 +40,22 @@ export type LiveEditorProps = {
   invalid?: boolean
   required?: boolean
   handle: Ref<LiveEditorHandle>
+  // / 메뉴에서 「코드 블록」을 골랐을 때 부른다. `/`부터 커서까지는 이미 지웠다. at은 그 자리, coords는 화면 좌표다.
+  onSlashCodeBlock?: (at: number, coords: { left: number; bottom: number }) => void
+  // 열린 언어 목록. 있으면 위·아래·Enter·Esc를 onPickerKey로 넘긴다.
+  picker?: LivePicker | null
+  onPickerKey?: (key: PickerKey) => void
+  // 커서가 움직이거나 편집 칸에서 포커스가 빠지면 부른다(언어 목록을 닫는 데 쓴다).
+  onCaret?: (head: number, empty: boolean) => void
+  onBlur?: () => void
+}
+
+// / 메뉴에서 「코드 블록」을 고른 경우: 줄 서식을 넣지 않고 `/`부터 커서까지 지운 뒤 언어 목록을 연다.
+type SlashCodeBlock = (view: EditorView, from: number, to: number) => void
+function openCodeFromSlash(view: EditorView, from: number, to: number, onOpen: LiveEditorProps['onSlashCodeBlock']) {
+  view.dispatch({ changes: { from, to }, selection: EditorSelection.cursor(from), userEvent: 'delete.complete', annotations: isolateHistory.of('full') })
+  const coords = view.coordsAtPos(from) ?? { left: 0, bottom: 0 }
+  onOpen?.(from, { left: coords.left, bottom: coords.bottom })
 }
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
@@ -81,8 +105,8 @@ function withState(fn: (state: TextState) => TextState | null, userEvent: string
   }
 }
 
-// `/` 메뉴. 줄 처음의 `/`부터 커서까지를 서식으로 바꾼다.
-function slashSource(context: CompletionContext): CompletionResult | null {
+// `/` 메뉴. 줄 처음의 `/`부터 커서까지를 서식으로 바꾼다. 「코드 블록」은 언어 목록으로 이어진다(MEG-315).
+const slashSource = (onCode: SlashCodeBlock) => (context: CompletionContext): CompletionResult | null => {
   const line = context.state.doc.lineAt(context.pos)
   const before = context.state.sliceDoc(line.from, context.pos)
   if (!/^\s*\/[^\s/]{0,20}$/.test(before)) return null
@@ -92,6 +116,7 @@ function slashSource(context: CompletionContext): CompletionResult | null {
     label: item.label,
     detail: IS_MAC ? item.hint.replace('Ctrl+', 'Cmd+') : item.hint,
     apply: (view: EditorView, _completion: Completion, from: number, to: number) => {
+      if (item.id === 'codeBlock') return onCode(view, from, to)
       const value = view.state.doc.toString()
       apply(view, value, applySlash(item.id, { value, start: to, end: to }, from), 'input.complete')
     },
@@ -101,13 +126,17 @@ function slashSource(context: CompletionContext): CompletionResult | null {
 
 // 메뉴를 아직 계산하는 중(pending)에 Enter를 누르면 지금 글자로 좁힌 첫 항목을 넣는다.
 // Esc로 메뉴를 닫은 뒤(상태 없음)에는 건드리지 않아 일반 줄바꿈이 된다.
-function pickPendingSlash(view: EditorView): boolean {
+function pickPendingSlash(view: EditorView, onCode: SlashCodeBlock): boolean {
   if (completionStatus(view.state) !== 'pending') return false
   const value = view.state.doc.toString()
   const { head } = view.state.selection.main
   const found = slashQuery({ value, start: head, end: head })
   const first = found ? filterCommands(found.query)[0] : undefined
   if (!found || !first) return false
+  if (first.id === 'codeBlock') {
+    onCode(view, found.from, head)
+    return true
+  }
   return apply(view, value, applySlash(first.id, { value, start: head, end: head }, found.from), 'input.complete')
 }
 
@@ -133,6 +162,13 @@ export default function LiveEditor(props: LiveEditorProps) {
       current.focus()
     },
     focus: () => view.current?.focus(),
+    read: () => (view.current ? stateOf(view.current) : null),
+    apply: (next) => {
+      const current = view.current
+      if (!current || !current.state.facet(EditorView.editable)) return
+      apply(current, current.state.doc.toString(), next, 'input.format')
+      current.focus()
+    },
   }), [])
 
   useEffect(() => {
@@ -155,6 +191,13 @@ export default function LiveEditor(props: LiveEditorProps) {
       }
       return tr
     })
+    const onCode: SlashCodeBlock = (target, from, to) => openCodeFromSlash(target, from, to, latest.current.onSlashCodeBlock)
+    // 열린 언어 목록이 있으면 키를 목록으로 넘긴다. 자동 완성 메뉴보다 먼저 본다(둘은 함께 열리지 않는다).
+    const toPicker = (key: PickerKey) => () => {
+      if (!latest.current.picker) return false
+      latest.current.onPickerKey?.(key)
+      return true
+    }
     const state = EditorState.create({
       doc: latest.current.value,
       extensions: [
@@ -164,7 +207,8 @@ export default function LiveEditor(props: LiveEditorProps) {
         livePreview(),
         limit,
         // 빠르게 쳐도 메뉴가 바로 뜨고 바로 고를 수 있게 지연을 없앤다(`/표` 뒤 바로 Enter).
-        autocompletion({ override: [slashSource], activateOnTyping: true, activateOnTypingDelay: 0, interactionDelay: 0, icons: false, tooltipClass: () => 'cm-lp-menu', aboveCursor: false }),
+        Prec.highest(keymap.of((['ArrowUp', 'ArrowDown', 'Enter', 'Escape'] as const).map((key) => ({ key, run: toPicker(key) })))),
+        autocompletion({ override: [slashSource(onCode)], activateOnTyping: true, activateOnTypingDelay: 0, interactionDelay: 0, icons: false, tooltipClass: () => 'cm-lp-menu', aboveCursor: false }),
         keymap.of([
           { key: 'Escape', run: () => { escaped.current = true; return false } },
           { key: 'Mod-b', run: command('bold'), preventDefault: true },
@@ -173,7 +217,7 @@ export default function LiveEditor(props: LiveEditorProps) {
           { key: 'Mod-k', run: command('link'), preventDefault: true },
           { key: 'Mod-Shift-s', run: command('strike'), preventDefault: true },
           { key: 'Mod-Enter', run: withState(toggleTask, 'input.toggle'), preventDefault: true },
-          { key: 'Enter', run: (target) => pickPendingSlash(target) || (LIST_LINE.test(lineBeforeCaret(target)) && withState(continueList, 'input.list')(target)) || insertNewline(target) },
+          { key: 'Enter', run: (target) => pickPendingSlash(target, onCode) || (LIST_LINE.test(lineBeforeCaret(target)) && withState(continueList, 'input.list')(target)) || insertNewline(target) },
           { key: 'Shift-Enter', run: insertNewline },
           { key: 'Backspace', run: (target) => PREFIX_LINE.test(lineBeforeCaret(target)) && withState(unformatLine, 'delete.format')(target) },
           { key: 'Tab', run: indent(1), shift: indent(-1) },
@@ -191,6 +235,7 @@ export default function LiveEditor(props: LiveEditorProps) {
           },
           blur() {
             escaped.current = false
+            latest.current.onBlur?.()
             return false
           },
           compositionend(_event, target) {
@@ -213,6 +258,7 @@ export default function LiveEditor(props: LiveEditorProps) {
           if (text === '/') window.setTimeout(() => startCompletion(target), 0)
           // 조합을 확정하며 줄바꿈하는 Enter(Windows 한글 입력기)는 keydown이 오지 않아 여기서 받는다.
           if (text === '\n' && from === to) {
+            if (latest.current.picker) return toPicker('Enter')()
             if (completionStatus(target.state) === 'active') return acceptCompletion(target)
             if (!LIST_LINE.test(target.state.doc.lineAt(from).text)) return false
             const value = target.state.doc.toString()
@@ -228,6 +274,10 @@ export default function LiveEditor(props: LiveEditorProps) {
           return false
         }),
         EditorView.updateListener.of((update) => {
+          if (update.selectionSet || update.docChanged) {
+            const { head, empty } = update.state.selection.main
+            latest.current.onCaret?.(head, empty)
+          }
           if (!update.docChanged) return
           const text = update.state.doc.toString()
           emitted.current = text
@@ -266,8 +316,14 @@ export default function LiveEditor(props: LiveEditorProps) {
     if (props.invalid) attrs['aria-invalid'] = 'true'
     if (props.required) attrs['aria-required'] = 'true'
     if (props.readOnly) attrs['aria-readonly'] = 'true'
+    // / 메뉴에서 이어진 언어 목록: 편집 칸이 목록과 고른 항목을 가리킨다(포커스는 편집 칸에 남는다).
+    if (props.picker) {
+      attrs['aria-controls'] = props.picker.listId
+      attrs['aria-activedescendant'] = props.picker.activeId
+      attrs['aria-describedby'] = [props.describedBy, props.picker.hintId].filter(Boolean).join(' ')
+    }
     view.current?.dispatch({ effects: attributes.current.reconfigure(EditorView.contentAttributes.of(attrs)) })
-  }, [props.labelledBy, props.describedBy, props.invalid, props.required, props.readOnly])
+  }, [props.labelledBy, props.describedBy, props.invalid, props.required, props.readOnly, props.picker])
 
   return <div ref={host} className="cm-lp-host" data-invalid={props.invalid ? 'true' : undefined} />
 }
