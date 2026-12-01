@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import { Button, StateMessage, TextField } from '../../components/index.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
+import { MarkdownEditor } from '../editor/MarkdownEditor.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { ImageNotSavedError, classifyImageFailure, classifySaveFailure, deleteDescription, readTerm, saveTerm, termKey } from './glossaryApi.ts'
 import type { FieldReasons, GlossaryDetail, GlossaryImage, GlossaryTerm, ImageChange } from './glossaryApi.ts'
@@ -250,16 +251,15 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
         error={fieldErrors.label}
         onChange={(event) => setLabel(event.target.value)}
       />
-      <TextField
+      <MarkdownEditor
         label="설명"
-        multiline
         required
         maxLength={DESCRIPTION_MAX}
         readOnly={busy}
-        className={styles.description}
+        previewMode="compact"
         value={description}
         error={fieldErrors.description}
-        onChange={(event) => setDescription(event.target.value)}
+        onChange={setDescription}
       />
 
       <div className={styles.imageField}>

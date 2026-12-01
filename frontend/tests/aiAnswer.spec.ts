@@ -243,3 +243,12 @@ test('같은 자리에 다음 답변이 오면 앞 답변의 그림 실패 표�
   await expect(answer.locator('[data-figure-id="f-1"] img')).toHaveAttribute('src', /^data:image\/svg\+xml/)
   await expect(answer.locator('[data-figure-failed]')).toHaveCount(0)
 })
+
+test('MEG-315 AC-3 AI 모드의 코드 블록은 언어 표시가 있어도 구문 강조 없이 코드로만 보인다', async ({ page }) => {
+  await mount(page, { sections: [{ heading: '핵심', body: '```python\ndef f(): return 1\n```' }], sources: SOURCES })
+  const answer = page.getByTestId('answer')
+  await expect(answer.locator('pre code')).toHaveText('def f(): return 1')
+  // 노트 화면은 강조 모듈을 불러온 뒤 색을 입히므로, 잠시 기다려도 색 클래스가 생기지 않는지 본다.
+  await page.waitForTimeout(500)
+  await expect(answer.locator('pre[data-code-language], pre span')).toHaveCount(0)
+})

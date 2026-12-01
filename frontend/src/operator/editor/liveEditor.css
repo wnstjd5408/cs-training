@@ -1,0 +1,201 @@
+/* 운영자 라이브 미리보기 편집기(MEG-316). 캔버스 Version 148 승인본의 .lv 스타일을 옮겼다. 색은 디자인 토큰만 쓴다. */
+.cm-lp-host .cm-editor {
+  min-height: 320px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-100);
+  color: var(--ink);
+}
+
+.cm-lp-host .cm-editor.cm-focused {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.cm-lp-host[data-invalid='true'] .cm-editor {
+  border: 2px solid var(--ink);
+}
+
+.cm-lp-host .cm-scroller {
+  font-family: var(--font-sans);
+  /* 입력 칸은 16px(iOS Safari 확대 방지, 2026-10-29 김준성 결정) */
+  font-size: 16px;
+  line-height: 26px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.cm-lp-host .cm-content {
+  min-height: 300px;
+  padding: var(--space-4) var(--space-4);
+  caret-color: var(--ink);
+}
+
+.cm-lp-host .cm-line {
+  padding: 0;
+}
+
+/* 제목은 학습자 렌더러와 같은 크기(# 20px, ## 18px, ### 16px) */
+.cm-lp-host .cm-line.cm-lp-h1 {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 700;
+  padding-top: var(--space-3);
+}
+
+.cm-lp-host .cm-line.cm-lp-h2 {
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 700;
+  padding-top: var(--space-3);
+}
+
+.cm-lp-host .cm-line.cm-lp-h3 {
+  font-size: 16px;
+  line-height: 26px;
+  font-weight: 700;
+  padding-top: var(--space-2);
+}
+
+.cm-lp-host .cm-line.cm-lp-quote {
+  border-left: 3px solid var(--surface-300);
+  padding-left: var(--space-3);
+  color: var(--ink-muted);
+}
+
+.cm-lp-host .cm-line.cm-lp-codeblock,
+.cm-lp-host .cm-line.cm-lp-table {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.cm-lp-host .cm-line.cm-lp-codeblock {
+  background: var(--surface-200);
+  padding: 0 var(--space-2);
+}
+
+.cm-lp-host .cm-line.cm-lp-table {
+  color: var(--ink-muted);
+}
+
+.cm-lp-host .cm-line.cm-lp-hr {
+  color: transparent;
+  border-bottom: 1px solid var(--line-strong);
+  line-height: 13px;
+}
+
+.cm-lp-strong {
+  font-weight: 700;
+}
+
+.cm-lp-em {
+  font-style: italic;
+}
+
+.cm-lp-strike,
+.cm-lp-done {
+  text-decoration: line-through;
+}
+
+.cm-lp-done {
+  color: var(--ink-muted);
+}
+
+.cm-lp-code {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-300);
+}
+
+.cm-lp-link {
+  text-decoration: underline;
+}
+
+.cm-lp-mark,
+.cm-lp-bullet {
+  color: var(--ink-muted);
+}
+
+.cm-lp-bullet {
+  display: inline-block;
+  width: 12px;
+  text-align: center;
+}
+
+.cm-lp-host .cm-line.cm-lp-hinted {
+  position: relative;
+}
+
+/* 흐린 안내 글자는 겹쳐 그려 커서 위치를 밀지 않는다 */
+.cm-lp-host .cm-line.cm-lp-hinted::before {
+  content: attr(data-hint);
+  /* top·left를 두지 않아 제목 줄의 위 여백 아래, 글자가 올 자리에 그린다 */
+  position: absolute;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+/* 할 일 체크박스: PC 24px, 모바일은 줄 높이 44px(캔버스 메모) */
+.cm-lp-check {
+  width: 24px;
+  height: 24px;
+  margin: 0 var(--space-2) 0 0;
+  vertical-align: -6px;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+
+/* 모바일: 할 일 줄을 44px로 키운다(줄 26px + 위아래 9px). flex를 쓰면 글자 사이 띄어쓰기가 사라져 여백으로 맞춘다 */
+@media (max-width: 767px) {
+  .cm-lp-host .cm-line:has(.cm-lp-check) {
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+}
+
+/* `/` 메뉴(캔버스 F5-1b-live-slash): 1px ink 테두리, 그림자 없음, 280px 넘으면 넘겨 본다 */
+.cm-tooltip.cm-lp-menu {
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-md);
+  background: var(--surface-100);
+  padding: var(--space-1);
+}
+
+.cm-tooltip.cm-lp-menu > ul {
+  font-family: var(--font-sans) !important;
+  max-height: 280px !important;
+  min-width: 260px;
+}
+
+.cm-tooltip.cm-lp-menu > ul > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 var(--space-3) !important;
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ink);
+}
+
+.cm-tooltip.cm-lp-menu > ul > li[aria-selected] {
+  background: var(--surface-300) !important;
+  color: var(--ink) !important;
+  font-weight: 600;
+}
+
+.cm-tooltip.cm-lp-menu .cm-completionDetail {
+  margin-left: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--ink-muted);
+}
