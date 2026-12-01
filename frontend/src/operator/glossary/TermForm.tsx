@@ -257,7 +257,6 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
         maxLength={DESCRIPTION_MAX}
         readOnly={busy}
         previewMode="compact"
-        wideQuery="(min-width: 1280px)"
         value={description}
         error={fieldErrors.description}
         onChange={setDescription}

@@ -1,0 +1,273 @@
+// 운영자 편집기 본체(MEG-316, ADR-225-3). CodeMirror 6로 원문을 그대로 두고 서식이 보이게 쓴다.
+// 운영자 화면에서만 늦게 불러오는 덩어리다(MarkdownEditor.tsx가 lazy로 부른다). 학습자 화면 번들에는 들어가지 않는다.
+import { useEffect, useImperativeHandle, useRef } from 'react'
+import type { Ref } from 'react'
+import { Annotation, Compartment, EditorSelection, EditorState, Transaction } from '@codemirror/state'
+import { EditorView, keymap } from '@codemirror/view'
+import { history, historyKeymap, defaultKeymap, insertNewline, isolateHistory } from '@codemirror/commands'
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { acceptCompletion, autocompletion, completionStatus, startCompletion } from '@codemirror/autocomplete'
+import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
+import { livePreview } from './livePreview.ts'
+import { applySlash, continueList, filterCommands, indentLines, runCommand, slashQuery, taskShortcut, toEdit, toggleTask, unformatLine } from './textCommands.ts'
+import type { CommandId, TextState } from './textCommands.ts'
+import './liveEditor.css'
+
+export type LiveEditorHandle = {
+  run: (id: CommandId) => void
+  focus: () => void
+}
+
+export type LiveEditorProps = {
+  value: string
+  onChange: (value: string) => void
+  maxLength: number
+  // 최대 글자 수를 넘는 입력이나 명령을 막았을 때 부른다(원문은 바꾸지 않는다).
+  onTooLong: () => void
+  // 입력이 들어오면 안내를 지우게 부른다.
+  onEdit: () => void
+  readOnly?: boolean
+  labelledBy: string
+  describedBy?: string
+  invalid?: boolean
+  required?: boolean
+  handle: Ref<LiveEditorHandle>
+}
+
+const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
+// 바깥에서 넣은 값(다시 불러오기 등). 되돌리기 기록과 글자 수 검사에서 뺀다.
+const external = Annotation.define<boolean>()
+// Backspace·Enter 때 원문 전체를 읽기 전에 커서 줄만 보고 거른다(20만 자 본문에서도 키마다 원문을 복사하지 않게).
+const PREFIX_LINE = /^\s*(#{1,6} |> |[-*+] |\d+[.)] )/
+const LIST_LINE = /^\s*([-*+]|\d+\.) /
+function lineBeforeCaret(view: EditorView): string {
+  const { head } = view.state.selection.main
+  const current = view.state.doc.lineAt(head)
+  return current.text
+}
+
+function stateOf(view: EditorView): TextState {
+  const { main } = view.state.selection
+  return { value: view.state.doc.toString(), start: main.from, end: main.to }
+}
+
+// 명령 결과를 편집 하나로 넣는다. 되돌리기 한 번에 하나씩 돌아가게 기록을 따로 둔다.
+function apply(view: EditorView, before: string, next: TextState, userEvent: string): boolean {
+  const edit = toEdit(before, next)
+  view.dispatch({
+    changes: { from: edit.from, to: edit.to, insert: edit.insert },
+    selection: EditorSelection.range(edit.selectStart, edit.selectEnd),
+    userEvent,
+    annotations: isolateHistory.of('full'),
+    scrollIntoView: true,
+  })
+  return true
+}
+
+function command(id: CommandId) {
+  return (view: EditorView) => {
+    if (!view.state.facet(EditorView.editable)) return false
+    const state = stateOf(view)
+    return apply(view, state.value, runCommand(id, state), 'input.format')
+  }
+}
+
+function withState(fn: (state: TextState) => TextState | null, userEvent: string) {
+  return (view: EditorView) => {
+    if (!view.state.facet(EditorView.editable)) return false
+    const state = stateOf(view)
+    const next = fn(state)
+    return next ? apply(view, state.value, next, userEvent) : false
+  }
+}
+
+// `/` 메뉴. 줄 처음의 `/`부터 커서까지를 서식으로 바꾼다.
+function slashSource(context: CompletionContext): CompletionResult | null {
+  const line = context.state.doc.lineAt(context.pos)
+  const before = context.state.sliceDoc(line.from, context.pos)
+  if (!/^\s*\/[^\s/]{0,20}$/.test(before)) return null
+  const found = slashQuery({ value: context.state.doc.toString(), start: context.pos, end: context.pos })
+  if (!found) return null
+  const options: Completion[] = filterCommands(found.query).map((item) => ({
+    label: item.label,
+    detail: IS_MAC ? item.hint.replace('Ctrl+', 'Cmd+') : item.hint,
+    apply: (view: EditorView, _completion: Completion, from: number, to: number) => {
+      const value = view.state.doc.toString()
+      apply(view, value, applySlash(item.id, { value, start: to, end: to }, from), 'input.complete')
+    },
+  }))
+  return { from: found.from, to: context.pos, options, filter: false }
+}
+
+// 메뉴를 아직 계산하는 중(pending)에 Enter를 누르면 지금 글자로 좁힌 첫 항목을 넣는다.
+// Esc로 메뉴를 닫은 뒤(상태 없음)에는 건드리지 않아 일반 줄바꿈이 된다.
+function pickPendingSlash(view: EditorView): boolean {
+  if (completionStatus(view.state) !== 'pending') return false
+  const value = view.state.doc.toString()
+  const { head } = view.state.selection.main
+  const found = slashQuery({ value, start: head, end: head })
+  const first = found ? filterCommands(found.query)[0] : undefined
+  if (!found || !first) return false
+  return apply(view, value, applySlash(first.id, { value, start: head, end: head }, found.from), 'input.complete')
+}
+
+export default function LiveEditor(props: LiveEditorProps) {
+  const host = useRef<HTMLDivElement>(null)
+  const view = useRef<EditorView | null>(null)
+  const latest = useRef(props)
+  const emitted = useRef(props.value)
+  const editable = useRef(new Compartment())
+  const attributes = useRef(new Compartment())
+  // Esc를 누른 바로 다음 Tab·Shift+Tab은 들여쓰지 않고 편집기 밖으로 초점을 옮긴다(키보드 함정 방지, WCAG 2.1.2).
+  const escaped = useRef(false)
+
+  useEffect(() => {
+    latest.current = props
+  })
+
+  useImperativeHandle(props.handle, () => ({
+    run: (id) => {
+      const current = view.current
+      if (!current) return
+      command(id)(current)
+      current.focus()
+    },
+    focus: () => view.current?.focus(),
+  }), [])
+
+  useEffect(() => {
+    const parent = host.current
+    if (!parent) return
+    const indent = (direction: 1 | -1) => (target: EditorView) => {
+      if (escaped.current) {
+        escaped.current = false
+        return false
+      }
+      return withState((state) => indentLines(state, direction), direction > 0 ? 'input.indent' : 'delete.dedent')(target)
+    }
+    // 최대 글자 수. 한글 조합 중에는 막지 않는다(막으면 화면과 원문이 어긋난다). 조합이 끝나면 넘은 만큼 커서 앞에서 지운다.
+    const limit = EditorState.transactionFilter.of((tr: Transaction) => {
+      if (!tr.docChanged || tr.annotation(external) || tr.isUserEvent('input.type.compose')) return tr
+      const max = latest.current.maxLength
+      if (tr.newDoc.length > max && tr.newDoc.length > tr.startState.doc.length) {
+        queueMicrotask(() => latest.current.onTooLong())
+        return []
+      }
+      return tr
+    })
+    const state = EditorState.create({
+      doc: latest.current.value,
+      extensions: [
+        history(),
+        EditorView.lineWrapping,
+        markdown({ base: markdownLanguage, addKeymap: false }),
+        livePreview(),
+        limit,
+        // 빠르게 쳐도 메뉴가 바로 뜨고 바로 고를 수 있게 지연을 없앤다(`/표` 뒤 바로 Enter).
+        autocompletion({ override: [slashSource], activateOnTyping: true, activateOnTypingDelay: 0, interactionDelay: 0, icons: false, tooltipClass: () => 'cm-lp-menu', aboveCursor: false }),
+        keymap.of([
+          { key: 'Escape', run: () => { escaped.current = true; return false } },
+          { key: 'Mod-b', run: command('bold'), preventDefault: true },
+          { key: 'Mod-i', run: command('italic'), preventDefault: true },
+          { key: 'Mod-e', run: command('code'), preventDefault: true },
+          { key: 'Mod-k', run: command('link'), preventDefault: true },
+          { key: 'Mod-Shift-s', run: command('strike'), preventDefault: true },
+          { key: 'Mod-Enter', run: withState(toggleTask, 'input.toggle'), preventDefault: true },
+          { key: 'Enter', run: (target) => pickPendingSlash(target) || (LIST_LINE.test(lineBeforeCaret(target)) && withState(continueList, 'input.list')(target)) || insertNewline(target) },
+          { key: 'Shift-Enter', run: insertNewline },
+          { key: 'Backspace', run: (target) => PREFIX_LINE.test(lineBeforeCaret(target)) && withState(unformatLine, 'delete.format')(target) },
+          { key: 'Tab', run: indent(1), shift: indent(-1) },
+          ...historyKeymap,
+          ...defaultKeymap,
+        ]),
+        EditorView.domEventHandlers({
+          keydown(event) {
+            if (event.key !== 'Escape' && event.key !== 'Tab' && event.key !== 'Shift') escaped.current = false
+            return false
+          },
+          mousedown() {
+            escaped.current = false
+            return false
+          },
+          blur() {
+            escaped.current = false
+            return false
+          },
+          compositionend(_event, target) {
+            // 조합 중에 최대 글자 수를 넘었으면 넘은 만큼 커서 앞에서 지우고 안내한다.
+            window.setTimeout(() => {
+              const over = target.state.doc.length - latest.current.maxLength
+              if (over <= 0 || target.composing) return
+              const { head } = target.state.selection.main
+              target.dispatch({ changes: { from: Math.max(0, head - over), to: head }, annotations: external.of(true) })
+              latest.current.onTooLong()
+            }, 0)
+            return false
+          },
+        }),
+        // `/` 메뉴 목록의 이름(화면 낭독기)
+        EditorState.phrases.of({ Completions: '서식 고르기' }),
+        EditorView.inputHandler.of((target, from, to, text) => {
+          if (!target.state.facet(EditorView.editable)) return false
+          // `/`를 치면 바로 메뉴를 연다.
+          if (text === '/') window.setTimeout(() => startCompletion(target), 0)
+          // 조합을 확정하며 줄바꿈하는 Enter(Windows 한글 입력기)는 keydown이 오지 않아 여기서 받는다.
+          if (text === '\n' && from === to) {
+            if (completionStatus(target.state) === 'active') return acceptCompletion(target)
+            if (!LIST_LINE.test(target.state.doc.lineAt(from).text)) return false
+            const value = target.state.doc.toString()
+            const next = continueList({ value, start: from, end: to })
+            if (next) return apply(target, value, next, 'input.list')
+          }
+          // 줄 처음 `[]` + 띄어쓰기 → 할 일
+          if (text === ' ' && from === to && /^\s*\[\]$/.test(target.state.sliceDoc(target.state.doc.lineAt(from).from, from))) {
+            const value = target.state.doc.toString()
+            const next = taskShortcut({ value, start: from, end: to })
+            if (next) return apply(target, value, next, 'input.type')
+          }
+          return false
+        }),
+        EditorView.updateListener.of((update) => {
+          if (!update.docChanged) return
+          const text = update.state.doc.toString()
+          emitted.current = text
+          latest.current.onEdit()
+          latest.current.onChange(text)
+        }),
+        editable.current.of(EditorView.editable.of(!latest.current.readOnly)),
+        attributes.current.of(EditorView.contentAttributes.of({})),
+      ],
+    })
+    const created = new EditorView({ state, parent })
+    view.current = created
+    // 개발 서버의 시험(Playwright)이 원문을 읽고 쓰는 손잡이. 운영 빌드에는 들어가지 않는다.
+    if (import.meta.env.DEV) (parent as HTMLElement & { liveEditorView?: EditorView }).liveEditorView = created
+    return () => {
+      created.destroy()
+      view.current = null
+    }
+  }, [])
+
+  // 바깥에서 값이 바뀌면(다시 불러오기 등) 편집기에 넣는다. 편집기가 보낸 값이면 건너뛴다.
+  useEffect(() => {
+    const current = view.current
+    if (!current || props.value === emitted.current) return
+    emitted.current = props.value
+    current.dispatch({ changes: { from: 0, to: current.state.doc.length, insert: props.value }, annotations: [external.of(true), Transaction.addToHistory.of(false)] })
+  }, [props.value])
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: editable.current.reconfigure(EditorView.editable.of(!props.readOnly)) })
+  }, [props.readOnly])
+
+  useEffect(() => {
+    const attrs: Record<string, string> = { 'aria-labelledby': props.labelledBy, spellcheck: 'false' }
+    if (props.describedBy) attrs['aria-describedby'] = props.describedBy
+    if (props.invalid) attrs['aria-invalid'] = 'true'
+    if (props.required) attrs['aria-required'] = 'true'
+    if (props.readOnly) attrs['aria-readonly'] = 'true'
+    view.current?.dispatch({ effects: attributes.current.reconfigure(EditorView.contentAttributes.of(attrs)) })
+  }, [props.labelledBy, props.describedBy, props.invalid, props.required, props.readOnly])
+
+  return <div ref={host} className="cm-lp-host" data-invalid={props.invalid ? 'true' : undefined} />
+}
