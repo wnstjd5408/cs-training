@@ -10,13 +10,14 @@
 //  - 삭제 E18(`DELETE /api/admin/notes/{id}`): 204, 없으면 404다.
 // 서버는 UPDATE마다 revision을 올린다(공개 전환 포함).
 import type { ApiRequestInit } from '../../api/client.ts'
+import type { NoteReadResponse } from '../../api/types.ts'
 
 // useOperatorApi()가 돌려주는 함수. 권한 상실(401·403)이면 로그인 상태를 다시 읽고 오류는 그대로 던진다.
 export type OperatorFetch = <T>(path: string, init?: ApiRequestInit) => Promise<T>
 
 export type NoteSubject = { id: number; name: string }
 
-// 편집 화면의 노트(E15)
+// 편집 화면의 노트(E15). images는 본문 `note-image:<키>`의 서명 URL 맵이다(미리보기용, MEG-225).
 export type OperatorNote = {
   id: number
   title: string
@@ -24,6 +25,7 @@ export type OperatorNote = {
   body: string
   subjects: NoteSubject[]
   revision: number
+  images: NoteReadResponse['images']
 }
 
 // 목록의 노트(E04, 운영자)
@@ -80,6 +82,7 @@ export async function getNote(operatorFetch: OperatorFetch, id: number): Promise
     studied_on: string | null
     subjects: NoteSubject[]
     body_markdown: string
+    images?: NoteReadResponse['images']
   }>(`/api/admin/notes/${id}`)
   return {
     id: note.id,
@@ -88,6 +91,7 @@ export async function getNote(operatorFetch: OperatorFetch, id: number): Promise
     body: note.body_markdown,
     subjects: note.subjects,
     revision: note.revision,
+    images: note.images ?? {},
   }
 }
 

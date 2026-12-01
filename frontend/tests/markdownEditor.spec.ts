@@ -1,0 +1,387 @@
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { goInApp } from './inApp.ts'
+import { caretAt, caretOf, docOf, editor, menu, selectText, setDoc, tool, typeText, typeWithoutKeydown } from './liveEditor.ts'
+
+// MEG-316 라이브 미리보기 편집기(CodeMirror 6). 가짜 API(VITE_API_MOCK=true)의 합성 운영자 계정으로 새 노트 화면에서 시험한다.
+// 시험 이름의 「점검 n」은 후속 검토 문서의 E2E 점검 목록 번호, AC-n은 MEG-316의 완료 조건이다.
+const PASSWORD = 'example-password'
+const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
+
+async function openNewNote(page: Page, width = 1280) {
+  await page.setViewportSize({ width, height: 900 })
+  await page.goto('/login')
+  await page.getByLabel('이메일').fill('operator@example.test')
+  await page.getByLabel('비밀번호').fill(PASSWORD)
+  await page.getByRole('button', { name: '로그인' }).click()
+  await expect(page).toHaveURL(/\/$/)
+  await goInApp(page, '/admin/notes/new')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('새 노트')
+  await expect(editor(page)).toBeVisible()
+}
+
+const body = (page: Page) => editor(page)
+const lines = (page: Page) => page.locator('.cm-lp-host .cm-line')
+
+// 키를 누른 뒤 그 keydown의 기본 동작이 막혔는지 본다(헤드리스 브라우저는 주소창으로 포커스를 옮기지 않는다).
+async function preventedOn(page: Page, key: string, run: () => Promise<void>): Promise<boolean> {
+  await page.evaluate((k) => {
+    const w = window as unknown as { __prevented?: boolean }
+    w.__prevented = undefined
+    const listener = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== k) return
+      w.__prevented = event.defaultPrevented
+      document.removeEventListener('keydown', listener)
+    }
+    document.addEventListener('keydown', listener)
+  }, key)
+  await run()
+  return page.evaluate(() => (window as unknown as { __prevented?: boolean }).__prevented === true)
+}
+
+test('AC-1 서식 버튼 13개가 선택을 감싸고, 버튼마다 Tab으로 포커스가 간다', async ({ page }) => {
+  await openNewNote(page)
+  await setDoc(body(page), 'x abc y')
+  await selectText(body(page), 'abc')
+  await tool(page, '굵게').click()
+  expect(await docOf(body(page))).toBe('x **abc** y')
+  await expect(body(page)).toBeFocused()
+  const names = await page.getByRole('group', { name: '서식' }).getByRole('button').allInnerTexts()
+  expect(names).toEqual(['제목 1', '제목 2', '제목 3', '굵게', '기울임', '인라인 코드', '코드 블록', '목록', '번호 목록', '할 일', '인용', '링크', '표'])
+  await tool(page, '제목 1').focus()
+  await page.keyboard.press('Tab')
+  await expect(tool(page, '제목 2')).toBeFocused()
+})
+
+test('AC-1·AC-4 점검 6 글자 서식 단축키', async ({ page }) => {
+  await openNewNote(page)
+  await setDoc(body(page), 'abc')
+  await selectText(body(page), 'abc')
+  await page.keyboard.press(`${MOD}+b`)
+  expect(await docOf(body(page))).toBe('**abc**')
+  await selectText(body(page), 'abc')
+  await page.keyboard.press(`${MOD}+i`)
+  expect(await docOf(body(page))).toBe('***abc***')
+  await setDoc(body(page), 'print')
+  await selectText(body(page), 'print')
+  await page.keyboard.press(`${MOD}+e`)
+  expect(await docOf(body(page))).toBe('`print`')
+  await setDoc(body(page), 'old')
+  await selectText(body(page), 'old')
+  await page.keyboard.press(`${MOD}+Shift+s`)
+  expect(await docOf(body(page))).toBe('~~old~~')
+  await setDoc(body(page), 'abc')
+  await selectText(body(page), 'abc')
+  await page.keyboard.press(`${MOD}+k`)
+  expect(await docOf(body(page))).toBe('[abc](주소)')
+  await expect(body(page)).toBeFocused()
+})
+
+test('AC-4 편집 칸 안에서만 Ctrl+E·Ctrl+K·Ctrl+Shift+S 기본 동작을 막는다', async ({ page }) => {
+  await openNewNote(page)
+  await setDoc(body(page), 'abc')
+  expect(await preventedOn(page, 'k', () => page.keyboard.press(`${MOD}+k`))).toBe(true)
+  expect(await preventedOn(page, 'e', () => page.keyboard.press(`${MOD}+e`))).toBe(true)
+  expect(await preventedOn(page, 's', () => page.keyboard.press(`${MOD}+Shift+s`))).toBe(true)
+  const title = page.getByRole('textbox', { name: '제목' })
+  await title.fill('제목')
+  await title.focus()
+  expect(await preventedOn(page, 'k', () => page.keyboard.press(`${MOD}+k`))).toBe(false)
+  await expect(title).toHaveValue('제목')
+})
+
+test('AC-1 점검 5 줄 처음에 기호를 치면 바로 서식이 된다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).click()
+  for (const [typed, text] of [['## ', '제목 둘'], ['- ', '글머리'], ['1. ', '번호'], ['> ', '인용']] as const) {
+    await typeText(page, typed)
+    await typeText(page, text)
+    await page.keyboard.press('Shift+Enter')
+  }
+  await typeText(page, '[]')
+  await page.keyboard.press('Space')
+  await typeText(page, '할 일')
+  expect(await docOf(body(page))).toBe('## 제목 둘\n- 글머리\n1. 번호\n> 인용\n- [ ] 할 일')
+  await expect(lines(page).nth(0)).toHaveClass(/cm-lp-h2/)
+  await expect(lines(page).nth(0)).toHaveText('제목 둘')
+  await expect(lines(page).nth(1)).toHaveText('• 글머리')
+  await expect(lines(page).nth(2)).toHaveText('1. 번호')
+  await expect(lines(page).nth(3)).toHaveClass(/cm-lp-quote/)
+  await expect(lines(page).nth(3)).toHaveText('인용')
+  await expect(lines(page).nth(4).getByRole('checkbox', { name: '할 일' })).toBeVisible()
+  await expect(lines(page).nth(4)).toHaveText('할 일')
+})
+
+test('AC-2 점검 1·2 `/` 메뉴로 「제목 1」을 고르면 그 줄이 바로 제목 모양이 된다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).click()
+  await expect(page.locator('.cm-lp-hinted')).toHaveAttribute('data-hint', "'/'를 눌러 서식 고르기")
+  await typeText(page, '글자 /')
+  await expect(menu(page)).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await typeText(page, '/')
+  await expect(menu(page).getByRole('option')).toHaveCount(15)
+  await expect(menu(page).getByRole('option').first()).toHaveAttribute('aria-selected', 'true')
+  await expect(menu(page).getByRole('option').first()).toContainText('# 띄어쓰기')
+  await page.keyboard.press('Enter')
+  expect(await docOf(body(page))).toBe('글자 /\n# ')
+  await expect(lines(page).nth(1)).toHaveClass(/cm-lp-h1/)
+  await expect(lines(page).nth(1)).not.toContainText('#')
+  await expect(lines(page).nth(1)).toHaveAttribute('data-hint', '제목 1')
+  await typeText(page, '큰 제목')
+  await expect(lines(page).nth(1)).toHaveText('큰 제목')
+})
+
+test('AC-1 점검 3 메뉴 항목마다 원문이 맞게 들어간다', async ({ page }) => {
+  await openNewNote(page)
+  const cases: Array<[string, string]> = [
+    ['제목 2', '## '], ['제목 3', '### '], ['할 일 목록', '- [ ] '], ['글머리 목록', '- '], ['번호 목록', '1. '], ['인용', '> '],
+    ['코드 블록', '```\n\n```'], ['표', '| 열 1 | 열 2 |\n| --- | --- |\n|  |  |'], ['구분선', '---\n'],
+    ['굵게', '****'], ['기울임', '**'], ['인라인 코드', '``'], ['취소선', '~~~~'], ['링크', '[링크 글자](주소)'],
+  ]
+  for (const [name, expected] of cases) {
+    await setDoc(body(page), '')
+    await typeText(page, '/')
+    await menu(page).getByRole('option', { name: new RegExp(`^${name}`) }).click()
+    // 「코드 블록」은 언어 목록으로 이어진다(MEG-315 D8). 「언어 없음」을 고르면 언어 없는 블록이다.
+    if (name === '코드 블록') await page.getByRole('listbox', { name: '코드 블록 언어' }).getByRole('option', { name: /^언어 없음/ }).click()
+    expect(await docOf(body(page)), name).toBe(expected)
+  }
+})
+
+test('점검 4 `/` 뒤 글자로 좁히고, 맞는 항목이 없거나 Esc면 메뉴만 닫힌다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).click()
+  await typeText(page, '/표')
+  await expect(menu(page).getByRole('option')).toHaveCount(1)
+  await expect(menu(page).getByRole('option')).toContainText('표')
+  await page.keyboard.press('Backspace')
+  await typeText(page, 'h2')
+  await expect(menu(page).getByRole('option')).toHaveCount(1)
+  await expect(menu(page).getByRole('option')).toContainText('제목 2')
+  await setDoc(body(page), '')
+  await typeText(page, '/목록')
+  await expect(menu(page).getByRole('option')).toHaveCount(3)
+  await setDoc(body(page), '')
+  await typeText(page, '/없는')
+  await expect(menu(page)).toHaveCount(0)
+  await setDoc(body(page), '')
+  await typeText(page, '/')
+  await expect(menu(page)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu(page)).toHaveCount(0)
+  expect(await docOf(body(page))).toBe('/')
+})
+
+test('점검 7 줄 처음 Backspace는 서식을 풀고, Home 뒤에 친 글자는 기호 뒤에 들어간다', async ({ page }) => {
+  await openNewNote(page)
+  await setDoc(body(page), '# 제목')
+  await page.keyboard.press('Home')
+  expect(await caretOf(body(page))).toBe(2)
+  await typeText(page, 'X')
+  expect(await docOf(body(page))).toBe('# X제목')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Backspace')
+  expect(await docOf(body(page))).toBe('제목')
+  await setDoc(body(page), '- [ ] 할 일')
+  await caretAt(body(page), 6)
+  await page.keyboard.press('Backspace')
+  expect(await docOf(body(page))).toBe('할 일')
+})
+
+test('AC-1 점검 8 목록·할 일 이어쓰기와 끝내기, Ctrl+Enter 체크', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).click()
+  await typeText(page, '- 사과')
+  await page.keyboard.press('Enter')
+  expect(await docOf(body(page))).toBe('- 사과\n- ')
+  await page.keyboard.press('Enter')
+  expect(await docOf(body(page))).toBe('- 사과\n')
+  // D-074: 들여쓴 빈 항목에서도 Enter는 목록을 끝낸다.
+  await setDoc(body(page), '- 사과\n  - ')
+  await page.keyboard.press('Enter')
+  expect(await docOf(body(page))).toBe('- 사과\n')
+  // 할 일은 할 일로 잇는다(MEG-316, D-074 변경).
+  await setDoc(body(page), '- [ ] 우유')
+  await page.keyboard.press('Enter')
+  expect(await docOf(body(page))).toBe('- [ ] 우유\n- [ ] ')
+  await page.keyboard.press('Enter')
+  expect(await docOf(body(page))).toBe('- [ ] 우유\n')
+  await caretAt(body(page), 3)
+  await page.keyboard.press(`${MOD}+Enter`)
+  expect(await docOf(body(page))).toBe('- [x] 우유\n')
+  await expect(page.locator('.cm-lp-done')).toHaveText('우유')
+  await page.getByRole('checkbox', { name: '완료한 할 일' }).click()
+  expect(await docOf(body(page))).toBe('- [ ] 우유\n')
+})
+
+test('AC-6 점검 9 Tab은 들여쓰고 Shift+Tab은 내어쓰며, Esc 다음 Tab은 편집기 밖으로 나간다', async ({ page }) => {
+  await openNewNote(page)
+  await setDoc(body(page), '- 하위')
+  await page.keyboard.press('Tab')
+  expect(await docOf(body(page))).toBe('  - 하위')
+  await page.keyboard.press('Shift+Tab')
+  expect(await docOf(body(page))).toBe('- 하위')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Tab')
+  await expect(body(page)).not.toBeFocused()
+  expect(await docOf(body(page))).toBe('- 하위')
+  await expect(page.getByText('Esc를 누른 뒤 Tab을 누르면 편집기에서 나가요.', { exact: false })).toBeVisible()
+})
+
+test('AC-4 점검 10 메뉴·단축키·기호 치기로 바꾼 서식을 Ctrl+Z로 하나씩 되돌린다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).click()
+  await typeText(page, 'abc')
+  await selectText(body(page), 'abc')
+  await tool(page, '굵게').click()
+  expect(await docOf(body(page))).toBe('**abc**')
+  await page.keyboard.press(`${MOD}+z`)
+  expect(await docOf(body(page))).toBe('abc')
+  await setDoc(body(page), 'abc\n')
+  await typeText(page, '/표')
+  await page.keyboard.press('Enter')
+  expect(await docOf(body(page))).toBe('abc\n\n| 열 1 | 열 2 |\n| --- | --- |\n|  |  |')
+  await page.keyboard.press(`${MOD}+z`)
+  expect(await docOf(body(page))).toBe('abc\n/표')
+  await setDoc(body(page), '')
+  await typeText(page, '[]')
+  await page.keyboard.press('Space')
+  expect(await docOf(body(page))).toBe('- [ ] ')
+  await page.keyboard.press(`${MOD}+z`)
+  expect(await docOf(body(page))).toBe('[]')
+})
+
+test('AC-9 본문이 비면 저장하지 않고 필수 입력을 알린다', async ({ page }) => {
+  await openNewNote(page)
+  await page.getByRole('textbox', { name: '제목' }).fill('합성 제목')
+  await page.getByLabel('학습일').fill('2026-11-27')
+  await page.getByRole('button', { name: '저장' }).click()
+  await expect(page.getByText('제목, 학습일, 본문을 입력해 주세요.')).toBeVisible()
+  await expect(page).toHaveURL(/\/admin\/notes\/new$/)
+  await expect(body(page)).toHaveAttribute('aria-required', 'true')
+})
+
+test('AC-9 최대 글자 수를 넘는 명령과 입력은 원문을 바꾸지 않고 안내한다', async ({ page }) => {
+  await openNewNote(page)
+  const full = 'a'.repeat(200_000 - 2)
+  await setDoc(body(page), full)
+  await selectText(body(page), 'a')
+  await tool(page, '굵게').click()
+  await expect(page.getByText('최대 200,000자를 넘어서 이 서식을 넣지 못했어요.')).toBeVisible()
+  expect((await docOf(body(page))).length).toBe(full.length)
+  await caretAt(body(page), full.length)
+  await typeText(page, 'bcd')
+  expect((await docOf(body(page))).length).toBe(200_000)
+})
+
+test('리뷰 반영: 조합을 확정하며 줄바꿈하는 Enter(Windows 한글)도 목록을 잇고 메뉴 항목을 고른다', async ({ page }) => {
+  await openNewNote(page)
+  await setDoc(body(page), '- 사과')
+  expect(await typeWithoutKeydown(body(page), '\n')).toBe(true)
+  expect(await docOf(body(page))).toBe('- 사과\n- ')
+  await setDoc(body(page), '')
+  await typeText(page, '/표')
+  await expect(menu(page)).toBeVisible()
+  expect(await typeWithoutKeydown(body(page), '\n')).toBe(true)
+  expect(await docOf(body(page))).toBe('| 열 1 | 열 2 |\n| --- | --- |\n|  |  |')
+})
+
+test('메뉴가 열려 있어도 Shift+Enter는 일반 줄바꿈이고, 편집 칸 밖을 누르면 메뉴만 닫힌다', async ({ page }) => {
+  await openNewNote(page)
+  await body(page).click()
+  await typeText(page, '/')
+  await expect(menu(page)).toBeVisible()
+  await page.keyboard.press('Shift+Enter')
+  expect(await docOf(body(page))).toBe('/\n')
+  await typeText(page, '/')
+  await expect(menu(page)).toBeVisible()
+  await page.getByRole('textbox', { name: '제목' }).click()
+  await expect(menu(page)).toHaveCount(0)
+  expect(await docOf(body(page))).toBe('/\n/')
+})
+
+test('AC-5 학습자 화면 패널은 기본으로 닫혀 있고, 열면 학습자 렌더러로 그린다', async ({ page }) => {
+  await openNewNote(page)
+  const toggle = page.getByRole('button', { name: '학습자 화면으로 보기' }).first()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('region', { name: '학습자 화면' })).toBeHidden()
+  await setDoc(body(page), '## 소제목\n\n**굵게**')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const panel = page.getByRole('region', { name: '학습자 화면' })
+  await expect(panel.locator('[data-note-body]')).toBeVisible()
+  await expect(panel.getByRole('heading', { name: '소제목' })).toBeVisible()
+  await expect(panel.locator('strong')).toHaveText('굵게')
+})
+
+test('AC-9 편집기를 불러오는 동안 안내를 보이고, 불러오지 못하면 다시 시도할 수 있다', async ({ page }) => {
+  let fail = true
+  await page.route('**/src/operator/editor/LiveEditor.tsx*', async (route) => {
+    if (fail) return route.abort()
+    return route.continue()
+  })
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/login')
+  await page.getByLabel('이메일').fill('operator@example.test')
+  await page.getByLabel('비밀번호').fill(PASSWORD)
+  await page.getByRole('button', { name: '로그인' }).click()
+  await expect(page).toHaveURL(/\/$/)
+  await goInApp(page, '/admin/notes/new')
+  const alert = page.getByRole('alert').filter({ hasText: '편집기를 불러오지 못했어요. 저장된 본문은 그대로예요.' })
+  await expect(alert).toBeVisible()
+  fail = false
+  await alert.getByRole('button', { name: '다시 시도' }).click()
+  await expect(body(page)).toBeVisible()
+})
+
+test('AC-1 사전 설명에도 같은 편집기가 있고 학습자 화면 패널은 간결한 모양이다', async ({ page }) => {
+  await openNewNote(page, 1400)
+  await goInApp(page, '/admin/glossary/new')
+  const description = editor(page, '설명')
+  await expect(description).toBeVisible()
+  await expect(page.getByRole('group', { name: '서식' }).getByRole('button')).toHaveCount(13)
+  await setDoc(description, 'abc')
+  await selectText(description, 'abc')
+  await page.keyboard.press(`${MOD}+b`)
+  expect(await docOf(description)).toBe('**abc**')
+  await page.getByRole('button', { name: '학습자 화면으로 보기' }).first().click()
+  const panel = page.getByRole('region', { name: '학습자 화면' })
+  await expect(panel.getByText('학습자 용어 시트와 같은 간결한 모양이에요.')).toBeVisible()
+  await expect(panel.locator('strong')).toHaveText('abc')
+  await expect(panel.locator('[data-note-body]')).toHaveCount(0)
+})
+
+test('AC-7 375px에서는 서식 버튼을 옆으로 넘기고, 학습자 화면 버튼은 편집 칸 아래에 있다', async ({ page }) => {
+  await openNewNote(page, 375)
+  const group = page.getByRole('group', { name: '서식' })
+  const overflow = await group.evaluate((el) => ({ wrap: getComputedStyle(el).flexWrap, scroll: el.scrollWidth > el.clientWidth }))
+  expect(overflow).toEqual({ wrap: 'nowrap', scroll: true })
+  const toggle = page.getByRole('button', { name: '학습자 화면으로 보기' })
+  await expect(toggle).toHaveCount(1)
+  const editorBox = (await body(page).boundingBox())!
+  const toggleBox = (await toggle.boundingBox())!
+  expect(toggleBox.y).toBeGreaterThan(editorBox.y + editorBox.height)
+  await body(page).click()
+  await typeText(page, '/제목')
+  await expect(menu(page).getByRole('option')).toHaveCount(3)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  expect(await docOf(body(page))).toBe('## ')
+  await expect(page.getByText('서식 버튼은 옆으로 넘겨 더 볼 수 있어요.', { exact: false })).toBeVisible()
+})
+
+test('코드 리뷰 반영: 둘째 줄 목록에서 Home은 기호 뒤로 가고, 들여쓴 목록 Backspace는 내어쓰며, `>글자`는 글자를 숨기지 않는다', async ({ page }) => {
+  await openNewNote(page)
+  await setDoc(body(page), 'a\n- b')
+  await page.keyboard.press('Home')
+  expect(await caretOf(body(page))).toBe(4)
+  await page.keyboard.press('ArrowLeft')
+  expect(await caretOf(body(page))).toBe(1)
+  await setDoc(body(page), 'a\n  - b')
+  await caretAt(body(page), 6)
+  await page.keyboard.press('Backspace')
+  expect(await docOf(body(page))).toBe('a\n- b')
+  await setDoc(body(page), '>인용\n\n다음')
+  await expect(lines(page).nth(0)).toContainText('인용')
+})
