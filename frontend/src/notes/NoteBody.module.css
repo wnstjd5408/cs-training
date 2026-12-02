@@ -20,15 +20,24 @@
 .codeNumber { color: var(--code-number); }
 .codeFunction { color: var(--code-function); }
 .codeType { color: var(--code-type); }
-.diagram { margin: 0 0 var(--space-4); padding: var(--space-3); overflow-x: auto; border: 1px solid var(--surface-300); border-radius: var(--radius-sm); background: var(--surface-200); }
-/* 그림을 화면 폭에 맞춰 줄이지 않는다. 넓은 그림은 글자를 읽을 수 있는 크기를 지키고 상자 안에서 가로로 스크롤한다. */
-.diagram img { display: block; max-width: none; height: auto; margin-inline: auto; }
-.diagramPending { margin: 0 0 var(--space-4); padding: var(--space-3); border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); color: var(--ink-muted); font-size: 14px; line-height: 22px; }
-/* Mermaid 보기 방식(라디오 그룹): 과목 칩과 같은 알약 모양, 터치 목표 44px 이상, 선택은 먹색 채움과 aria-checked로 알린다. */
-.modeGroup { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-2); }
-.modeOption { min-height: 44px; padding: 0 var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 22px; font-weight: 500; }
-.modeOption[aria-checked="true"] { border-color: var(--ink); background: var(--ink); color: var(--surface-100); font-weight: 600; }
-.modeOption:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* Mermaid 블록(MEG-323): 노션 코드 블록처럼 상자 하나에 머리줄(언어 이름 + 보기 방식 탭)과 내용 칸을 둔다. */
+.mermaid { margin: 0 0 var(--space-4); border: 1px solid var(--surface-300); border-radius: var(--radius-sm); background: var(--surface-200); }
+.mermaidBar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 6px var(--space-2) 6px var(--space-3); }
+.mermaidLanguage { color: var(--ink-muted); font-size: 12px; line-height: 16px; }
+.mermaidPane { min-width: 0; padding: var(--space-2) var(--space-3) var(--space-3); overflow-x: auto; }
+.mermaidPane + .mermaidPane { padding-top: var(--space-3); border-top: 1px solid var(--surface-300); }
+/* 원문 코드는 상자 안에 있으므로 일반 코드 블록의 테두리·바탕·여백을 걷어 낸다. */
+.mermaid .mermaidPane pre { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+/* 그림을 화면 폭에 맞춰 줄이지 않는다. 넓은 그림은 글자를 읽을 수 있는 크기를 지키고 내용 칸 안에서 가로로 스크롤한다. */
+.mermaidDiagram img { display: block; max-width: none; height: auto; margin-inline: auto; }
+.mermaidNotice { color: var(--ink-muted); font-size: 14px; line-height: 22px; }
+/* 보기 방식 탭: 보이는 높이 28px·글자 13px·테두리 없음, 고른 탭만 옅은 회색 채움. 누를 수 있는 영역은 ::before로 위아래 8px씩 넓혀 44px를 지킨다. */
+.modeGroup { display: inline-flex; gap: 2px; }
+.modeOption { position: relative; height: 28px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cursor: pointer; }
+.modeOption::before { content: ""; position: absolute; inset: -8px 0; }
+.modeOption:hover { background: var(--surface-100); color: var(--ink); }
+.modeOption[aria-checked="true"] { background: var(--surface-300); color: var(--ink); font-weight: 600; }
+.modeOption:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .retry { display: block; min-height: 44px; margin-top: var(--space-2); padding: 0 var(--space-4); border: 1px solid var(--ink); border-radius: var(--radius-md); background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 22px; font-weight: 600; }
 .retry:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .tableScroll { max-width: 100%; overflow-x: auto; margin-bottom: var(--space-4); }

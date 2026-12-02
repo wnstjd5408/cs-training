@@ -10,6 +10,7 @@ const MESSAGES = {
   loadFailed: '다이어그램을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.',
   retry: '다시 시도',
   modeGroup: 'Mermaid 보기 방식',
+  language: 'Mermaid',
 }
 
 // 보기 방식. 기본은 다이어그램만이고, 블록마다 따로 고르며 저장하지 않는다(새로고침·노트 이동 때 기본값으로 돌아간다).
@@ -103,39 +104,45 @@ export function MermaidBlock({ source, fallback }: MermaidBlockProps) {
     setAttempt((count) => count + 1)
   }
 
+  // 그림 자리. 그리는 중·문법 오류·불러오기 실패 안내도 같은 상자의 내용 칸에 보인다.
   let diagram: ReactNode = null
   if (wantsDiagram) {
-    if (shown === null) diagram = <div className={styles.diagramPending} role="status">{MESSAGES.drawing}</div>
-    else if (shown.failure === 'syntax') diagram = <div className={styles.diagramPending} role="status">{MESSAGES.syntaxError}</div>
+    if (shown === null) diagram = <div className={styles.mermaidNotice} role="status">{MESSAGES.drawing}</div>
+    else if (shown.failure === 'syntax') diagram = <div className={styles.mermaidNotice} role="status">{MESSAGES.syntaxError}</div>
     else if (shown.failure === 'load') {
-      diagram = <div className={styles.diagramPending} role="status">
+      diagram = <div className={styles.mermaidNotice} role="status">
         {MESSAGES.loadFailed}
         <button type="button" className={styles.retry} onClick={retry}>{MESSAGES.retry}</button>
       </div>
     } else {
       // 이름(alt)은 짧게, 전체 원문은 눈에 보이지 않는 설명으로 이어 스크린 리더가 읽을 수 있게 한다.
-      diagram = <div className={styles.diagram}>
+      diagram = <div className={styles.mermaidDiagram}>
         <img src={shown.url ?? undefined} alt={text.label} aria-describedby={descriptionId} />
         <span id={descriptionId} hidden>{text.description}</span>
       </div>
     }
   }
 
-  return <div ref={place}>
-    <div role="radiogroup" aria-label={MESSAGES.modeGroup} className={styles.modeGroup}>
-      {MODES.map(({ mode: value, label }, index) => <button
-        key={value}
-        ref={(element) => { options.current[index] = element }}
-        type="button"
-        role="radio"
-        aria-checked={mode === value}
-        tabIndex={mode === value ? 0 : -1}
-        className={styles.modeOption}
-        onClick={() => setMode(value)}
-        onKeyDown={(event) => onKeyDown(event, index)}
-      >{label}</button>)}
+  // 노션 코드 블록처럼 상자 하나에 머리줄(언어 이름 + 보기 방식 탭)과 내용을 둔다(MEG-323).
+  // 둘 다 방식은 노션 Split처럼 원문 코드를 위에, 그림을 아래에 구분선으로 나눠 보인다.
+  return <div ref={place} className={styles.mermaid}>
+    <div className={styles.mermaidBar}>
+      <span className={styles.mermaidLanguage}>{MESSAGES.language}</span>
+      <div role="radiogroup" aria-label={MESSAGES.modeGroup} className={styles.modeGroup}>
+        {MODES.map(({ mode: value, label }, index) => <button
+          key={value}
+          ref={(element) => { options.current[index] = element }}
+          type="button"
+          role="radio"
+          aria-checked={mode === value}
+          tabIndex={mode === value ? 0 : -1}
+          className={styles.modeOption}
+          onClick={() => setMode(value)}
+          onKeyDown={(event) => onKeyDown(event, index)}
+        >{label}</button>)}
+      </div>
     </div>
-    {diagram}
-    {mode === 'diagram' ? null : fallback}
+    {mode === 'diagram' ? null : <div className={styles.mermaidPane}>{fallback}</div>}
+    {diagram === null ? null : <div className={styles.mermaidPane}>{diagram}</div>}
   </div>
 }
