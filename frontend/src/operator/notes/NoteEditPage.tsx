@@ -158,7 +158,7 @@ function NoteForm({ note, onReload }: NoteFormProps) {
   // 지금 값을 초안으로 바로 보관한다. 끝낸 화면이거나, 바뀐 게 없거나, 찾은 초안을 아직 고르지 않았으면 하지 않는다.
   function keepNow() {
     const now = latest.current
-    if (doneRef.current || !now.dirty || now.offer) return false
+    if (doneRef.current || now.offer || sameFields(now, saved)) return false
     return writeDraft(noteId, { title: now.title, studiedOn: now.studiedOn, body: now.body, revision: now.baseRevision, savedAt: new Date().toISOString() })
   }
 
@@ -355,8 +355,26 @@ function NoteForm({ note, onReload }: NoteFormProps) {
           onDiscard={discardDraft}
         />
       ) : null}
-      <TextField label="제목" required maxLength={TITLE_MAX} value={title} onChange={(event) => setTitle(event.target.value)} />
-      <TextField label="학습일" type="date" required value={studiedOn} onChange={(event) => setStudiedOn(event.target.value)} />
+      <TextField
+        label="제목"
+        required
+        maxLength={TITLE_MAX}
+        value={title}
+        onChange={(event) => {
+          latest.current = { ...latest.current, title: event.target.value }
+          setTitle(event.target.value)
+        }}
+      />
+      <TextField
+        label="학습일"
+        type="date"
+        required
+        value={studiedOn}
+        onChange={(event) => {
+          latest.current = { ...latest.current, studiedOn: event.target.value }
+          setStudiedOn(event.target.value)
+        }}
+      />
       <MarkdownEditor
         label="본문"
         required
@@ -365,7 +383,11 @@ function NoteForm({ note, onReload }: NoteFormProps) {
         images={note?.images}
         hint={MESSAGES.imageHint}
         value={body}
-        onChange={setBody}
+        onChange={(next) => {
+          // 편집기가 보낸 값은 렌더를 기다리지 않고 바로 latest에 넣는다(위 제목 칸과 같은 이유).
+          latest.current = { ...latest.current, body: next }
+          setBody(next)
+        }}
       />
       {!creating ? (
         <div className={styles.divider}>
