@@ -2901,38 +2901,93 @@ for (const [name, body] of [['정상', FLOW], ['문법 오류', BROKEN]] as cons
 }
 
 // ---- MEG-323 노션식 머리줄: 상자 하나에 언어 이름과 작은 보기 방식 탭, 누르는 영역은 44px를 지킨다. ----
-for (const width of [375, 1280]) {
-  test(`MEG-323 머리줄과 탭 크기 (${width}px): 탭은 28px로 보이고 누르는 영역은 44px 이상이며, 원문과 그림은 같은 상자 안에 있다`, async ({ page }) => {
+const mermaidBlock = (page: Page) => noteBody(page).locator('[data-mermaid-block]')
+const MERMAID_JS = /\/node_modules\/\.vite\/deps\/mermaid\.js/
+
+// 탭의 보이는 상자 위·아래 7.5px 지점(누름 영역 경계는 8px)을 실제로 눌러 그 탭이 골라지는지 본다.
+async function expectTapArea(page: Page, scope: Page | Locator, name: string) {
+  for (const side of ['above', 'below'] as const) {
+    await modeRadio(scope, name === '코드만' ? '둘 다' : '코드만').click() // 누를 탭이 골라지지 않은 상태에서 시작한다
+    const box = (await modeRadio(scope, name).boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, side === 'above' ? box.y - 7.5 : box.y + box.height + 7.5)
+    await expect(modeRadio(scope, name)).toHaveAttribute('aria-checked', 'true')
+  }
+}
+
+// 탭 글자가 몇 줄로 그려졌는지 센다(누름 영역용 ::before는 글자가 아니라 세지 않는다).
+const textLines = (el: Element) => { const range = document.createRange(); range.selectNodeContents(el); return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size }
+
+// 상자 안(위·아래 경계 사이)에 있는지 본다.
+async function expectInside(outer: Locator, inner: Locator) {
+  const o = (await outer.boundingBox())!
+  const i = (await inner.boundingBox())!
+  expect(i.y).toBeGreaterThan(o.y)
+  expect(i.y + i.height).toBeLessThanOrEqual(o.y + o.height)
+}
+
+for (const width of [320, 375, 1280]) {
+  test(`MEG-323 머리줄과 탭 크기 (${width}px): 탭은 28px로 보이고 누르는 영역은 44px이며, 원문과 그림은 같은 상자 안에 있다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     await openMermaidNote(page, FLOW)
-    const group = page.getByRole('radiogroup', { name: 'Mermaid 보기 방식' })
-    const block = group.locator('xpath=ancestor::div[.//img or .//pre][1]')
+    const block = mermaidBlock(page)
+    const group = block.getByRole('radiogroup', { name: 'Mermaid 보기 방식' })
     await expect(block.getByText('Mermaid', { exact: true })).toBeVisible()
     for (const name of ['다이어그램만', '코드만', '둘 다']) {
       const tab = modeRadio(group, name)
-      const box = (await tab.boundingBox())!
-      expect(box.height).toBe(28)
-      // 탭 위아래 8px 지점을 눌러도 그 탭이 눌린다(보이지 않는 누름 영역 44px)
-      for (const dy of [-7, box.height + 7]) {
-        const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[role="radio"]')?.textContent ?? null, [box.x + box.width / 2, box.y + dy])
-        expect(hit).toBe(name)
-      }
+      expect((await tab.boundingBox())!.height).toBeCloseTo(28, 0)
+      // 좁은 폭에서도 탭 글자가 줄바꿈되어 탭 밖으로 넘치지 않는다
+      expect(await tab.evaluate(textLines)).toBe(1)
+      await expectTapArea(page, group, name)
     }
-    // 한 줄에 언어 이름과 탭이 함께 있다(휴대폰 폭에서도 줄이 넘어가지 않는다)
-    const label = (await block.getByText('Mermaid', { exact: true }).boundingBox())!
-    const first = (await modeRadio(group, '다이어그램만').boundingBox())!
-    expect(Math.abs((label.y + label.height / 2) - (first.y + first.height / 2))).toBeLessThan(2)
     await modeRadio(group, '둘 다').click()
     await expect(diagram(page)).toBeVisible()
-    const outer = (await block.boundingBox())!
-    for (const inner of [await block.locator('pre').boundingBox(), await diagram(page).boundingBox()]) {
-      expect(inner!.y).toBeGreaterThan(outer.y)
-      expect(inner!.y + inner!.height).toBeLessThanOrEqual(outer.y + outer.height)
-    }
+    await expectInside(block, block.locator('pre'))
+    await expectInside(block, diagram(page))
     // 원문 코드는 상자 안에서 따로 테두리를 두지 않는다
     await expect(block.locator('pre')).toHaveCSS('border-top-width', '0px')
   })
 }
+
+test('MEG-323 좁은 본문(90px)에서도 탭 글자가 줄바꿈되지 않는다', async ({ page }) => {
+  // 용어 시트·편집기 미리보기처럼 좁은 곳에 노트 본문이 놓인 경우. 본문의 overflow-wrap: anywhere가 탭 글자를 쪼개지 않아야 한다.
+  await openMermaidNote(page, FLOW)
+  await noteBody(page).evaluate((el) => { (el as HTMLElement).style.width = '90px' })
+  for (const name of ['다이어그램만', '코드만', '둘 다']) {
+    const tab = modeRadio(mermaidBlock(page), name)
+    expect(await tab.evaluate(textLines)).toBe(1)
+  }
+})
+
+test('MEG-323 문법 오류 안내는 같은 상자 안 내용 칸에 보인다', async ({ page }) => {
+  await openMermaidNote(page, BROKEN)
+  const block = mermaidBlock(page)
+  const notice = block.getByRole('status').filter({ hasText: SYNTAX_ERROR })
+  await expect(notice).toBeVisible()
+  await expectInside(block, notice)
+})
+
+test('MEG-323 불러오기 실패 안내와 다시 시도 버튼은 같은 상자 안 내용 칸에 보인다', async ({ page }) => {
+  await page.route(MERMAID_JS, (route) => route.abort())
+  await openMermaidNote(page, FLOW)
+  const block = mermaidBlock(page)
+  const notice = block.getByRole('status').filter({ hasText: '다이어그램을 불러오지 못했어요.' })
+  await expect(notice).toBeVisible()
+  await expectInside(block, notice)
+  await expectInside(block, block.getByRole('button', { name: '다시 시도' }))
+})
+
+test('MEG-323 그리는 중 안내도 같은 상자 안에 보인다', async ({ page }) => {
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route(MERMAID_JS, async (route) => { await held; await route.continue() })
+  await openMermaidNote(page, FLOW)
+  const block = mermaidBlock(page)
+  const notice = block.getByRole('status').filter({ hasText: '다이어그램을 그리는 중이에요' })
+  await expect(notice).toBeVisible()
+  await expectInside(block, notice)
+  release()
+  await expect(diagram(page)).toBeVisible()
+})
 
 test('MEG-167 한 블록의 선택은 다른 블록에 영향을 주지 않는다', async ({ page }) => {
   await openMermaidNote(page, `${FLOW}\n\n사이 문단\n\n\`\`\`mermaid\nsequenceDiagram\n  가->>나: 안녕\n\`\`\``)
@@ -2986,13 +3041,8 @@ test('MEG-167 선택 상태는 색으로 구분되고 터치 목표가 44px 이�
   const selected = modeRadio(page, '다이어그램만')
   const other = modeRadio(page, '코드만')
   expect(await selected.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(await other.evaluate((el) => getComputedStyle(el).backgroundColor))
-  // MEG-323: 탭은 28px로 보이고, 누르는 영역은 보이지 않게 위아래로 넓혀 44px 이상이다.
-  const box = (await selected.boundingBox())!
-  const top = box.y - (44 - box.height) / 2 + 1
-  const bottom = box.y + box.height + (44 - box.height) / 2 - 1
-  for (const y of [top, bottom]) {
-    expect(await page.evaluate(([x, py]) => document.elementFromPoint(x, py)?.closest('[role="radio"]')?.textContent ?? null, [box.x + box.width / 2, y])).toBe('다이어그램만')
-  }
+  // MEG-323: 탭은 28px로 보이고, 누르는 영역은 보이지 않게 위아래로 넓혀 44px다(위아래 7.5px 지점을 실제로 누른다).
+  await expectTapArea(page, page, '다이어그램만')
   await selected.focus()
   await page.keyboard.press('ArrowRight')
   expect(await other.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe('none')

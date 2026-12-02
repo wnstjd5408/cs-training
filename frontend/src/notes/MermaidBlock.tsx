@@ -125,9 +125,10 @@ export function MermaidBlock({ source, fallback }: MermaidBlockProps) {
 
   // 노션 코드 블록처럼 상자 하나에 머리줄(언어 이름 + 보기 방식 탭)과 내용을 둔다(MEG-323).
   // 둘 다 방식은 노션 Split처럼 원문 코드를 위에, 그림을 아래에 구분선으로 나눠 보인다.
-  return <div ref={place} className={styles.mermaid}>
+  return <div ref={place} className={styles.mermaid} data-mermaid-block="">
     <div className={styles.mermaidBar}>
-      <span className={styles.mermaidLanguage}>{MESSAGES.language}</span>
+      {/* 보기 방식 그룹 이름(Mermaid 보기 방식)과 겹쳐 읽히지 않게 화면 낭독에서는 숨긴다. */}
+      <span className={styles.mermaidLanguage} aria-hidden="true">{MESSAGES.language}</span>
       <div role="radiogroup" aria-label={MESSAGES.modeGroup} className={styles.modeGroup}>
         {MODES.map(({ mode: value, label }, index) => <button
           key={value}
