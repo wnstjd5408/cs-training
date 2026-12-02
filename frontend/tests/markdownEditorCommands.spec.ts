@@ -29,8 +29,8 @@ function at(marked: string): TextState {
 }
 const sel = (s: TextState) => s.value.slice(s.start, s.end)
 
-test('MEG-316 서식 버튼은 13개(할 일 추가), `/` 메뉴는 15개이고 이름이 캔버스 승인본과 같다', () => {
-  expect(COMMANDS.map((c) => c.label)).toEqual(['제목 1', '제목 2', '제목 3', '굵게', '기울임', '인라인 코드', '코드 블록', '목록', '번호 목록', '할 일', '인용', '링크', '표'])
+test('MEG-322 서식 버튼은 10개(제목 1·2·3 뺌), `/` 메뉴는 15개이고 이름이 캔버스 승인본과 같다', () => {
+  expect(COMMANDS.map((c) => c.label)).toEqual(['굵게', '기울임', '인라인 코드', '코드 블록', '목록', '번호 목록', '할 일', '인용', '링크', '표'])
   expect(SLASH_COMMANDS.map((c) => c.label)).toEqual(['제목 1', '제목 2', '제목 3', '할 일 목록', '글머리 목록', '번호 목록', '인용', '코드 블록', '표', '구분선', '굵게', '기울임', '인라인 코드', '취소선', '링크'])
 })
 

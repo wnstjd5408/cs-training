@@ -8,8 +8,9 @@ import { history, historyKeymap, defaultKeymap, insertNewline, isolateHistory } 
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { acceptCompletion, autocompletion, completionStatus, startCompletion } from '@codemirror/autocomplete'
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
-import { livePreview } from './livePreview.ts'
-import { applySlash, continueList, filterCommands, indentLines, runCommand, slashQuery, taskShortcut, toEdit, toggleTask, unformatLine } from './textCommands.ts'
+import { codeChipHandler, livePreview } from './livePreview.ts'
+import { selectionMenu } from './selectionMenu.ts'
+import { applySlash, continueList, filterCommands, indentLines, runCommand, setLineType, slashQuery, taskShortcut, toEdit, toggleTask, unformatLine } from './textCommands.ts'
 import type { CommandId, TextState } from './textCommands.ts'
 import './liveEditor.css'
 
@@ -48,6 +49,8 @@ export type LiveEditorProps = {
   // 커서가 움직이거나 편집 칸에서 포커스가 빠지면 부른다(언어 목록을 닫는 데 쓴다).
   onCaret?: (head: number, empty: boolean) => void
   onBlur?: () => void
+  // 코드 블록 언어 칩을 눌렀을 때(커서는 그 블록 안으로 옮겨 둔다). rect는 칩의 화면 위치다(MEG-322).
+  onCodeChip?: (rect: DOMRect, fenceFrom: number) => void
 }
 
 // / 메뉴에서 「코드 블록」을 고른 경우: 줄 서식을 넣지 않고 `/`부터 커서까지 지운 뒤 언어 목록을 연다.
@@ -207,6 +210,24 @@ export default function LiveEditor(props: LiveEditorProps) {
         EditorView.lineWrapping,
         markdown({ base: markdownLanguage, addKeymap: false }),
         livePreview(),
+        // 언어 칩: 커서를 그 블록의 첫 코드 줄로 옮긴 뒤 목록을 연다(목록이 커서 자리의 블록을 바꾼다).
+        codeChipHandler.of((target, fenceFrom, rect) => {
+          const open = target.state.doc.lineAt(fenceFrom)
+          const inside = open.number < target.state.doc.lines ? target.state.doc.line(open.number + 1).from : open.to
+          target.dispatch({ selection: EditorSelection.cursor(inside) })
+          latest.current.onCodeChip?.(rect, fenceFrom)
+        }),
+        // 글자를 고르면 뜨는 서식 메뉴(서식 버튼 줄 대신)
+        selectionMenu({
+          run: (target, id) => {
+            command(id)(target)
+            target.focus()
+          },
+          setLine: (target, type) => {
+            withState((state) => setLineType(state, type), 'input.format')(target)
+            target.focus()
+          },
+        }),
         limit,
         // 빠르게 쳐도 메뉴가 바로 뜨고 바로 고를 수 있게 지연을 없앤다(`/표` 뒤 바로 Enter).
         Prec.highest(keymap.of((['ArrowUp', 'ArrowDown', 'Enter', 'Escape'] as const).map((key) => ({ key, run: toPicker(key) })))),
