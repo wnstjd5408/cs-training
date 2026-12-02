@@ -15,8 +15,7 @@ const MESSAGES = {
   heading: '단계별 가이드',
   opening: '여는 중…',
   openingStatus: (title: string) => `${title} 여는 중…`,
-  errorEyebrow: '오류',
-  failed: '가이드를 불러오지 못했어요.',
+  failed: '오류: 가이드를 불러오지 못했어요',
   retry: '다시 시도',
   more: (n: number) => `가이드 ${n}편 더 보기`,
 }
@@ -100,6 +99,9 @@ export function GuideList({ contentReady }: GuideListProps) {
     // 같은 탭에서 두 번 실패하면 가이드 주소를 새로 불러온다. 가이드 화면이 자기 오류 안내와 다시 시도를 맡는다.
     if ((failures.current.get(slug) ?? 0) >= 2) return window.location.assign(guidePath(slug))
     const mine = ++ticket.current
+    // 누른 순간의 목록 주소. 받는 사이 과목을 바꾸는 등 주소가 바뀌면 이동하지 않는다(흐름 v0.1 E7).
+    const startedAt = latest.current.location
+    const startedKey = startedAt.pathname + startedAt.search
     // 다시 시도에서 왔으면 버튼이 사라지므로 포커스를 그 항목으로 옮긴다.
     if (failed === slug) focusNext.current = { slug, target: 'link' }
     setOpening(slug)
@@ -108,6 +110,7 @@ export function GuideList({ contentReady }: GuideListProps) {
       () => {
         if (!mounted.current || ticket.current !== mine) return
         const here = latest.current.location
+        if (here.pathname + here.search !== startedKey) return setOpening(null)
         const guideReturn: ReturnState = { scrollY: window.scrollY, expanded: latest.current.expanded, slug }
         // 지금 목록 기록 칸에 돌아올 때 쓸 값을 남기고(기록을 늘리지 않는다) 가이드로 간다.
         navigate({ pathname: here.pathname, search: here.search, hash: here.hash },
@@ -145,9 +148,8 @@ export function GuideList({ contentReady }: GuideListProps) {
         {shown.map((guide) => (
           <li key={guide.slug} className={styles.item}>
             {failed === guide.slug ? (
-              <div className={styles.failed}>
+              <div className={styles.failed} role="alert">
                 <div className={styles.failedText}>
-                  <div className={styles.errorEyebrow}>{MESSAGES.errorEyebrow}</div>
                   <div className={styles.errorTitle}>{guide.title}</div>
                   <div className={styles.errorBody}>{MESSAGES.failed}</div>
                 </div>
@@ -173,9 +175,9 @@ export function GuideList({ contentReady }: GuideListProps) {
           {MESSAGES.more(guides.length - COLLAPSED_COUNT)}
         </button>
       ) : null}
-      {/* 여는 중·실패를 화면 낭독기에 알린다. 실패하면 포커스가 다시 시도로 가며 그 이름도 읽힌다. */}
+      {/* 여는 중을 화면 낭독기에 알린다. 실패는 그 항목의 role="alert"가 알린다(GA-4m). */}
       <span className={styles.visuallyHidden} role="status">
-        {openingTitle ? MESSAGES.openingStatus(openingTitle) : failed ? MESSAGES.failed : ''}
+        {openingTitle ? MESSAGES.openingStatus(openingTitle) : ''}
       </span>
     </section>
   )
@@ -183,8 +185,9 @@ export function GuideList({ contentReady }: GuideListProps) {
 
 function ChevronIcon() {
   return (
-    <svg className={styles.chevron} width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-      <path d="M7.5 4.5 13 10l-5.5 5.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+    <svg className={styles.chevron} width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M9 6l6 6-6 6" />
     </svg>
   )
 }
