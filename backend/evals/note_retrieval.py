@@ -84,7 +84,9 @@ K = MAX_RESULTS  # evidence paragraph cap (5)
 TYPES = ("A", "B", "C", "D", "E", "F", "prototype")
 SPLITS = ("tune", "check")
 PROVENANCES = ("synthetic", "curated")
-REVIEW_STATUSES = ("draft", "approved")
+# ai_reviewed: checked by an independent AI reviewer instead of a human (tech review 2.2 exception, 2026-12-02).
+# Allowed only in the tune split; the gate reads the check split, which a human approves.
+REVIEW_STATUSES = ("draft", "approved", "ai_reviewed")
 MAX_QUESTION_CHARS = 1000
 FIELDS = (
     "case_id", "provenance", "author", "reviewer", "review_status", "text", "topic_label", "type", "split",
@@ -237,6 +239,8 @@ def _case_shape(case: Any) -> str | None:
         return "invalid_review"
     if case["review_status"] == "approved" and not case["reviewer"].strip():
         return "approved_without_reviewer"
+    if case["review_status"] == "ai_reviewed" and not case["reviewer"].strip():
+        return "ai_reviewed_without_reviewer"
     if not isinstance(case["text"], str) or not case["text"].strip():
         return "invalid_text"
     if len(case["text"]) > MAX_QUESTION_CHARS:
@@ -247,6 +251,8 @@ def _case_shape(case: Any) -> str | None:
         return "invalid_type"
     if case["split"] not in SPLITS:
         return "invalid_split"
+    if case["review_status"] == "ai_reviewed" and case["split"] != "tune":
+        return "ai_reviewed_outside_tune"
     gold = case["gold"]
     if not isinstance(gold, list) or not all(
         isinstance(item, dict) and set(item) == {"note_id", "section", "text_sha256"}
@@ -749,7 +755,8 @@ def evaluate(snapshot: dict[str, Any], cases: list[dict[str, Any]], vectors: dic
             semantic_scored = rank_semantic(vectors[vector_key(query_input(case))], passages, vectors, threshold)
             semantic = [passage for passage, _ in semantic_scored]
             hybrid = rrf(keyword[case["case_id"]], semantic)
-            row: dict[str, Any] = {"case_id": case["case_id"], "type": case["type"], "split": case["split"]}
+            row: dict[str, Any] = {"case_id": case["case_id"], "type": case["type"], "split": case["split"],
+                                   "review_status": case["review_status"]}
             for line, ranked in (("keyword", keyword[case["case_id"]]), ("semantic", semantic), ("hybrid", hybrid)):
                 top = ranked[:K]
                 row[line] = {
@@ -783,6 +790,11 @@ def evaluate(snapshot: dict[str, Any], cases: list[dict[str, Any]], vectors: dic
         "verdict": "NOT_JUDGED",
         "model_calls": 0,
         "identity": identity,
+        # The gate counts only human-approved check cases (tech review 2.2); show what each split holds.
+        "review_status_by_split": {
+            split: dict(sorted(Counter(c["review_status"] for c in cases if c["split"] == split).items()))
+            for split in SPLITS
+        },
         "results": by_threshold,
     }
 

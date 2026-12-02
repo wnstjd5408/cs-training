@@ -160,6 +160,10 @@ def test_the_corpus_follows_the_app_candidate_rule(snapshot):
         (lambda c: c.update(type="prototype"), "prototype_needs_origin_ref"),
         (lambda c: c.update(origin_ref="x"), "origin_ref_only_for_prototype"),
         (lambda c: c.update(review_status="approved", reviewer=" "), "approved_without_reviewer"),
+        (lambda c: c.update(review_status="ai_reviewed", reviewer=" "), "ai_reviewed_without_reviewer"),
+        (lambda c: c.update(review_status="ai_reviewed", reviewer="ai", split="holdout"), "invalid_split"),
+        (lambda c: c.update(review_status="ai_reviewed", reviewer="ai", split="check"), "ai_reviewed_outside_tune"),
+        (lambda c: c.update(review_status="reviewed"), "invalid_review"),
         (lambda c: c.update(text="가" * 1001), "question_too_long"),
         (lambda c: c["gold"][0].update(text_sha256="0" * 64), "gold_not_in_snapshot"),
         (lambda c: c.update(gold=c["gold"] * 2), "duplicate_gold"),
@@ -171,6 +175,15 @@ def test_validation_reports_fixed_codes_without_case_text(snapshot, cases, chang
     errors = nr.validate(snapshot, numbered([broken]))
     assert errors == [f"line 1: {code}"]
     assert cases[0]["text"] not in errors[0]
+
+
+def test_ai_reviewed_tune_case_passes_and_is_counted(snapshot, cases):
+    # tech review 2.2 exception: tune cases checked by an independent AI reviewer pass the format check.
+    reviewed = copy.deepcopy(cases[0])
+    assert reviewed["split"] == "tune"
+    reviewed.update(review_status="ai_reviewed", reviewer="independent-ai-reviewer")
+    assert nr.validate(snapshot, numbered([reviewed])) == []
+    assert nr.dataset_identity([reviewed])["review_status"] == {"ai_reviewed": 1}
 
 
 def test_curated_material_inside_git_is_refused(snapshot, cases):
@@ -328,6 +341,9 @@ def test_run_measures_three_lines_and_is_not_judged(tmp_path, snapshot, cases):
     result = nr.evaluate(snapshot, cases, nr.load_vectors(store), [None, 0.5])
     assert result["status"] == "MEASURED" and result["verdict"] == "NOT_JUDGED" and result["model_calls"] == 0
     assert result["identity"]["rrf_k"] == 60 and result["identity"]["k"] == 5
+    by_split = result["review_status_by_split"]
+    assert set(by_split) == {"tune", "check"}
+    assert sum(sum(counts.values()) for counts in by_split.values()) == len(cases)
 
     no_cut, cut = result["results"]
     overall = no_cut["metrics"]["all"]
