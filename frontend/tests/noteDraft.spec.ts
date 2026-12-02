@@ -208,8 +208,8 @@ test('리뷰 반영: 입력하고 1초가 지나기 전에 「취소」를 눌�
   page.on('dialog', (dialog) => void dialog.accept())
   await saveBar(page).getByRole('link', { name: '취소' }).click()
   await expect(page).toHaveURL(/\/admin\/?$/)
-  const draft = JSON.parse((await storedDraft(page))!) as { body: string }
-  expect(draft.body).toBe(SERVER_BODY + '\n바로 취소한 문단')
+  // 주소가 먼저 바뀌고 편집 화면은 조금 뒤에 닫히며 초안을 보관한다(느린 기기에서는 그 사이가 길다)
+  await expect.poll(async () => (JSON.parse((await storedDraft(page)) ?? '{}') as { body?: string }).body).toBe(SERVER_BODY + '\n바로 취소한 문단')
 })
 
 test('AC-5 초안 보관만으로는 서버에 쓰기 요청이 나가지 않는다', async ({ page }) => {
