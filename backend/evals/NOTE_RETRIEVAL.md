@@ -76,7 +76,7 @@ uv run pytest tests/test_eval_note_retrieval.py -q
 | --- | --- |
 | case_id | 고유 ID. 영문/숫자로 시작, 이후 영문/숫자/._-, 최대 100자 |
 | provenance | synthetic / curated |
-| author, reviewer, review_status | 작성자, 검수자, draft / approved(approved는 reviewer 필수) |
+| author, reviewer, review_status | 작성자, 검수자, draft / approved / ai_reviewed. approved·ai_reviewed는 reviewer 필수. ai_reviewed(독립 AI 검수, 기술 검토 2.2절 예외)는 tune 분할에만 쓸 수 있다. 관문은 사람이 approved한 check 분할로만 판단하고, 점수 기준은 tune 분할의 approved·ai_reviewed 사례로 고른다. 도구는 이 규칙을 강제하지 않으므로 결과의 `review_status_by_split`에서 check 분할이 모두 approved인지 확인한다 |
 | text | 질문(최대 1,000자) |
 | topic_label | 대화 주제(빈 문자열 가능). 키워드 검색의 문맥 낱말과 의미 검색 질의에 쓴다 |
 | type | A 바꿔 말한 질문 / B 다른 노트에 답 / C 같은 노트 다른 절 / D 정확한 용어 / E 한영 혼용 / F 근거가 없어야 하는 질문 / prototype(DEV 07·17·05·09 원형) |
