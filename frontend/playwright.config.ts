@@ -9,8 +9,8 @@ const AGENT_ENABLED_SPECS = ['agentPanel.spec.ts', 'agentEntry.spec.ts', 'agentV
 // agentWikiFlagOn.spec.ts는 플래그를 켠 빌드에서만 뜻이 있어 agent-wiki에서만 돈다(CI는 건너뛴 시험을 실패로 본다).
 const WIKI_SPECS = ['agentWiki.spec.ts', 'agentWikiFlagOn.spec.ts']
 // 단계별 지도 가이드(MEG-289). 공개 목록은 비어 있으므로 두 서버 모두 시험용 목록(VITE_GUIDES_E2E, src/guides/fixtures/e2e)을 쓴다.
-//  - guides(4189): 가이드 플래그(VITE_GUIDES_ENABLED)를 켠 빌드. 가이드 시험과, 연결이 붙은 노트에서 기존 노트·용어 시험을 다시 돈다(PRD AC-11).
-//  - agent-disabled(4183): 가이드 플래그를 끈 빌드. guidesOff.spec.ts가 연결과 경로가 없는지 본다.
+//  - guides(4189): 가이드 플래그(VITE_GUIDES_ENABLED)를 켠 빌드. 가이드 시험과, 가이드 영역이 있는 빌드에서 기존 노트·용어 시험을 다시 돈다(PRD v0.6 AC-11).
+//  - agent-disabled(4183): 가이드 플래그를 끈 빌드. guidesOff.spec.ts가 노트 목록의 가이드 영역과 경로가 없는지 본다(AC-12).
 const GUIDE_SPECS = ['guides.spec.ts', 'noteRead.spec.ts', 'termSheet.spec.ts']
 const SHARED = { browserName: 'chromium', viewport: { width: 390, height: 844 }, trace: 'retain-on-failure', screenshot: 'only-on-failure' } as const
 

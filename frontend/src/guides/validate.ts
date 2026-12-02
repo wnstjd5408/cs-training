@@ -37,8 +37,9 @@ const isCalendarDate = (s: unknown) =>
   typeof s === 'string' && DATE_RE.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s
 
 // 알려진 키만 쓴다. 오타(stlye)나 생성기에서 딸려 온 필드가 공개 저장소에 조용히 들어가지 않게 한다.
+const INDEX_KEYS = ['slug', 'title', 'term_key'] as const
 const KEYS = {
-  guide: ['schema_version', 'slug', 'title', 'scene', 'note', 'term_key', 'note_id', 'revision', 'review', 'end_text', 'map', 'steps', 'figures', 'sequence'],
+  guide: ['schema_version', 'slug', 'title', 'scene', 'note', 'term_key', 'revision', 'review', 'end_text', 'map', 'steps', 'figures', 'sequence'],
   map: ['view', 'nodes', 'view_mobile', 'nodes_mobile'],
   node: ['id', 'x', 'y', 'icon', 'label', 'sub'],
   figureNode: ['id', 'x', 'y', 'icon', 'label', 'sub', 'off'],
@@ -267,9 +268,7 @@ export function validateGuide(data: unknown, options: ValidateGuideOptions = {})
     c.add('slug', `파일 이름(${options.fileSlug}.json)과 같아야 해요.`)
   }
   for (const k of ['title', 'scene', 'note'] as const) c.text(g, k, '')
-  for (const k of ['term_key', 'note_id'] as const) {
-    if (g[k] !== null && !isText(g[k])) c.add(k, '비어 있지 않은 글 또는 null이어야 해요.')
-  }
+  if (g.term_key !== null && !isText(g.term_key)) c.add('term_key', '비어 있지 않은 글 또는 null이어야 해요.')
   if (!isInt(g.revision) || (g.revision as number) < 1) c.add('revision', '1 이상의 정수여야 해요.')
   checkReview(c, g.review, options.draft === true)
   if (g.end_text !== undefined && !isText(g.end_text)) c.add('end_text', '비어 있지 않은 글이어야 해요.')
@@ -371,13 +370,15 @@ export function validateIndex(data: unknown, guides: ReadonlyMap<string, unknown
   data.forEach((e, i) => {
     const p = `[${i}]`
     if (!isObj(e)) return c.add(p, '목록 항목 객체여야 해요.')
-    for (const k of ['slug', 'title', 'note_id', 'term_key'] as const) c.text(e, k, `${p}.`)
+    // 가이드는 노트에 붙이지 않는다(PRD v0.6). 예전 형식의 note_id가 남아 있으면 알 수 없는 필드로 막는다.
+    c.keys(e, INDEX_KEYS, p)
+    for (const k of INDEX_KEYS) c.text(e, k, `${p}.`)
     if (!isText(e.slug)) return
     if (seen.has(e.slug)) c.add(`${p}.slug`, `${show(e.slug)}가 두 번 나와요.`)
     seen.add(e.slug)
     const g = guides.get(e.slug)
     if (!isObj(g)) return c.add(`${p}.slug`, `${e.slug}.json 가이드 파일이 없어요.`)
-    for (const k of ['title', 'note_id', 'term_key'] as const) {
+    for (const k of ['title', 'term_key'] as const) {
       if (e[k] !== g[k]) c.add(`${p}.${k}`, `가이드 파일의 값(${show(g[k])})과 달라요.`)
     }
     // 공개 목록에는 검수를 마친 판만 올린다(PRD AC-7·AC-9).

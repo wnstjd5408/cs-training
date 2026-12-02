@@ -135,7 +135,6 @@ export type GuideFile = {
   scene: string
   note: string
   term_key: string | null // 가이드가 가리키는 사전 용어(PRD 3.2절 1번 ①)
-  note_id: string | null // 가이드 연결을 그릴 노트
   revision: number
   review: GuideReview | null
   end_text?: string
@@ -145,10 +144,10 @@ export type GuideFile = {
   sequence?: GuideSequence
 }
 
-// src/guides/content/index.json의 한 줄. 공개한 가이드만 올린다.
+// src/guides/content/index.json의 한 줄. 공개한 가이드만 올린다. 파일 순서가 노트 목록 가이드 영역에 보이는 순서다(PRD v0.6).
+// 가이드는 노트에 붙이지 않는다. 그래서 note_id가 없다(MEG-318).
 export type GuideIndexEntry = {
   slug: string
   title: string
-  note_id: string
   term_key: string
 }
