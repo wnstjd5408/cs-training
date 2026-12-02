@@ -35,6 +35,9 @@ function readReturn(state: unknown): ReturnState | null {
   return { scrollY: value.scrollY, expanded: value.expanded === true, slug: value.slug }
 }
 
+// react-router가 기록 칸마다 history.state에 남기는 key. 칸이 바뀌면 바로 바뀐다(같은 주소로 다시 와도 다른 칸이다).
+const historyKey = (): string | undefined => (window.history.state as { key?: string } | null)?.key
+
 const slugSelector = (slug: string, target: 'link' | 'retry') =>
   `[data-guide-slug="${CSS.escape(slug)}"][data-guide-target="${target}"]`
 
@@ -99,9 +102,9 @@ export function GuideList({ contentReady }: GuideListProps) {
     // 같은 탭에서 두 번 실패하면 가이드 주소를 새로 불러온다. 가이드 화면이 자기 오류 안내와 다시 시도를 맡는다.
     if ((failures.current.get(slug) ?? 0) >= 2) return window.location.assign(guidePath(slug))
     const mine = ++ticket.current
-    // 누른 순간의 목록 주소. 받는 사이 과목을 바꾸는 등 주소가 바뀌면 이동하지 않는다(흐름 v0.1 E7).
-    const startedAt = latest.current.location
-    const startedKey = startedAt.pathname + startedAt.search
+    // 누른 순간의 기록 칸. 받는 사이 과목을 바꾸는 등 다른 기록 칸으로 옮겨 가면 이동하지 않는다(흐름 v0.1 E7).
+    // React 상태는 전환(startTransition)으로 늦게 반영될 수 있어, 바로 바뀌는 브라우저 기록 칸의 key로 비교한다.
+    const startedKey = historyKey()
     // 다시 시도에서 왔으면 버튼이 사라지므로 포커스를 그 항목으로 옮긴다.
     if (failed === slug) focusNext.current = { slug, target: 'link' }
     setOpening(slug)
@@ -109,8 +112,9 @@ export function GuideList({ contentReady }: GuideListProps) {
     preloadGuide(slug).then(
       () => {
         if (!mounted.current || ticket.current !== mine) return
+        if (historyKey() !== startedKey) return setOpening(null)
+        // 기록 칸이 같으므로 주소도 누른 순간과 같다.
         const here = latest.current.location
-        if (here.pathname + here.search !== startedKey) return setOpening(null)
         const guideReturn: ReturnState = { scrollY: window.scrollY, expanded: latest.current.expanded, slug }
         // 지금 목록 기록 칸에 돌아올 때 쓸 값을 남기고(기록을 늘리지 않는다) 가이드로 간다.
         navigate({ pathname: here.pathname, search: here.search, hash: here.hash },
@@ -119,6 +123,8 @@ export function GuideList({ contentReady }: GuideListProps) {
       },
       () => {
         if (!mounted.current || ticket.current !== mine) return
+        // 받는 사이 다른 기록 칸으로 옮겨 갔으면 사용자가 하던 조작을 끊지 않도록 조용히 원래 모양으로 돌린다(E7).
+        if (historyKey() !== startedKey) return setOpening(null)
         failures.current.set(slug, (failures.current.get(slug) ?? 0) + 1)
         focusNext.current = { slug, target: 'retry' }
         setOpening(null)
