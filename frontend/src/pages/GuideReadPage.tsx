@@ -1,15 +1,14 @@
-// /guides/:slug 가이드 화면 (MEG-288, PRD v0.5 AC-8~AC-11). 기능 플래그(VITE_GUIDES_ENABLED)가 켜진 빌드에만 경로가 있다.
+// /guides/:slug 가이드 화면 (MEG-288·MEG-318, PRD v0.6 AC-8~AC-11). 기능 플래그(VITE_GUIDES_ENABLED)가 켜진 빌드에만 경로가 있다.
 // 화면 본문은 GuidePage(MEG-287)이고, 여기서는 목록 확인·불러오기·닫기를 맡는다.
-// 이 화면은 서버에 기록을 남기지 않는다. 주소로 바로 들어와 닫을 때만 E05로 노트가 열리는지 확인한다(GET, 새 기록 없음).
+// 이 화면은 서버에 요청을 보내지 않는다. 닫기는 노트 목록으로 돌아간다(가이드는 노트에 붙지 않는다).
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
-import { apiFetch, isApiError } from '../api/client.ts'
 import { AppHeader, Button, LinkButton, StateMessage } from '../components/index.ts'
 import { GuidePage } from '../guides/GuidePage.tsx'
 import { findGuide, type GuideEntryState } from '../guides/catalog.ts'
 import { loadGuide, peekGuide } from '../guides/loadGuide.ts'
 import type { GuideFile, GuideIndexEntry } from '../guides/types.ts'
-import { noteReadPath, userPaths } from '../routes/paths.ts'
+import { userPaths } from '../routes/paths.ts'
 import styles from '../guides/Guide.module.css'
 
 // 화면 문구. 캔버스 G0-E1m(볼 수 없음)·G1-1m(닫기 막대)를 따른다.
@@ -40,7 +39,7 @@ function GuideRead({ slug }: { slug: string }) {
 type Load = { state: 'loading' } | { state: 'ok'; guide: GuideFile } | { state: 'failed' }
 
 function GuideLoaded({ entry }: { entry: GuideIndexEntry }) {
-  const close = useCloseGuide(entry)
+  const close = useCloseGuide()
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ attempt: number; load: Load } | null>(null)
   const ready = peekGuide(entry.slug)
@@ -63,7 +62,7 @@ function GuideLoaded({ entry }: { entry: GuideIndexEntry }) {
   }, [entry.slug, attempt])
 
   // 같은 탭에서 실패한 파일을 다시 받아도 또 실패할 수 있다(브라우저가 실패한 모듈을 기억하는 경우).
-  // 노트 쪽 연결(GuideLink)과 같이, 처음 불러오기와 첫 다시 시도가 모두 실패한 뒤에는 다시 시도가 페이지를 새로 고친다(MEG-305, PRD AC-10).
+  // 노트 목록의 가이드 영역과 같이, 처음 불러오기와 첫 다시 시도가 모두 실패한 뒤에는 다시 시도가 페이지를 새로 고친다(MEG-305, PRD AC-10).
   // 새로 고쳐도 기록(history state)이 남아 닫기는 전과 같이 동작한다.
   const retry = () => (attempt >= 1 ? window.location.reload() : setAttempt((n) => n + 1))
 
@@ -92,34 +91,22 @@ function GuideLoaded({ entry }: { entry: GuideIndexEntry }) {
   )
 }
 
-// 닫기(PRD AC-8).
-//  - 노트의 연결로 들어왔으면 브라우저 기록에서 한 칸 돌아간다. 뒤로 가기와 같은 길이라 노트가 읽던 위치를 되살린다.
-//  - 주소로 바로 들어왔으면 E05로 연결된 노트를 확인한다. 열리면 노트 처음으로, 404면 노트 목록으로 간다.
-//    그 밖의 실패(네트워크·요청 많음)는 노트로 보낸다. 노트 화면이 자기 오류 안내와 다시 시도를 보인다.
+// 닫기(PRD v0.6 AC-8).
+//  - 노트 목록의 가이드 영역에서 들어왔으면 브라우저 기록에서 한 칸 돌아간다. 뒤로 가기와 같은 길이라 목록이 보던 위치·과목·펼친 상태를 되살린다.
+//  - 주소로 바로 들어왔으면 노트 목록 처음으로 간다. 가이드는 노트에 붙지 않으므로 노트를 확인하지 않는다.
 //  - 가이드 화면 기록을 남기지 않도록 기록을 바꿔 끼운다(replace). 닫은 뒤 뒤로 가기로 가이드가 다시 열리지 않는다.
-function useCloseGuide(entry: GuideIndexEntry) {
+function useCloseGuide() {
   const navigate = useNavigate()
   const location = useLocation()
-  const [busy, setBusy] = useState(false)
   const state = location.state as Partial<GuideEntryState> | null
-  // 이 가이드의 노트에서 왔고, 그 앞 기록이 남아 있을 때만 한 칸 돌아간다. 복원된 기록처럼 앞 칸이 없으면 주소로 들어온 경우와 같이 처리한다.
+  // 목록에서 왔고, 그 앞 기록이 남아 있을 때만 한 칸 돌아간다. 복원된 기록처럼 앞 칸이 없으면 주소로 들어온 경우와 같이 처리한다.
   const historyIndex = (window.history.state as { idx?: number } | null)?.idx ?? 0
-  const fromNote = state?.from === 'note' && state.noteId === entry.note_id && historyIndex > 0
+  const fromList = state?.from === 'list' && historyIndex > 0
   const run = () => {
-    if (fromNote) return void navigate(-1)
-    if (!/^[1-9][0-9]*$/.test(entry.note_id)) return void navigate(userPaths.noteList, { replace: true })
-    setBusy(true)
-    // 응답이 오래 걸려도 닫기가 막히지 않게 8초 뒤에는 노트로 보낸다. 노트 화면이 자기 상태를 보인다.
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => controller.abort(), 8000)
-    apiFetch(`/api/notes/${entry.note_id}`, { signal: controller.signal })
-      .then(
-        () => navigate(noteReadPath(entry.note_id), { replace: true }),
-        (error: unknown) => navigate(isApiError(error, 'not_found') ? userPaths.noteList : noteReadPath(entry.note_id), { replace: true }),
-      )
-      .finally(() => window.clearTimeout(timer))
+    if (fromList) return void navigate(-1)
+    navigate(userPaths.noteList, { replace: true })
   }
-  return { run, busy }
+  return { run, busy: false }
 }
 
 function GuideUnavailable() {

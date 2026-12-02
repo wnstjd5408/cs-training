@@ -1,11 +1,10 @@
 {
   "schema_version": 1,
-  "slug": "sample-orphan",
-  "title": "예시: 노트가 사라진 가이드",
+  "slug": "sample-fourth",
+  "title": "예시: 네 번째 가이드",
   "scene": "형식 검사용 합성 예시예요. 클라이언트가 서버에 인사를 보내고 서버가 답해요.",
   "note": "주소와 번호는 모두 설명용 예시예요.",
   "term_key": "example-term",
-  "note_id": "404",
   "revision": 1,
   "review": {
     "reviewer": "예시 검수자",
@@ -13,7 +12,7 @@
     "sources": [
       "합성 예시(근거 자료 없음)"
     ],
-    "record_url": "https://example.com/review/sample-orphan"
+    "record_url": "https://example.com/review/sample-handshake"
   },
   "end_text": "예시 가이드는 여기까지예요.",
   "map": {
