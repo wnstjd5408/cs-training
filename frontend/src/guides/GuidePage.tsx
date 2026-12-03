@@ -8,8 +8,9 @@ import { CompareFigure } from './CompareFigure.tsx'
 import { SequenceDiagram } from './SequenceDiagram.tsx'
 import { StepMap } from './StepMap.tsx'
 import { useReducedMotion } from './useReducedMotion.ts'
-import { followCallout, guideViews, orderNote, sequenceLines, showsSequence, type GuideView } from './model.ts'
-import type { GuideFile } from './types.ts'
+import { followCallout, guideViews, orderNote, sequenceLines, showsSequence, situationNumbered, viewName, type GuideView } from './model.ts'
+import { Paragraphs, RichText } from './GuideText.tsx'
+import type { GuideBlock, GuideFile, GuideStep } from './types.ts'
 import styles from './Guide.module.css'
 
 // 그림을 그리다 실패하면 그 자리를 비우지 않고 숨긴다(PRD AC-5). 글은 그대로 남는다.
@@ -55,7 +56,10 @@ export function GuidePage({ guide, header, forceMapFailure = false }: GuidePageP
   const prevRef = useRef<HTMLButtonElement>(null)
   const nextRef = useRef<HTMLButtonElement>(null)
   const moved = useRef(false)
-  const focusAfterMove = useRef<'prev' | 'next' | null>(null)
+  const focusAfterMove = useRef<'prev' | 'next' | 'title' | null>(null)
+  const stripRef = useRef<HTMLDivElement>(null)
+  // 마지막 이동이 제목으로 포커스를 옮겼는지(그때는 위치 알림을 비운다).
+  const [titleFocused, setTitleFocused] = useState(false)
   const titleId = useId()
 
   const index = Math.min(rawIndex, views.length - 1)
@@ -68,7 +72,6 @@ export function GuidePage({ guide, header, forceMapFailure = false }: GuidePageP
   const appendix = view.kind === 'appendix' ? seq?.appendix : undefined
   const callout = step ? followCallout(guide, step) : { route: appendix?.callout.route ?? '', message: appendix?.callout.msg ?? '', ordered: false }
   const order = step ? orderNote(step) : null
-  const nextIsAppendix = views[index + 1]?.kind === 'appendix'
   const figure = step?.figure ? guide.figures[step.figure] : undefined
   const failKey = `${index}-${wide ? 'wide' : 'narrow'}`
   const showMap = !failed.has(failKey)
@@ -80,13 +83,24 @@ export function GuidePage({ guide, header, forceMapFailure = false }: GuidePageP
   const position = step ? `${step.kind} · ${view.index + 1} / ${stepCount}단계` : '부록'
   const heading = step ? step.title : (appendix?.title ?? '')
 
-  // 단계를 넘긴 뒤: 막힌 버튼에 있던 포커스를 반대쪽 버튼으로 옮기고(PRD AC-4),
-  // 새 단계 제목이 화면 밖이면 제목으로 올린다(본문이 한 화면보다 길 수 있어서).
+  // 단계를 넘긴 뒤(PRD AC-4, MEG-328 AC-9):
+  //  - 이전·다음으로 넘기면 포커스는 그 버튼에 남는다. 막힌 버튼에 있던 포커스는 반대쪽 버튼으로 옮긴다.
+  //  - 진행 바 칸이나 아래 「다음: …」 링크로 넘기면 새 단계 제목으로 포커스를 옮긴다(누른 링크는 사라진다).
+  //  - 새 단계 제목이 화면 밖이면 제목으로 올린다(본문이 한 화면보다 길 수 있어서).
+  //  - 좁은 화면에서는 진행 바를 가로로 밀어 지금 칸이 보이게 한다.
   useLayoutEffect(() => {
     if (focusAfterMove.current) {
-      const target = focusAfterMove.current === 'prev' ? prevRef.current : nextRef.current
+      const target = focusAfterMove.current === 'prev' ? prevRef.current : focusAfterMove.current === 'next' ? nextRef.current : titleRef.current
       focusAfterMove.current = null
       target?.focus({ preventScroll: true })
+    }
+    const strip = stripRef.current
+    const cell = strip?.querySelector<HTMLElement>('[aria-current="step"]')
+    if (strip && cell && strip.scrollWidth > strip.clientWidth) {
+      const s = strip.getBoundingClientRect()
+      const c = cell.getBoundingClientRect()
+      // 칸이 줄 밖(왼쪽이나 오른쪽)에 있으면 칸의 왼쪽이 줄 왼쪽에 오도록 민다.
+      if (c.left < s.left || c.right > s.right) strip.scrollLeft = Math.max(0, strip.scrollLeft + (c.left - s.left) - 4)
     }
     if (!moved.current) return
     moved.current = false
@@ -94,19 +108,85 @@ export function GuidePage({ guide, header, forceMapFailure = false }: GuidePageP
     if (!t) return
     const r = t.getBoundingClientRect()
     if (r.top < 0 || r.top > window.innerHeight - 40) t.scrollIntoView({ block: 'start', behavior: reducedMotion ? 'auto' : 'smooth' })
-  }, [index, reducedMotion])
+  }, [index, reducedMotion, wide])
 
-  const go = (n: number) => {
+  const go = (n: number, focusTitle = false) => {
     if (n < 0 || n >= views.length || n === index) return
     moved.current = true
     const active = document.activeElement
-    if (n === views.length - 1 && active === nextRef.current) focusAfterMove.current = 'prev'
-    if (n === 0 && active === prevRef.current) focusAfterMove.current = 'next'
+    setTitleFocused(focusTitle)
+    if (focusTitle) focusAfterMove.current = 'title'
+    else if (n === views.length - 1 && active === nextRef.current) focusAfterMove.current = 'prev'
+    else if (n === 0 && active === prevRef.current) focusAfterMove.current = 'next'
     setIndex(n)
     setReplay(0)
   }
+  const nextView = views[index + 1]
 
-  const chipLabel = (v: GuideView) => (v.kind === 'appendix' ? `부록 ${seq?.appendix?.short ?? ''}` : `${v.index + 1} ${v.step.short}`)
+  // 덩어리 형식의 단계 글(MEG-328). 첫 body 덩어리 위에 「알아 둘 개념」 제목을 달고, 뒤의 body에는 숨김 제목을 단다.
+  const renderBlocks = (s: GuideStep, blocks: GuideBlock[]) => {
+    let bodySeen = false
+    return blocks.map((b, i) => {
+      const id = `${titleId}-b${i}`
+      switch (b.kind) {
+        case 'situation': {
+          const numbered = situationNumbered(s, b.items)
+          const items = b.items.map((t, j) => <li key={j}><RichText text={t} /></li>)
+          return (
+            <div key={i} className={styles.situation}>
+              <h3 className={styles.situationTitle}>{b.scene ? `이번 상황 · ${b.scene}` : '이번 상황'}</h3>
+              {/* 번호 없는 줄은 목록 모양을 없앤다. 그러면 Safari가 목록으로 읽지 않아 role을 적는다. */}
+              {numbered ? (
+                <ol className={styles.situationList}>{items}</ol>
+              ) : (
+                <ul role="list" className={cx(styles.situationList, styles.situationPlain)}>{items}</ul>
+              )}
+            </div>
+          )
+        }
+        case 'lead':
+          return <p key={i} className={styles.body}><RichText text={b.text} /></p>
+        case 'body': {
+          const first = !bodySeen
+          bodySeen = true
+          return (
+            <div key={i}>
+              {first ? <h3 className={cx(styles.subheading, styles.conceptTitle)}>알아 둘 개념</h3> : <h3 className={styles.visuallyHidden}>알아 둘 개념(이어서)</h3>}
+              <Paragraphs paragraphs={b.paragraphs} />
+            </div>
+          )
+        }
+        case 'term':
+          return (
+            <aside key={i} className={styles.termAside} aria-labelledby={id}>
+              <div className={styles.termEyebrow}>용어 설명</div>
+              <h3 id={id} className={styles.termTitle}>{b.title}</h3>
+              <p className={styles.termBody}><RichText text={b.body} /></p>
+            </aside>
+          )
+        case 'check':
+          return (
+            <aside key={i} className={styles.checkBox} aria-labelledby={id}>
+              <div className={styles.checkHead}>
+                <span className={styles.checkTag}>직접 확인</span>
+                <span className={styles.termEyebrow}>
+                  <time dateTime={b.checked_on}>{b.checked_on}</time> 확인
+                </span>
+              </div>
+              <h3 id={id} className={styles.termTitle}>{b.title}</h3>
+              <p className={styles.termBody}><RichText text={b.body} /></p>
+            </aside>
+          )
+        case 'figure':
+          return figure ? (
+            <DrawingBoundary key={`fig-${index}`}>
+              <CompareFigure panels={figure} />
+            </DrawingBoundary>
+          ) : null
+      }
+    })
+  }
+
   const mapLabel = step ? `${view.index + 1}단계 지도: ${callout.route}. ${callout.message}` : `${guide.title} 전체 흐름`
 
   const mapColumn = showMap && (
@@ -154,44 +234,93 @@ export function GuidePage({ guide, header, forceMapFailure = false }: GuidePageP
         <p className={styles.scene}>
           {guide.scene} {guide.note}
         </p>
+        {/* 진행 바(MEG-328): 단계 칩을 대신한다. 이전·다음은 바 옆에 둔다. 좁은 화면(1200px 미만)에서는
+            위치 글자와 이전·다음을 위에, 가로로 넘기는 칸을 아래에 둔다(배치는 CSS가 바꾼다). */}
+        <nav className={styles.progressNav} aria-label="단계">
+          <span className={styles.progressPos}>
+            {step ? `${view.index + 1} / ${stepCount}단계 · ${viewName(guide, view)}` : `부록 · ${viewName(guide, view)}`}
+          </span>
+          <div className={styles.progressStrip} ref={stripRef}>
+            <ol className={styles.progress}>
+              {views.map((v, n) => (
+                <li key={n}>
+                  <button
+                    type="button"
+                    className={cx(styles.progressCell, n < index && styles.progressDone)}
+                    aria-current={n === index ? 'step' : undefined}
+                    onClick={() => go(n, true)}
+                  >
+                    <span className={styles.progressNo}>
+                      {v.kind === 'step' ? (
+                        <>
+                          {v.index + 1}
+                          <span className={styles.visuallyHidden}>단계 </span>
+                        </>
+                      ) : (
+                        '부록 '
+                      )}
+                    </span>
+                    <span className={styles.progressName}>{viewName(guide, v)}</span>
+                    {n < index && <span className={styles.visuallyHidden}> (지나옴)</span>}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </div>
+          <div className={styles.progressButtons}>
+            <button ref={prevRef} type="button" className={styles.navButton} disabled={index === 0} onClick={() => go(index - 1)}>
+              이전
+            </button>
+            <button
+              ref={nextRef}
+              type="button"
+              className={cx(styles.navButton, styles.navNext)}
+              disabled={last}
+              aria-label={nextView ? `다음 단계: ${viewName(guide, nextView)}` : undefined}
+              onClick={() => go(index + 1)}
+            >
+              다음
+            </button>
+          </div>
+        </nav>
         <div className={cx(styles.split, showMap && styles.splitWithMap)}>
           {mapColumn}
           <div className={styles.textColumn}>
             <div className={styles.callout}>
               <span className={styles.calloutEyebrow}>
-                {view.kind === 'appendix' ? '부록에서 모은 것' : showMap ? '전체 지도에서 따라가기' : '이 단계에서 오가는 것'}
+                {view.kind === 'appendix' ? '부록에서 모은 것' : '이 단계에서 오가는 것'}
               </span>
               <strong className={styles.calloutRoute}>{callout.route}</strong>
               <span className={styles.calloutMessage}>{callout.message}</span>
               {order && <span className={styles.calloutOrder}>{order}</span>}
             </div>
-            <div className={styles.chips} role="group" aria-label="단계 고르기">
-              {views.map((v, n) => (
-                <button key={n} type="button" className={styles.chip} aria-current={n === index ? 'step' : undefined} onClick={() => go(n)}>
-                  {chipLabel(v)}
-                </button>
-              ))}
-            </div>
             {/* 단계를 넘길 때 위치와 제목만 알린다. 본문 전체를 다시 읽지 않게 한다. */}
+            {/* 제목으로 포커스를 옮긴 이동(진행 바 칸·아래 「다음」)은 낭독기가 제목을 읽으므로 여기서 또 알리지 않는다. */}
             <p className={styles.visuallyHidden} aria-live="polite">
-              {`${position}: ${heading}`}
+              {titleFocused ? '' : `${position}: ${heading}`}
             </p>
             <section className={styles.step} aria-labelledby={titleId}>
               <div className={styles.meta}>{position}</div>
-              <h2 id={titleId} ref={titleRef} className={styles.stepTitle}>
+              <h2 id={titleId} ref={titleRef} className={styles.stepTitle} tabIndex={-1}>
                 {heading}
               </h2>
-              {(step ? step.body : (appendix?.body ?? [])).map((t, i) => (
-                <p key={i} className={styles.body}>
-                  {t}
-                </p>
-              ))}
-              {figure && (
-                <DrawingBoundary key={`fig-${index}`}>
-                  <CompareFigure panels={figure} />
-                </DrawingBoundary>
+              {step?.blocks ? (
+                renderBlocks(step, step.blocks)
+              ) : (
+                <>
+                  {(step ? (step.body ?? []) : (appendix?.body ?? [])).map((t, i) => (
+                    <p key={i} className={styles.body}>
+                      {t}
+                    </p>
+                  ))}
+                  {figure && (
+                    <DrawingBoundary key={`fig-${index}`}>
+                      <CompareFigure panels={figure} />
+                    </DrawingBoundary>
+                  )}
+                </>
               )}
-              {step?.aside && (
+              {step?.aside && !step.blocks && (
                 <aside className={styles.termAside} aria-label="용어 설명">
                   <div className={styles.termEyebrow}>용어 설명</div>
                   <strong className={styles.termTitle}>{step.aside.title}</strong>
@@ -219,16 +348,13 @@ export function GuidePage({ guide, header, forceMapFailure = false }: GuidePageP
                   </ul>
                 </>
               )}
+              {/* 긴 본문을 다 읽은 뒤 위로 올라가지 않고 넘기는 링크(MEG-312 rev3 결정 1). 마지막 칸에는 없다. */}
+              {nextView && (
+                <button type="button" className={styles.nextLink} onClick={() => go(index + 1, true)}>
+                  다음: {viewName(guide, nextView)} <span aria-hidden="true">→</span>
+                </button>
+              )}
             </section>
-            <div className={styles.nav}>
-              <button ref={prevRef} type="button" className={styles.navButton} disabled={index === 0} onClick={() => go(index - 1)}>
-                이전
-              </button>
-              <span className={styles.spacer} />
-              <button ref={nextRef} type="button" className={cx(styles.navButton, styles.navNext)} disabled={last} onClick={() => go(index + 1)}>
-                {nextIsAppendix ? '부록 보기' : '다음'}
-              </button>
-            </div>
             {last && <p className={styles.end}>{guide.end_text ?? '이 가이드는 여기까지예요.'}</p>}
           </div>
         </div>
