@@ -66,6 +66,9 @@ NORMALIZE = True
 MAX_INPUT_CHARS = 50000
 PASSAGE_FORMAT = "title-section-text-v1"  # PRD 5.2: "title\nsection\n\nparagraph"
 QUERY_FORMAT = "question-topic-v1"  # PRD 5.4: question + topic name, never the selection text
+# question-only-v1: the question alone, no topic name (tech review T6 step 1, R2 2026-12-03). Opt-in via
+# --query-format; the default stays the PRD format. Part of the identity, so approvals bind to it.
+QUERY_FORMATS = (QUERY_FORMAT, "question-only-v1")
 # Seoul on-demand price per 1K input tokens (MEG-306 Price List API, 2026-11-27). Changing it changes the identity.
 PRICE_PER_1K_TOKENS = Decimal("0.0000246")
 PRICE_VERSION = "titan-v2-apne2-2026-11-27"
@@ -209,9 +212,13 @@ def passage_input(passage: Passage) -> str:
     return f"{passage.title}\n{passage.section or ''}\n\n{passage.text}"
 
 
-def query_input(case: dict[str, Any]) -> str:
+def query_input(case: dict[str, Any], query_format: str = QUERY_FORMAT) -> str:
+    if query_format not in QUERY_FORMATS:
+        raise DatasetError("query_format: unknown")
     topic = case["topic_label"].strip()
-    return f"{case['text']}\n{topic}" if topic else case["text"]
+    if query_format == "question-only-v1" or not topic:
+        return case["text"]
+    return f"{case['text']}\n{topic}"
 
 
 def vector_key(text: str) -> str:
@@ -287,7 +294,7 @@ def validate(snapshot: dict[str, Any], cases: list[tuple[int, dict[str, Any]]]) 
             code = "duplicate_case_id"
         if code is None and any((g["note_id"], g["section"], g["text_sha256"]) not in known for g in case["gold"]):
             code = "gold_not_in_snapshot"
-        if code is None and len(query_input(case)) > MAX_INPUT_CHARS:
+        if code is None and max(len(query_input(case, fmt)) for fmt in QUERY_FORMATS) > MAX_INPUT_CHARS:
             code = "query_too_long_for_model"
         if code is not None:
             errors.append(f"line {number}: {code}")
@@ -324,24 +331,27 @@ def dataset_identity(cases: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def embedding_identity() -> dict[str, Any]:
+def embedding_identity(query_format: str = QUERY_FORMAT) -> dict[str, Any]:
+    if query_format not in QUERY_FORMATS:
+        raise DatasetError("query_format: unknown")
     return {
         "model_id": MODEL_ID, "region": REGION, "dimensions": DIMENSIONS, "normalize": NORMALIZE,
-        "passage_format": PASSAGE_FORMAT, "query_format": QUERY_FORMAT, "price_version": PRICE_VERSION,
+        "passage_format": PASSAGE_FORMAT, "query_format": query_format, "price_version": PRICE_VERSION,
         "price_per_1k_tokens_usd": str(PRICE_PER_1K_TOKENS),
     }
 
 
-def run_identity(snapshot: dict[str, Any], cases: list[dict[str, Any]]) -> dict[str, Any]:
+def run_identity(snapshot: dict[str, Any], cases: list[dict[str, Any]], *,
+                 query_format: str = QUERY_FORMAT) -> dict[str, Any]:
     passages = corpus(snapshot)
     identity = {
         "snapshot": snapshot_identity(snapshot, passages),
         "dataset": dataset_identity(cases),
-        "embedding": embedding_identity(),
+        "embedding": embedding_identity(query_format),
         "chunk_rule_version": CHUNK_RULE_VERSION,
         # Hash of every vector key (model settings + exact input text). A change in how inputs are built
         # (passage_input, query_input, the app's note_chunks) changes this even if no label was bumped.
-        "inputs_sha256": sha256(canonical(sorted(planned_inputs(snapshot, cases)))),
+        "inputs_sha256": sha256(canonical(sorted(planned_inputs(snapshot, cases, query_format=query_format)))),
     }
     return {**identity, "identity_sha256": sha256(canonical(identity))}
 
@@ -349,14 +359,15 @@ def run_identity(snapshot: dict[str, Any], cases: list[dict[str, Any]]) -> dict[
 # --- embed ---
 
 
-def planned_inputs(snapshot: dict[str, Any], cases: list[dict[str, Any]]) -> dict[str, str]:
+def planned_inputs(snapshot: dict[str, Any], cases: list[dict[str, Any]], *,
+                   query_format: str = QUERY_FORMAT) -> dict[str, str]:
     """vector key -> input text for every passage and query. Duplicate texts are embedded once."""
     out: dict[str, str] = {}
     for passage in corpus(snapshot):
         text = passage_input(passage)
         out.setdefault(vector_key(text), text)
     for case in cases:
-        text = query_input(case)
+        text = query_input(case, query_format)
         out.setdefault(vector_key(text), text)
     return out
 
@@ -474,12 +485,13 @@ def _parse_embedding(response: Any) -> tuple[list[float], int]:
     return [float(x) for x in vector], tokens
 
 
-def plan(snapshot: dict[str, Any], cases: list[dict[str, Any]], store: Path) -> dict[str, Any]:
-    inputs = planned_inputs(snapshot, cases)
+def plan(snapshot: dict[str, Any], cases: list[dict[str, Any]], store: Path, *,
+         query_format: str = QUERY_FORMAT) -> dict[str, Any]:
+    inputs = planned_inputs(snapshot, cases, query_format=query_format)
     cached = load_vectors(store) if store.exists() else {}
     missing = {key: text for key, text in inputs.items() if key not in cached}
     tokens = sum(reserved_tokens(text) for text in missing.values())
-    identity = run_identity(snapshot, cases)
+    identity = run_identity(snapshot, cases, query_format=query_format)
     return {
         "identity_sha256": identity["identity_sha256"],
         "identity": identity,
@@ -504,6 +516,7 @@ def embed(
     *,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    query_format: str = QUERY_FORMAT,
 ) -> dict[str, Any]:
     """Embed every passage/query not yet cached. One approval = one run; stops at the first error."""
     if approval["run_id"] != run_id:
@@ -512,7 +525,7 @@ def embed(
     # replayed against another directory.
     if Path(approval["store"]).resolve() != store.resolve():
         raise DatasetError("embed: store_mismatch")
-    planned = plan(snapshot, cases, store)
+    planned = plan(snapshot, cases, store, query_format=query_format)
     if approval["identity_sha256"] != planned["identity_sha256"]:
         raise DatasetError("embed: identity_mismatch")
     if planned["calls"] > approval["max_calls"]:
@@ -547,7 +560,7 @@ def _embed_locked(planned, store, runs, approval, run_id, client, clock, sleep) 
         "format": RUN_LOG_FORMAT, "run_id": run_id, "identity_sha256": planned["identity_sha256"],
         "approval_ref": approval["approval_ref"], "started_at": _now(), "planned_calls": planned["calls"],
         "reserved_cost_usd": planned["reserved_cost_usd"], "calls": 0, "input_tokens": 0, "status": "running",
-        "error": None, "embedding": embedding_identity(),
+        "error": None, "embedding": planned["identity"]["embedding"],
     }
     state = {"spent": Decimal(0), "in_flight": None}
     try:
@@ -737,11 +750,11 @@ def _metrics(rows: list[dict[str, Any]], line: str) -> dict[str, Any]:
 
 
 def evaluate(snapshot: dict[str, Any], cases: list[dict[str, Any]], vectors: dict[str, list[float]],
-             thresholds: list[float | None]) -> dict[str, Any]:
+             thresholds: list[float | None], *, query_format: str = QUERY_FORMAT) -> dict[str, Any]:
     """Measure keyword / semantic / hybrid for already validated cases. Ids, hashes and counts only."""
     passages = corpus(snapshot)
     by_id = {(p.note_id, p.index): p for p in passages}
-    needed = {vector_key(passage_input(p)) for p in passages} | {vector_key(query_input(c)) for c in cases}
+    needed = {vector_key(passage_input(p)) for p in passages} | {vector_key(query_input(c, query_format)) for c in cases}
     missing = needed - set(vectors)
     if missing:
         raise DatasetError(f"run: vectors_missing count={len(missing)}")
@@ -752,7 +765,7 @@ def evaluate(snapshot: dict[str, Any], cases: list[dict[str, Any]], vectors: dic
         rows = []
         for case in cases:
             gold = {(g["note_id"], g["section"], g["text_sha256"]) for g in case["gold"]}
-            semantic_scored = rank_semantic(vectors[vector_key(query_input(case))], passages, vectors, threshold)
+            semantic_scored = rank_semantic(vectors[vector_key(query_input(case, query_format))], passages, vectors, threshold)
             semantic = [passage for passage, _ in semantic_scored]
             hybrid = rrf(keyword[case["case_id"]], semantic)
             row: dict[str, Any] = {"case_id": case["case_id"], "type": case["type"], "split": case["split"],
@@ -774,7 +787,7 @@ def evaluate(snapshot: dict[str, Any], cases: list[dict[str, Any]], vectors: dic
         }
         by_threshold.append({"threshold": threshold, "metrics": by_split, "cases": rows})
 
-    identity = run_identity(snapshot, cases)
+    identity = run_identity(snapshot, cases, query_format=query_format)
     identity.update({
         "keyword_retriever_version": KEYWORD_VERSION,
         "max_chunk_chars": MAX_CHUNK_CHARS,
@@ -834,6 +847,8 @@ def main(argv: list[str] | None = None, *, client_factory: Callable[[str | None]
         sub.add_argument("--cases", type=Path, required=True)
         if name in ("embed", "run"):
             sub.add_argument("--store", type=Path, required=True, help="private vector cache directory")
+            sub.add_argument("--query-format", choices=QUERY_FORMATS, default=QUERY_FORMAT,
+                             help="how a case becomes the query text (part of the identity)")
         if name == "embed":
             sub.add_argument("--dry-run", action="store_true", help="print the plan; no AWS call")
             sub.add_argument("--approval", type=Path)
@@ -854,20 +869,24 @@ def main(argv: list[str] | None = None, *, client_factory: Callable[[str | None]
         store = private_path(args.store)
         if args.command == "embed":
             if args.dry_run:
-                planned = plan(snapshot, cases, store)
-                print(json.dumps({key: planned[key] for key in
-                                  ("identity_sha256", "inputs", "cached", "calls", "reserved_tokens",
-                                   "reserved_cost_usd")}, ensure_ascii=False))
+                planned = plan(snapshot, cases, store, query_format=args.query_format)
+                shown = {key: planned[key] for key in
+                         ("identity_sha256", "inputs", "cached", "calls", "reserved_tokens", "reserved_cost_usd")}
+                # The approver signs the hash; show which query format it stands for.
+                shown["query_format"] = planned["identity"]["embedding"]["query_format"]
+                print(json.dumps(shown, ensure_ascii=False))
                 print(f"caps: max_calls<={MAX_CALLS}, max_cost_usd<={MAX_COST_USD}; no AWS call made")
                 return 0
             approval = load_approval(args.approval)
             store.mkdir(parents=True, exist_ok=True)
-            log = embed(snapshot, cases, store, approval, args.run_id, client_factory(args.profile))
+            log = embed(snapshot, cases, store, approval, args.run_id, client_factory(args.profile),
+                        query_format=args.query_format)
             print(f"{log['status'].upper()}: calls={log['calls']} input_tokens={log['input_tokens']} "
                   f"cost_estimate_usd={log['cost_estimate_usd']} error={log['error']}")
             return 0 if log["status"] == "completed" else 1
         output = private_path(args.output)
-        result = evaluate(snapshot, cases, load_vectors(store), args.threshold or [None])
+        result = evaluate(snapshot, cases, load_vectors(store), args.threshold or [None],
+                          query_format=args.query_format)
         with output.open("x", encoding="utf-8") as stream:
             json.dump(result, stream, ensure_ascii=False, allow_nan=False, indent=2)
     except _ValidationFailed as failed:

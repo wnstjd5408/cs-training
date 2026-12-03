@@ -8,7 +8,9 @@ import { AccountIcon } from '../components/icons.tsx'
 import { cx } from '../components/cx.ts'
 import { markExplicitLogout } from '../auth/logoutIntent.ts'
 import { useAuth } from '../auth/useAuth.ts'
+import { clearAllDrafts, flushDrafts, listDrafts } from '../operator/notes/noteDrafts.ts'
 import { userPaths } from '../routes/paths.ts'
+import { LogoutDraftsDialog } from './LogoutDraftsDialog.tsx'
 import { checkLoggedOut, logout } from './logout.ts'
 import styles from './AccountMenu.module.css'
 
@@ -36,6 +38,16 @@ export function AccountMenu({ myInfoPath = userPaths.myInfo }: { myInfoPath?: st
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<Failure | null>(null)
+  // 로그아웃 확인 창에 보일 초안 목록. null이면 창이 닫혀 있다(MEG-322).
+  const [drafts, setDrafts] = useState<ReturnType<typeof listDrafts> | null>(null)
+  // 확인 창을 취소로 닫으면 포커스를 「내 계정」 버튼으로 돌린다. 창이 닫히며(dialog.close) 포커스를 옮긴 뒤에 해야 해서 효과에서 한다.
+  const refocusRef = useRef(false)
+  useEffect(() => {
+    if (drafts === null && refocusRef.current) {
+      refocusRef.current = false
+      triggerRef.current?.focus()
+    }
+  }, [drafts])
 
   const items = () => Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])
 
@@ -90,7 +102,23 @@ export function AccountMenu({ myInfoPath = userPaths.myInfo }: { myInfoPath?: st
     }
   }
 
-  async function handleLogout() {
+  // 공용 PC에서 다음 사람이 보지 않게 로그아웃하면 초안을 지운다. 초안이 있으면 확인 창으로 먼저 묻는다.
+  function handleLogout() {
+    if (busy) return
+    if (failure !== 'unconfirmed') {
+      // 편집 화면이 아직 보관하지 않은 마지막 입력(1초 대기 중)도 목록에 넣는다.
+      flushDrafts()
+      const found = listDrafts()
+      if (found.length > 0) {
+        setOpen(false)
+        setDrafts(found)
+        return
+      }
+    }
+    void runLogout()
+  }
+
+  async function runLogout() {
     // 한 번에 한 요청만 보낸다.
     if (busy) return
     setBusy(true)
@@ -108,6 +136,7 @@ export function AccountMenu({ myInfoPath = userPaths.myInfo }: { myInfoPath?: st
       // 방문자로 확인된 상태를 그대로 전역에 반영하고 이동한다. E03을 한 번 더 부르지 않는다(두 번째 조회가 실패해 확인된 상태를 오류로 덮어쓰지 않게).
       // 직접 한 로그아웃임을 표시한다. 운영자 화면이 세션 만료와 구분해 안내 팝업을 띄울지 정한다.
       markExplicitLogout()
+      clearAllDrafts()
       apply(check.state)
       setOpen(false)
       navigate(userPaths.noteList, { replace: true })
@@ -115,6 +144,8 @@ export function AccountMenu({ myInfoPath = userPaths.myInfo }: { myInfoPath?: st
     }
     setFailure(check.result === 'unknown' ? 'unconfirmed' : 'failed')
     setBusy(false)
+    // 확인 창에서 시작했으면 메뉴가 닫혀 있다. 실패 안내가 보이게 메뉴를 다시 연다.
+    setOpen(true)
   }
 
   return (
@@ -151,6 +182,19 @@ export function AccountMenu({ myInfoPath = userPaths.myInfo }: { myInfoPath?: st
             </p>
           ) : null}
         </div>
+      ) : null}
+      {drafts ? (
+        <LogoutDraftsDialog
+          drafts={drafts}
+          onConfirm={() => {
+            setDrafts(null)
+            void runLogout()
+          }}
+          onCancel={() => {
+            refocusRef.current = true
+            setDrafts(null)
+          }}
+        />
       ) : null}
     </div>
   )
