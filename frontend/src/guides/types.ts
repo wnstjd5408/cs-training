@@ -55,11 +55,35 @@ export type GuideArrow = {
 
 export type GuideAside = { title: string; body: string }
 
+// 단계 글을 덩어리로 나눈 형식(MEG-328, 2026-12-02 캔버스 G3 승인). 덩어리는 적힌 순서대로 그린다.
+//  - situation: 「이번 상황」 인용. 처음 상태와 일어난 일만. 한 단계에 여러 개(장면마다) 둘 수 있다.
+//    줄이 2개 이상이고 이 단계 본문에 번호 목록(「#. 」)이 없을 때만 번호를 붙인다.
+//  - lead: 「알아 둘 개념」 제목 위에 두는 안내 문단.
+//  - body: 「알아 둘 개념」 본문. 첫 body 덩어리 위에 제목을 단다.
+//    글 표기: **개념**은 굵게, __정의__는 얇은 밑줄. 문단이 「#. 」로 시작하면 번호 목록,
+//    「#- 」는 바로 앞 번호 항목의 하위 목록, 「· 」는 점 목록이다.
+//  - term: 용어 설명 상자. body 사이에도 올 수 있다.
+//  - check: 직접 확인 상자(실제 서비스에서 확인한 값). checked_on은 확인한 날짜다.
+//  - figure: 단계 그림(step.figure)을 그릴 자리.
+export const GUIDE_BLOCK_KINDS = ['situation', 'lead', 'body', 'term', 'check', 'figure'] as const
+export type GuideBlockKind = (typeof GUIDE_BLOCK_KINDS)[number]
+
+export type GuideBlock =
+  | { kind: 'situation'; scene?: string; items: string[] }
+  | { kind: 'lead'; text: string }
+  | { kind: 'body'; paragraphs: string[] }
+  | { kind: 'term'; title: string; body: string }
+  | { kind: 'check'; title: string; body: string; checked_on: string }
+  | { kind: 'figure' }
+
 export type GuideStep = {
   short: string
   kind: GuideStepKind
   title: string
-  body: string[]
+  // 단계 글. body(예전 형식, 문단 목록)와 blocks(덩어리 형식) 가운데 하나만 쓴다.
+  // 이미 공개한 가이드는 body 그대로 읽힌다.
+  body?: string[]
+  blocks?: GuideBlock[]
   changed: string[]
   active: string[]
   arrows: GuideArrow[]

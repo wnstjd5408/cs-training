@@ -112,6 +112,43 @@ function selfTest(): boolean {
       console.log(`ok  ${rel(file)} (기대대로 실패: ${r.issues.map((i) => i.path).join(', ')})`)
     }
   }
+  return blockCases() && pass
+}
+
+// 덩어리 형식(MEG-328) 틀린 예시. 맞는 예시 한 개에서 값 하나만 바꿔 실패해야 하는 위치를 확인한다.
+//  set: 점으로 이은 경로(숫자는 배열 자리). 그 자리 값을 value로 바꾸거나 새로 넣는다.
+function blockCases(): boolean {
+  const table = readJson(join(fixturesDir, 'block-cases.json'))
+  if (!table.ok) {
+    console.error(`✗  fixtures/block-cases.json: ${table.message}`)
+    return false
+  }
+  const { base, cases } = table.value as {
+    base: string
+    cases: { name: string; set: string; value: unknown; paths: string[] }[]
+  }
+  const basePath = join(fixturesDir, base)
+  const original = readJson(basePath)
+  if (!original.ok || !Array.isArray(cases) || cases.length === 0) {
+    console.error('✗  fixtures/block-cases.json: base 파일과 cases가 있어야 해요.')
+    return false
+  }
+  let pass = true
+  for (const c of cases) {
+    const guide = structuredClone(original.value) as Record<string, unknown>
+    const keys = c.set.split('.')
+    let at: Record<string, unknown> = guide
+    for (const k of keys.slice(0, -1)) at = at[k] as Record<string, unknown>
+    at[keys[keys.length - 1]] = c.value
+    const issues = validateGuide(guide, { fileSlug: slugOf(basePath), draft: false })
+    const missing = c.paths.filter((p) => !issues.some((i) => i.path === p))
+    if (issues.length === 0 || missing.length > 0) {
+      console.error(`✗  block-cases「${c.name}」: 기대한 문제를 찾지 못했어요(${missing.join(', ') || '문제 없음으로 통과함'}; 나온 문제: ${issues.map((i) => i.path).join(', ') || '없음'}).`)
+      pass = false
+    } else {
+      console.log(`ok  block-cases「${c.name}」 (기대대로 실패: ${issues.map((i) => i.path).join(', ')})`)
+    }
+  }
   return pass
 }
 
