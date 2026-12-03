@@ -29,7 +29,7 @@ uv run pytest tests/test_eval_note_retrieval.py -q
 
 ## 승인 절차 (거버넌스 8절, 8.1 예외 2026-11-30)
 
-1. `embed --dry-run`으로 `identity_sha256`, `calls`, `reserved_cost_usd`를 얻는다.
+1. `embed --dry-run`으로 `identity_sha256`, `calls`, `reserved_cost_usd`를 얻는다. 기본이 아닌 질의 형식을 쓰는 회차(예: R2 `question-only-v1`)는 `embed --dry-run`, `embed`, `run`에 같은 `--query-format`을 준다. dry-run 출력의 `query_format`으로 확인한다.
 2. MEG-306 댓글로 `run_id`, 최대 호출 수, 비용 상한을 적고 사람의 승인을 받는다.
 3. 승인 파일을 저장소 밖에 만든다.
 
@@ -60,7 +60,7 @@ uv run pytest tests/test_eval_note_retrieval.py -q
 | 모델 | `amazon.titan-embed-text-v2:0`, 리전 `ap-northeast-2`(서울) |
 | 요청 본문 | `{"inputText", "dimensions": 1024, "normalize": true}`. 필드 이름은 AWS 문서 "Amazon Titan Embeddings" 요청 형식(2026-11-30 확인) |
 | 문단 입력 | `제목\n절 이름\n\n문단 원문`(PRD 5.2, KB 파일 본문과 같은 모양) |
-| 질의 입력 | `질문\n주제 이름`(PRD 5.4). 선택 문맥은 넣지 않는다 |
+| 질의 입력 | 기본 `question-topic-v1`: `질문\n주제 이름`(PRD 5.4). `--query-format question-only-v1`이면 의미 검색 질의에 질문만 쓴다(기술 검토 T6 ①). 키워드 검색은 형식과 관계없이 주제를 문맥으로 쓴다. 형식은 identity에 들어가 승인과 묶인다. 선택 문맥은 어느 형식에도 넣지 않는다 |
 | 단가 | 서울 USD 0.0000246/1K 입력 토큰(MEG-306 Price List API 조회, 2026-11-27). 바뀌면 `PRICE_VERSION`을 올린다 |
 | 캐시 | `store/vectors.jsonl`. 키는 모델 설정과 입력 글의 SHA-256이다. 입력 글은 저장하지 않는다 |
 
