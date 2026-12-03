@@ -1,0 +1,13 @@
+# terraform.tfvars로 복사해 실제 값을 넣는다. terraform.tfvars는 커밋하지 않는다.
+
+# 이메일 @ 앞부분. infra/terraform.tfvars의 owner와 같은 값.
+owner = "OWNER"
+
+# ACU 경보를 받을 이메일. 적용 뒤 확인 메일의 링크를 눌러야 경보가 온다.
+alert_email = "owner@example.com"
+
+# 나머지는 기본값이 설계 v0.2 결정과 같다. 바꿀 때만 적는다.
+# engine_version        = "17.9"   # A4
+# min_acu               = 0.5      # 자동 일시정지 없음(PRD D10)
+# max_acu               = 2        # A3
+# backup_retention_days = 1        # A9

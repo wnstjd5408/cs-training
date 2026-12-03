@@ -1,0 +1,55 @@
+#Requires -Version 7.3
+<#
+.SYNOPSIS
+  NRAG DB 사용자 하나의 비밀번호를 새로 만들어 DB와 Secrets Manager 시크릿에 함께 넣는다(MEG-306). 사람이 실행한다.
+
+.DESCRIPTION
+  1. 영문·숫자 40자 비밀번호를 메모리에서 만든다. 파일이나 화면에 쓰지 않는다.
+  2. 마스터 시크릿으로 ALTER ROLE ... PASSWORD를 실행한다. 파라미터 그룹이 scram-sha-256으로 저장한다.
+  3. 시크릿에 {"username","password"}를 넣는다(Data API가 읽는 형식).
+  4. 그 시크릿으로 Data API에 SELECT current_user를 보내 접속을 확인한다.
+  비밀번호는 aws CLI 인수로 넘어가므로 실행하는 동안 이 PC의 프로세스 목록에서 보일 수 있다. 공용 PC에서는 실행하지 않는다.
+  다시 실행하면 비밀번호를 새로 바꾼다(교체). 2단계 뒤에 실패하면 다시 실행하면 된다.
+
+.EXAMPLE
+  ./set-password.ps1 -Kind reader -Environment stg -ClusterArn $cluster -MasterSecretArn $master -UserSecretArn $secrets.'reader-stg'
+#>
+param(
+  [Parameter(Mandatory)] [ValidateSet('reader', 'writer')] [string] $Kind,
+  [Parameter(Mandatory)] [ValidateSet('stg', 'prd')] [string] $Environment,
+  [Parameter(Mandatory)] [ValidatePattern('^arn:aws:rds:')] [string] $ClusterArn,
+  [Parameter(Mandatory)] [ValidatePattern('^arn:aws:secretsmanager:')] [string] $MasterSecretArn,
+  [Parameter(Mandatory)] [ValidatePattern('^arn:aws:secretsmanager:')] [string] $UserSecretArn,
+  [string] $Region = 'ap-northeast-2'
+)
+
+$ErrorActionPreference = 'Stop'
+
+$user = "nrag_${Kind}_${Environment}"
+# 시크릿 이름은 <owner>-nrag-<kind>-<env>다. 다른 사용자의 시크릿에 넣는 실수를 막는다.
+if ($UserSecretArn -notmatch ":secret:[a-z0-9-]+-nrag-$Kind-$Environment-[A-Za-z0-9]{6}$") {
+  throw "UserSecretArn이 nrag-$Kind-$Environment 시크릿이 아니다."
+}
+
+$chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+$pw = -join (1..40 | ForEach-Object { $chars[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($chars.Length)] })
+
+try {
+  # 비밀번호는 영문·숫자뿐이라 SQL 문자열에 그대로 넣어도 따옴표가 깨지지 않는다.
+  aws rds-data execute-statement --region $Region --resource-arn $ClusterArn --secret-arn $MasterSecretArn `
+    --database postgres --sql "ALTER ROLE $user PASSWORD '$pw'" --output text --query numberOfRecordsUpdated | Out-Null
+  if ($LASTEXITCODE) { throw "1/3 ALTER ROLE $user 실패. 01_roles.sql을 먼저 적용했는지 본다." }
+  "1/3 DB 비밀번호 설정: $user"
+
+  $secret = @{ username = $user; password = $pw } | ConvertTo-Json -Compress
+  aws secretsmanager put-secret-value --region $Region --secret-id $UserSecretArn --secret-string $secret --query VersionId --output text | Out-Null
+  if ($LASTEXITCODE) { throw "2/3 시크릿 저장 실패. 이 스크립트를 다시 실행하면 비밀번호를 새로 만든다." }
+  "2/3 시크릿 저장"
+} finally {
+  Remove-Variable pw, secret -ErrorAction SilentlyContinue
+}
+
+$check = aws rds-data execute-statement --region $Region --resource-arn $ClusterArn --secret-arn $UserSecretArn `
+  --database "nrag_$Environment" --sql 'SELECT current_user' --output text --query 'records[0][0].stringValue'
+if ($LASTEXITCODE -or $check -ne $user) { throw "3/3 접속 확인 실패(결과: $check). 시크릿과 01_roles.sql CONNECT 권한을 본다." }
+"3/3 Data API 접속 확인: $check"
