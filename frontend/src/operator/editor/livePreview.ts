@@ -2,11 +2,13 @@
 // - 줄 서식 기호(# > - [ ] -)는 커서 줄에서도 숨긴다. 「제목 1」을 고르면 그 줄이 바로 제목 모양이 된다.
 // - 글자 서식 기호(** ` ~~ 링크 주소)는 커서가 있는 줄에서만 회색으로 보인다.
 // - 한글 등 입력기 조합 중에는 숨김을 바꾸지 않는다. 조합 중 커서 옆 DOM을 바꾸면 글자가 깨질 수 있다(CodeMirror 관리자 답변 2026-08).
-import { EditorSelection, EditorState, RangeSetBuilder } from '@codemirror/state'
+import { EditorSelection, EditorState, Facet, RangeSetBuilder } from '@codemirror/state'
 import type { Extension, Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view'
 import type { DecorationSet, ViewUpdate } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
+import { codeLanguage } from '../../notes/codeLanguage.ts'
+import { CODE_LANGUAGES } from './textCommands.ts'
 
 // 줄 앞에 숨기는 기호(제목·인용·할 일·글머리)의 끝 위치. 없거나 코드 블록 안이면 null이다.
 // 번호 목록의 숫자는 숨기지 않으므로 넣지 않는다. 커서를 옮길 때마다 불리므로 원문 전체를 읽지 않는다.
@@ -26,6 +28,21 @@ export const LIVE_MESSAGES = {
   headingHint: (level: number) => `제목 ${level}`,
   todo: '할 일',
   todoDone: '완료한 할 일',
+  // 코드 블록 언어 칩(MEG-322, 캔버스 Version 174 F5-1b-v3-lang-*)
+  noLanguage: '언어 없음',
+  chipLabel: (label: string) => `코드 블록 언어: ${label}. 눌러서 바꾸기`,
+}
+
+// 언어 칩을 눌렀을 때 부르는 처리기. fenceFrom은 여는 울타리 줄의 시작, rect는 칩의 화면 위치다.
+export type CodeChipHandler = (view: EditorView, fenceFrom: number, rect: DOMRect) => void
+export const codeChipHandler = Facet.define<CodeChipHandler, CodeChipHandler | null>({ combine: (values) => values[0] ?? null })
+
+// 칩에 보일 언어 이름. 목록에 있으면 목록 이름(괄호 설명은 뺀다), 목록 밖이면 쓴 그대로, 없으면 「언어 없음」.
+function chipName(info: string): string {
+  if (!info) return LIVE_MESSAGES.noLanguage
+  const known = codeLanguage(info)
+  const option = known === null ? undefined : CODE_LANGUAGES.find((item) => item.id === known)
+  return option ? option.label.replace(/ \(.*\)$/, '') : info
 }
 
 class BulletWidget extends WidgetType {
@@ -74,6 +91,49 @@ class CheckWidget extends WidgetType {
   }
   ignoreEvent() {
     return false
+  }
+}
+
+// 코드 블록 오른쪽 위 언어 칩. 누르면 「이 코드 블록의 언어」 목록을 연다(MEG-315 D6 경로를 대신한다).
+class LangChipWidget extends WidgetType {
+  readonly name: string
+  readonly fenceFrom: number
+  constructor(name: string, fenceFrom: number) {
+    super()
+    this.name = name
+    this.fenceFrom = fenceFrom
+  }
+  eq(other: LangChipWidget) {
+    return other.name === this.name && other.fenceFrom === this.fenceFrom
+  }
+  toDOM(view: EditorView) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'cm-lp-chip'
+    button.tabIndex = -1
+    button.contentEditable = 'false'
+    button.setAttribute('aria-haspopup', 'listbox')
+    button.setAttribute('aria-label', LIVE_MESSAGES.chipLabel(this.name))
+    button.textContent = this.name
+    const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    chevron.setAttribute('aria-hidden', 'true')
+    chevron.setAttribute('width', '12')
+    chevron.setAttribute('height', '12')
+    chevron.setAttribute('viewBox', '0 0 24 24')
+    chevron.innerHTML = '<path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></path>'
+    button.append(chevron)
+    button.disabled = !view.state.facet(EditorView.editable)
+    // 누르는 순간 편집 칸의 선택·포커스를 건드리지 않는다. 목록은 처리기가 연다.
+    button.addEventListener('mousedown', (event) => event.preventDefault())
+    button.addEventListener('click', (event) => {
+      event.preventDefault()
+      if (!view.state.facet(EditorView.editable)) return
+      view.state.facet(codeChipHandler)?.(view, this.fenceFrom, button.getBoundingClientRect())
+    })
+    return button
+  }
+  ignoreEvent() {
+    return true
   }
 }
 
@@ -137,6 +197,16 @@ function build(view: EditorView): DecorationSet {
             const current = state.doc.lineAt(pos)
             items.push(line(cls).range(current.from))
             pos = current.to + 1
+          }
+          if (name === 'FencedCode') {
+            // 울타리 코드 블록이면 여는 줄 끝에 언어 칩을 단다. Mermaid는 그림 블록이라 언어를 바꾸지 않는다.
+            const open = state.doc.lineAt(node.from)
+            const infoNode = node.node.getChild('CodeInfo')
+            const info = infoNode ? state.sliceDoc(infoNode.from, infoNode.to).trim() : ''
+            // 커서가 여는 줄에 있으면 숨긴다(언어를 직접 치는 중이고, 커서 옆 요소는 Firefox에서 글자를 놓치게 한다).
+            if (info.toLowerCase() !== 'mermaid' && !onActive(open.from)) {
+              items.push(Decoration.widget({ widget: new LangChipWidget(chipName(info), open.from), side: 1 }).range(open.to))
+            }
           }
           if (name !== 'Blockquote') return false
         } else if (name === 'HorizontalRule') {
