@@ -19,6 +19,8 @@ from evals.schema import DatasetError
 FIXTURES = Path(__file__).parent / "fixtures" / "nrag_dev"
 SNAPSHOT = FIXTURES / "snapshot.json"
 CASES = FIXTURES / "cases.jsonl"
+# run_identity of the fixtures under the default query format, from the tool before --query-format.
+DEFAULT_FIXTURE_IDENTITY = "55761c596efd0b0a13a71c86dd9530356032540248662f189ddab2b8807279b7"
 
 # 가짜 임베딩의 개념 묶음. 글에 묶음 낱말이 나오면 그 차원 값이 오른다. 바꿔 말한 질문을 의미 검색이 찾는지 보려는 장치다.
 CONCEPTS = (
@@ -225,6 +227,76 @@ def test_the_plan_counts_calls_and_reserves_worst_case_cost_without_aws(tmp_path
     assert Decimal(planned["reserved_cost_usd"]) <= nr.MAX_COST_USD
 
 
+def test_question_only_format_drops_the_topic_and_reuses_unchanged_query_vectors(tmp_path, snapshot, cases):
+    # tech review T6 step 1 (R2): the question alone. Cases without a topic keep the same input and vector.
+    with_topic = [c for c in cases if c["topic_label"].strip()]
+    without_topic = [c for c in cases if not c["topic_label"].strip()]
+    assert with_topic and without_topic
+    for case in with_topic:
+        assert nr.query_input(case) == f"{case['text']}\n{case['topic_label'].strip()}"
+        assert nr.query_input(case, "question-only-v1") == case["text"]
+    for case in without_topic:
+        assert nr.query_input(case, "question-only-v1") == nr.query_input(case) == case["text"]
+    with pytest.raises(DatasetError, match="query_format: unknown"):
+        nr.query_input(cases[0], "question-topic-v2")
+
+    store = tmp_path / "store"
+    embed_all(snapshot, cases, store)
+    planned = nr.plan(snapshot, cases, store, query_format="question-only-v1")
+    assert planned["calls"] == len({c["text"] for c in with_topic})
+    assert planned["identity"]["embedding"]["query_format"] == "question-only-v1"
+
+
+def test_the_identity_binds_the_query_format(tmp_path, snapshot, cases):
+    default = nr.run_identity(snapshot, cases)
+    assert default == nr.run_identity(snapshot, cases, query_format=nr.QUERY_FORMAT)
+    question_only = nr.run_identity(snapshot, cases, query_format="question-only-v1")
+    assert question_only["identity_sha256"] != default["identity_sha256"]
+    # An approval for the default format does not run the question-only plan.
+    store = tmp_path / "store"
+    store.mkdir()
+    data = nr.load_approval(write_json(tmp_path / "a.json", approval(snapshot, cases, "R1", store)))
+    with pytest.raises(DatasetError, match="identity_mismatch"):
+        nr.embed(snapshot, cases, store, data, "R1", FakeClient(), query_format="question-only-v1")
+    # ...and the reverse: a question-only approval does not run the default plan.
+    reverse = nr.load_approval(write_json(tmp_path / "b.json", approval(
+        snapshot, cases, "R2", store, identity_sha256=question_only["identity_sha256"])))
+    with pytest.raises(DatasetError, match="identity_mismatch"):
+        nr.embed(snapshot, cases, store, reverse, "R2", FakeClient())
+    with pytest.raises(DatasetError, match="query_format: unknown"):
+        nr.embedding_identity("question-topic-v2")
+
+
+def test_the_default_query_format_keeps_the_pre_option_identity(snapshot, cases):
+    # R1 was approved against the default format. Adding the option must not move the default hash
+    # (value computed with the tool before --query-format existed, staging 87966a9).
+    assert nr.run_identity(snapshot, cases)["identity_sha256"] == DEFAULT_FIXTURE_IDENTITY
+
+
+def test_the_cli_rejects_an_unknown_query_format(tmp_path):
+    args = ["--snapshot", str(SNAPSHOT), "--cases", str(CASES), "--store", str(tmp_path)]
+    with pytest.raises(SystemExit) as exit_info:
+        nr.main(["embed", *args, "--dry-run", "--query-format", "question-topic-v2"])
+    assert exit_info.value.code == 2
+
+
+def test_a_question_only_run_logs_its_format_and_measures(tmp_path, snapshot, cases):
+    store = tmp_path / "store"
+    embed_all(snapshot, cases, store)
+    data = nr.load_approval(write_json(tmp_path / "r2.json", approval(
+        snapshot, cases, "R2", store,
+        identity_sha256=nr.run_identity(snapshot, cases, query_format="question-only-v1")["identity_sha256"])))
+    fake_time = FakeTime()
+    log = nr.embed(snapshot, cases, store, data, "R2", FakeClient(), clock=fake_time.clock, sleep=fake_time.sleep,
+                   query_format="question-only-v1")
+    assert log["status"] == "completed" and log["embedding"]["query_format"] == "question-only-v1"
+    result = nr.evaluate(snapshot, cases, nr.load_vectors(store), [None], query_format="question-only-v1")
+    assert result["identity"]["embedding"]["query_format"] == "question-only-v1"
+    # The default-format vectors are still in the store, so the default run keeps working.
+    assert nr.evaluate(snapshot, cases, nr.load_vectors(store), [None])["identity"]["embedding"]["query_format"] \
+        == nr.QUERY_FORMAT
+
+
 def test_the_identity_changes_with_the_snapshot_cases_or_model_settings(snapshot, cases, monkeypatch):
     base = nr.run_identity(snapshot, cases)["identity_sha256"]
     changed_note = copy.deepcopy(snapshot)
@@ -393,6 +465,12 @@ def test_the_cli_validates_plans_embeds_and_runs_outside_git(tmp_path, snapshot,
     store = tmp_path / "store"
     assert nr.main(["embed", *args, "--store", str(store), "--dry-run"]) == 0
     printed = capsys.readouterr().out
+    assert nr.main(["embed", *args, "--store", str(store), "--dry-run", "--query-format", "question-only-v1"]) == 0
+    question_only = capsys.readouterr().out
+    def plan_line(out):
+        return json.loads(next(line for line in out.splitlines() if line.startswith("{")))
+
+    assert plan_line(question_only)["identity_sha256"] != plan_line(printed)["identity_sha256"]
     assert '"calls": 10' in printed and "no AWS call made" in printed
 
     path = write_json(tmp_path / "approval.json", approval(snapshot, cases, store=store))
