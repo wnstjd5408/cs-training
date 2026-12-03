@@ -1,5 +1,5 @@
 # CS Agent 노트 의미 검색용 Aurora PostgreSQL Serverless v2 + pgvector(MEG-306 1단계, PRD D10).
-# 설계: MEG-306 Aurora 아키텍처 설계 v0.2(결정 A1~A9, 2026-12-02 수락).
+# 설계: MEG-306 Aurora 아키텍처 설계 v0.3(결정 A1~A10).
 # 이 폴더는 사람이 로컬에서만 plan·apply한다. Infra CD는 infra/*.tf만 적용하고, apply 역할에는 RDS 권한이 없다.
 #
 # 시간 과금 리소스다(공용 계정 규칙). 0.5 ACU 상시로 약 USD 73/월(서울), 최대 2 ACU면 약 USD 292/월.
@@ -133,6 +133,13 @@ resource "aws_rds_cluster" "nrag" {
 
   # A4: 메이저 버전은 사람이 따로 올린다.
   allow_major_version_upgrade = false
+
+  # 삭제 보호는 클러스터만 막고 인스턴스 삭제는 막지 않는다(AWS 문서 "Deleting Aurora DB clusters").
+  # 클러스터·writer·시크릿 모두 실수로 destroy하거나 교체하지 않게 plan 단계에서 막는다.
+  # 정리할 때만 이 줄들을 로컬에서 지우고 커밋하지 않는다(infra/README.md "NRAG Aurora" 정리).
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # Data API는 writer 인스턴스에서만 실행된다. reader는 두지 않는다.
@@ -147,6 +154,11 @@ resource "aws_rds_cluster_instance" "writer" {
   auto_minor_version_upgrade   = false
   performance_insights_enabled = false
   monitoring_interval          = 0
+
+  # 클러스터 삭제 보호와 상관없이 마지막 인스턴스는 지워진다. identifier를 바꿔 교체되는 경우도 막는다.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # ---------------------------------------------------------------------------
@@ -166,6 +178,11 @@ resource "aws_secretsmanager_secret" "db_user" {
   tags = {
     Environment = each.value.env
     Purpose     = each.value.kind == "reader" ? "query" : "sync"
+  }
+
+  # 시크릿이 지워지면 두 환경의 Data API 호출이 모두 멈춘다.
+  lifecycle {
+    prevent_destroy = true
   }
 }
 

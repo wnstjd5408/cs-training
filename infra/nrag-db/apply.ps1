@@ -7,18 +7,20 @@
   - 줄 전체가 주석(--)인 줄을 빼고, 줄 끝의 세미콜론으로 문장을 나눈다. 문장 안에 세미콜론이나 줄 끝 주석을 쓰지 않는다.
   - 연속 공백을 한 칸으로 줄인다. 문자열 리터럴 안의 공백도 줄어드니 공백이 의미 있는 리터럴을 쓰지 않는다.
   - -Environment를 주면 -Database는 postgres 또는 nrag_<env>만 받는다.
+  - 보내기 전에 -ClusterArn이 -Owner의 <owner>-nrag-aurora인지, -SecretArn이 그 클러스터의 마스터 시크릿인지 확인한다(nrag-target.ps1).
   - {{env}}를 -Environment 값으로 바꾼다. 파일에 {{env}}가 있는데 -Environment가 없으면 실행하지 않는다.
   - 문장마다 따로 보낸다(트랜잭션 없이 자동 커밋). 실패하면 그 자리에서 멈춘다. 앞 문장은 이미 적용됐다.
   - SQL은 임시 JSON 파일(--cli-input-json)로 넘겨 따옴표·$ 해석 문제를 피한다. 이 파일들에는 비밀값이 없다.
   - -DryRun이면 보낼 문장만 출력하고 AWS를 부르지 않는다.
 
 .EXAMPLE
-  ./apply.ps1 -File 02_schema.sql -Environment stg -Database nrag_stg -ClusterArn $cluster -SecretArn $master -DryRun
+  ./apply.ps1 -File 02_schema.sql -Environment stg -Database nrag_stg -Owner <owner> -ClusterArn $cluster -SecretArn $master -DryRun
 #>
 param(
   [Parameter(Mandatory)] [string] $File,
   [ValidateSet('stg', 'prd')] [string] $Environment,
   [Parameter(Mandatory)] [ValidatePattern('^[a-z_][a-z0-9_]*$')] [string] $Database,
+  [Parameter(Mandatory)] [string] $Owner,
   [Parameter(Mandatory)] [ValidatePattern('^arn:aws:rds:')] [string] $ClusterArn,
   [Parameter(Mandatory)] [ValidatePattern('^arn:aws:secretsmanager:')] [string] $SecretArn,
   [string] $Region = 'ap-northeast-2',
@@ -45,6 +47,12 @@ $statements = (($lines -join "`n") -split ";\s*(?:`n|$)") |
   Where-Object { $_ }
 
 "$File -> $Database ($($statements.Count)개 문장)$(if ($DryRun) { ', DryRun' })"
+
+# 실제로 보낼 때만: 클러스터가 -Owner의 것이고 시크릿이 그 클러스터의 마스터 시크릿인지 확인한다(읽기 전용 호출).
+if (-not $DryRun) {
+  . (Join-Path $PSScriptRoot 'nrag-target.ps1')
+  Assert-NragTarget -Owner $Owner -ClusterArn $ClusterArn -MasterSecretArn $SecretArn -Region $Region
+}
 
 $tmp = New-TemporaryFile
 try {

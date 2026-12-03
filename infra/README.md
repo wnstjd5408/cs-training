@@ -464,14 +464,17 @@ Infra CD는 이 폴더를 실행하지 않는다. AI는 `plan`·`apply`·스키�
 
 PowerShell 7.3 이상에서 실행한다. SQL 파일은 `apply.ps1`이 문장마다 Data API로 보낸다. 먼저 `-DryRun`으로 보낼 문장을 확인할 수 있다. ARN에는 계정 ID가 있으므로 출력을 이슈나 PR에 옮기지 않는다.
 
+공용 계정이라 다른 사람의 클러스터나 시크릿을 넣는 실수를 막는다. `apply.ps1`(`-DryRun` 제외)과 `set-password.ps1`은 아무것도 보내기 전에 `nrag-target.ps1`로 대상을 확인한다. 클러스터 이름이 `-Owner`로 준 `<owner>-nrag-aurora`인지, 마스터 시크릿이 그 클러스터의 시크릿인지(`describe-db-clusters`, 읽기 전용) 본다. `set-password.ps1`은 사용자 시크릿이 같은 주인의 `<owner>-nrag-<kind>-<env>`인지도 본다. `-Owner`는 `nrag-aurora/terraform.tfvars`의 `owner` 값이다.
+
 위 적용 순서에 이어 `infra\nrag-aurora`에서 시작한다.
 
 ```powershell
 cd ..\nrag-db
+$o       = "<owner>"   # nrag-aurora/terraform.tfvars의 owner
 $cluster = terraform -chdir=..\nrag-aurora output -raw cluster_arn
 $master  = terraform -chdir=..\nrag-aurora output -raw master_secret_arn
 $secrets = terraform -chdir=..\nrag-aurora output -json db_user_secret_arns | ConvertFrom-Json
-$common  = @{ ClusterArn = $cluster; SecretArn = $master }
+$common  = @{ Owner = $o; ClusterArn = $cluster; SecretArn = $master }
 
 # 1) DB 두 개. 한 번만 실행한다.
 ./apply.ps1 -File 00_databases.sql -Database postgres @common
@@ -481,7 +484,7 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 01_roles.sql -Environment $e -D
 foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 02_schema.sql -Environment $e -Database "nrag_$e" @common }
 # 4) 비밀번호를 만들어 DB와 시크릿에 넣고 접속을 확인한다. 4번 모두 "3/3 Data API 접속 확인"이 나와야 한다.
 foreach ($e in 'stg', 'prd') { foreach ($k in 'reader', 'writer') {
-  ./set-password.ps1 -Kind $k -Environment $e -ClusterArn $cluster -MasterSecretArn $master -UserSecretArn $secrets."$k-$e"
+  ./set-password.ps1 -Kind $k -Environment $e -Owner $o -ClusterArn $cluster -MasterSecretArn $master -UserSecretArn $secrets."$k-$e"
 } }
 # 5) 확인(읽기 전용)
 foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -Database "nrag_$e" @common }
@@ -511,20 +514,36 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
 
 **정리 (사람)**
 
-삭제 보호가 켜져 있어 바로 `destroy`할 수 없다. 동기화 작업과 앱의 Aurora 경로를 먼저 끈다.
+두 장치가 실수로 지우는 것을 막는다. 동기화 작업과 앱의 Aurora 경로를 먼저 끈다.
+
+- **`prevent_destroy`:** `main.tf`의 클러스터·writer 인스턴스·사용자 시크릿에 있다. 이것이 있으면 `terraform destroy`가 plan 단계에서 멈추고 아무것도 지우지 않는다. 지울 때만 `main.tf`에서 `lifecycle { prevent_destroy = true }` 블록 3개를 로컬에서 지운다. 이 수정은 커밋하지 않는다.
+- **클러스터 삭제 보호:** 클러스터만 막고 인스턴스는 막지 않는다(AWS 문서 "Deleting Aurora DB clusters and DB instances"). 그래서 위 `prevent_destroy`를 함께 둔다. 아래 첫 명령으로 끈다.
 
 저장소 루트에서 시작한다.
 
 ```powershell
 cd infra\nrag-aurora
 $o = "<owner>"
+terraform plan -destroy   # prevent_destroy 블록을 지운 뒤. 16 to destroy여야 한다
 aws rds modify-db-cluster --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora" --no-deletion-protection --apply-immediately --query DBCluster.DeletionProtection
 terraform destroy
 ```
 
-첫 명령은 `false`를 출력해야 한다. `destroy`는 마지막 줄이 `Destroy complete! Resources: 16 destroyed.`여야 하고 10분 넘게 걸릴 수 있다. 마지막 스냅숏은 만들지 않고 자동 백업도 함께 지워진다.
+`plan -destroy`가 `prevent_destroy` 오류로 멈추면 삭제 보호를 끄지 않는다. 블록을 먼저 지우고 다시 확인한다. 삭제 보호를 끄는 명령은 `false`를 출력해야 한다. `destroy`는 마지막 줄이 `Destroy complete! Resources: 16 destroyed.`여야 하고 10분 넘게 걸릴 수 있다. 마지막 스냅숏은 만들지 않고 자동 백업도 함께 지워진다.
 
-시크릿은 7일 복구 기간 뒤에 지워진다. 그동안 같은 이름으로 다시 만들 수 없다. 바로 다시 만들어야 하면 `aws secretsmanager delete-secret --force-delete-without-recovery --secret-id <이름>`으로 지운다.
+끝나면 `main.tf`를 되돌린다(`git checkout -- main.tf`).
+
+시크릿은 7일 복구 기간 뒤에 지워진다. 그동안 같은 이름으로 다시 만들 수 없다. 바로 다시 만들어야 할 때만 아래처럼 영구 삭제한다. **되돌릴 수 없다.** 리전과 전체 ARN을 꼭 넣는다. 리전을 빼면 CLI 기본 리전에서 같은 이름의 다른 시크릿을 지울 수 있다.
+
+```powershell
+# 1) 서울에서 삭제 예정 상태인 이 주인의 NRAG 시크릿 전체 ARN을 확인한다(DeletedDate가 있어야 한다)
+aws secretsmanager list-secrets --region ap-northeast-2 --include-planned-deletion --filters "Key=name,Values=$o-nrag-" --query "SecretList[].[ARN,DeletedDate]" --output text
+# 2) 확인한 ARN 하나씩 영구 삭제한다
+$arn = '<위에서 확인한 전체 ARN>'
+aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --force-delete-without-recovery
+```
+
+영구 삭제는 뒤에서 비동기로 끝난다(AWS DeleteSecret 문서). 1)을 다시 실행해 목록에서 사라진 것을 본 뒤에 같은 이름으로 다시 만든다.
 
 ## 정리(삭제) 방법
 
@@ -562,11 +581,13 @@ terraform destroy
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 9 destroyed.`여야 한다.
-7. **NRAG Aurora를 지운다.** 먼저 동기화 작업과 앱의 Aurora 경로를 끈다. 삭제 보호를 끈 뒤 이 폴더를 지운다. 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다. 자세한 내용은 "NRAG Aurora" 절의 "정리"에 있다.
+7. **NRAG Aurora를 지운다.** 먼저 동기화 작업과 앱의 Aurora 경로를 끈다. `nrag-aurora/main.tf`의 `prevent_destroy` 블록 3개를 로컬에서만 지우고(커밋하지 않는다) 삭제 보호를 끈 뒤 이 폴더를 지운다. 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다. 자세한 내용은 "NRAG Aurora" 절의 "정리"에 있다.
    ```powershell
-   aws rds modify-db-cluster --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora" --no-deletion-protection --apply-immediately --query DBCluster.DeletionProtection
    cd nrag-aurora
+   terraform plan -destroy   # 16 to destroy여야 한다. prevent_destroy 오류가 나면 블록부터 지운다
+   aws rds modify-db-cluster --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora" --no-deletion-protection --apply-immediately --query DBCluster.DeletionProtection
    terraform destroy
+   git checkout -- main.tf
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 16 destroyed.`여야 한다.
@@ -597,7 +618,7 @@ terraform destroy
    aws iam get-role --role-name "$o-db-backup"                # NoSuchEntity
    aws rds describe-db-clusters --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora"   # DBClusterNotFoundFault
    aws ec2 describe-vpcs --region ap-northeast-2 --filters "Name=tag:Name,Values=$o-nrag-aurora" --query "Vpcs[].VpcId"
-   aws secretsmanager list-secrets --region ap-northeast-2 --include-planned-deletion --filters Key=name,Values="$o-nrag-" --query "SecretList[].[Name,DeletedDate]" --output text   # 모두 DeletedDate가 있어야 한다
+   aws secretsmanager list-secrets --region ap-northeast-2 --include-planned-deletion --filters "Key=name,Values=$o-nrag-" --query "SecretList[].[Name,DeletedDate]" --output text   # 모두 DeletedDate가 있어야 한다
    aws sns list-topics --region ap-northeast-2 --query "Topics[?contains(TopicArn, '$o-nrag-')]"
    aws cloudwatch describe-alarms --region ap-northeast-2 --alarm-name-prefix "$o-nrag-" --query "MetricAlarms[].AlarmName"
    ```

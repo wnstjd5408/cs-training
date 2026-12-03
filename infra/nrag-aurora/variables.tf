@@ -1,5 +1,5 @@
 # 공개 저장소라서 계정마다 다른 값은 terraform.tfvars(커밋 안 함)로만 넘긴다.
-# 설계 근거: MEG-306 Aurora 아키텍처 설계 v0.2 결정 A1~A9(2026-12-02 수락).
+# 설계 근거: MEG-306 Aurora 아키텍처 설계 v0.3 결정 A1~A10.
 
 variable "owner" {
   description = "공용 실습 계정의 리소스 주인. 이메일 @ 앞부분. infra/의 owner와 같은 값을 쓴다."
@@ -50,8 +50,8 @@ variable "max_acu" {
   default     = 2
 
   validation {
-    condition     = var.max_acu >= var.min_acu && var.max_acu <= 4
-    error_message = "max_acu는 min_acu 이상, 4 이하로 둔다(A3, 공용 계정 비용)."
+    condition     = var.max_acu >= var.min_acu && var.max_acu <= 2
+    error_message = "max_acu는 min_acu 이상, 2 이하로 둔다(A3). 올리려면 설계를 먼저 바꾼다."
   }
 }
 
@@ -60,6 +60,11 @@ variable "acu_alarm_threshold" {
   description = "ACU 경보 기준(ServerlessDatabaseCapacity 최댓값이 이 값을 넘으면 경보)"
   type        = number
   default     = 1
+
+  validation {
+    condition     = var.acu_alarm_threshold >= var.min_acu && var.acu_alarm_threshold < var.max_acu
+    error_message = "acu_alarm_threshold는 min_acu 이상, max_acu 미만이다. max_acu 이상이면 경보가 울릴 수 없다."
+  }
 }
 
 variable "acu_alarm_periods" {
