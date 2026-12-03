@@ -29,7 +29,7 @@ uv run pytest tests/test_eval_note_retrieval.py -q
 
 ## 승인 절차 (거버넌스 8절, 8.1 예외 2026-11-30)
 
-1. `embed --dry-run`으로 `identity_sha256`, `calls`, `reserved_cost_usd`를 얻는다.
+1. `embed --dry-run`으로 `identity_sha256`, `calls`, `reserved_cost_usd`를 얻는다. 기본이 아닌 질의 형식을 쓰는 회차(예: R2 `question-only-v1`)는 `embed --dry-run`, `embed`, `run`에 같은 `--query-format`을 준다. dry-run 출력의 `query_format`으로 확인한다.
 2. MEG-306 댓글로 `run_id`, 최대 호출 수, 비용 상한을 적고 사람의 승인을 받는다.
 3. 승인 파일을 저장소 밖에 만든다.
 
@@ -60,7 +60,7 @@ uv run pytest tests/test_eval_note_retrieval.py -q
 | 모델 | `amazon.titan-embed-text-v2:0`, 리전 `ap-northeast-2`(서울) |
 | 요청 본문 | `{"inputText", "dimensions": 1024, "normalize": true}`. 필드 이름은 AWS 문서 "Amazon Titan Embeddings" 요청 형식(2026-11-30 확인) |
 | 문단 입력 | `제목\n절 이름\n\n문단 원문`(PRD 5.2, KB 파일 본문과 같은 모양) |
-| 질의 입력 | `질문\n주제 이름`(PRD 5.4). 선택 문맥은 넣지 않는다 |
+| 질의 입력 | 기본 `question-topic-v1`: `질문\n주제 이름`(PRD 5.4). `--query-format question-only-v1`이면 의미 검색 질의에 질문만 쓴다(기술 검토 T6 ①). 키워드 검색은 형식과 관계없이 주제를 문맥으로 쓴다. 형식은 identity에 들어가 승인과 묶인다. 선택 문맥은 어느 형식에도 넣지 않는다 |
 | 단가 | 서울 USD 0.0000246/1K 입력 토큰(MEG-306 Price List API 조회, 2026-11-27). 바뀌면 `PRICE_VERSION`을 올린다 |
 | 캐시 | `store/vectors.jsonl`. 키는 모델 설정과 입력 글의 SHA-256이다. 입력 글은 저장하지 않는다 |
 
@@ -76,7 +76,7 @@ uv run pytest tests/test_eval_note_retrieval.py -q
 | --- | --- |
 | case_id | 고유 ID. 영문/숫자로 시작, 이후 영문/숫자/._-, 최대 100자 |
 | provenance | synthetic / curated |
-| author, reviewer, review_status | 작성자, 검수자, draft / approved(approved는 reviewer 필수) |
+| author, reviewer, review_status | 작성자, 검수자, draft / approved / ai_reviewed. approved·ai_reviewed는 reviewer 필수. ai_reviewed(독립 AI 검수, 기술 검토 2.2절 예외)는 tune 분할에만 쓸 수 있다. 관문은 사람이 approved한 check 분할로만 판단하고, 점수 기준은 tune 분할의 approved·ai_reviewed 사례로 고른다. 도구는 이 규칙을 강제하지 않으므로 결과의 `review_status_by_split`에서 check 분할이 모두 approved인지 확인한다 |
 | text | 질문(최대 1,000자) |
 | topic_label | 대화 주제(빈 문자열 가능). 키워드 검색의 문맥 낱말과 의미 검색 질의에 쓴다 |
 | type | A 바꿔 말한 질문 / B 다른 노트에 답 / C 같은 노트 다른 절 / D 정확한 용어 / E 한영 혼용 / F 근거가 없어야 하는 질문 / prototype(DEV 07·17·05·09 원형) |

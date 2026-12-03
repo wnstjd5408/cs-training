@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { goInApp } from './inApp.ts'
-import { caretAt, caretOf, docOf, editor, menu, selectText, setDoc, tool, typeText, typeWithoutKeydown } from './liveEditor.ts'
+import { caretAt, caretOf, docOf, editor, menu, selectText, selectionMenu, setDoc, tool, typeText, typeWithoutKeydown } from './liveEditor.ts'
 
 // MEG-316 라이브 미리보기 편집기(CodeMirror 6). 가짜 API(VITE_API_MOCK=true)의 합성 운영자 계정으로 새 노트 화면에서 시험한다.
 // 시험 이름의 「점검 n」은 후속 검토 문서의 E2E 점검 목록 번호, AC-n은 MEG-316의 완료 조건이다.
@@ -39,18 +39,31 @@ async function preventedOn(page: Page, key: string, run: () => Promise<void>): P
   return page.evaluate(() => (window as unknown as { __prevented?: boolean }).__prevented === true)
 }
 
-test('AC-1 서식 버튼 13개가 선택을 감싸고, 버튼마다 Tab으로 포커스가 간다', async ({ page }) => {
+test('MEG-322 AC-6 서식 버튼 줄이 없고, 글자를 고르면 서식 메뉴가 떠서 선택을 감싸고 줄 종류를 바꾼다', async ({ page }) => {
   await openNewNote(page)
+  await expect(page.getByRole('group', { name: '서식' })).toHaveCount(0)
   await setDoc(body(page), 'x abc y')
+  // 고른 글자가 없으면 메뉴도 없다
+  await expect(selectionMenu(page)).toHaveCount(0)
   await selectText(body(page), 'abc')
+  await expect(selectionMenu(page)).toBeVisible()
+  await expect(selectionMenu(page).getByRole('button')).toHaveCount(6)
+  await expect(tool(page, '굵게')).toHaveAttribute('aria-pressed', 'false')
   await tool(page, '굵게').click()
   expect(await docOf(body(page))).toBe('x **abc** y')
   await expect(body(page)).toBeFocused()
-  const names = await page.getByRole('group', { name: '서식' }).getByRole('button').allInnerTexts()
-  expect(names).toEqual(['제목 1', '제목 2', '제목 3', '굵게', '기울임', '인라인 코드', '코드 블록', '목록', '번호 목록', '할 일', '인용', '링크', '표'])
-  await tool(page, '제목 1').focus()
-  await page.keyboard.press('Tab')
-  await expect(tool(page, '제목 2')).toBeFocused()
+  await expect(tool(page, '굵게')).toHaveAttribute('aria-pressed', 'true')
+  // 줄 종류: 지금은 「텍스트」, 「제목 2」를 고르면 줄 앞에 ## 가 붙는다
+  const lineButton = selectionMenu(page).getByRole('button', { name: /^텍스트/ })
+  await lineButton.click()
+  await expect(selectionMenu(page).getByRole('menuitemradio', { name: /텍스트/ })).toHaveAttribute('aria-checked', 'true')
+  await selectionMenu(page).getByRole('menuitemradio', { name: /^제목 2/ }).click()
+  expect(await docOf(body(page))).toBe('## x **abc** y')
+  // 제목에서 글머리 목록으로 바꾸면 ## 를 떼고 - 를 붙인다
+  await selectText(body(page), 'x')
+  await selectionMenu(page).getByRole('button', { name: /^제목 2/ }).click()
+  await selectionMenu(page).getByRole('menuitemradio', { name: /^글머리 목록/ }).click()
+  expect(await docOf(body(page))).toBe('- x **abc** y')
 })
 
 test('AC-1·AC-4 점검 6 글자 서식 단축키', async ({ page }) => {
@@ -222,9 +235,12 @@ test('AC-6 점검 9 Tab은 들여쓰고 Shift+Tab은 내어쓰며, Esc 다음 Ta
   expect(await docOf(body(page))).toBe('  - 하위')
   await page.keyboard.press('Shift+Tab')
   expect(await docOf(body(page))).toBe('- 하위')
+  // 새 노트 화면은 편집 칸 뒤에 포커스 받을 곳이 없다(MEG-322: 저장·취소가 위쪽 막대로 감). 헤드리스 Firefox는 문서 끝에서 Tab을
+  // 눌러도 포커스를 그대로 두므로, 앞 칸으로 나가는 Shift+Tab으로 Esc 다음 탭 이동이 편집기 밖으로 나가는지 본다.
   await page.keyboard.press('Escape')
-  await page.keyboard.press('Tab')
+  await page.keyboard.press('Shift+Tab')
   await expect(body(page)).not.toBeFocused()
+  await expect(page.getByRole('button', { name: '학습자 화면으로 보기' }).first()).toBeFocused()
   expect(await docOf(body(page))).toBe('- 하위')
   await expect(page.getByText('Esc를 누른 뒤 Tab을 누르면 편집기에서 나가요.', { exact: false })).toBeVisible()
 })
@@ -340,7 +356,8 @@ test('AC-1 사전 설명에도 같은 편집기가 있고 학습자 화면 패�
   await goInApp(page, '/admin/glossary/new')
   const description = editor(page, '설명')
   await expect(description).toBeVisible()
-  await expect(page.getByRole('group', { name: '서식' }).getByRole('button')).toHaveCount(13)
+  // 서식 버튼 줄은 사전 설명에도 없다(MEG-322)
+  await expect(page.getByRole('group', { name: '서식' })).toHaveCount(0)
   await setDoc(description, 'abc')
   await selectText(description, 'abc')
   await page.keyboard.press(`${MOD}+b`)
@@ -352,11 +369,14 @@ test('AC-1 사전 설명에도 같은 편집기가 있고 학습자 화면 패�
   await expect(panel.locator('[data-note-body]')).toHaveCount(0)
 })
 
-test('AC-7 375px에서는 서식 버튼을 옆으로 넘기고, 학습자 화면 버튼은 편집 칸 아래에 있다', async ({ page }) => {
+test('AC-7 375px에서는 학습자 화면 버튼이 편집 칸 아래에 있고, 고른 글자 서식 메뉴가 화면 안에 뜬다', async ({ page }) => {
   await openNewNote(page, 375)
-  const group = page.getByRole('group', { name: '서식' })
-  const overflow = await group.evaluate((el) => ({ wrap: getComputedStyle(el).flexWrap, scroll: el.scrollWidth > el.clientWidth }))
-  expect(overflow).toEqual({ wrap: 'nowrap', scroll: true })
+  await setDoc(body(page), '좁은 화면 글자')
+  await selectText(body(page), '화면')
+  const menuBox = (await selectionMenu(page).boundingBox())!
+  expect(menuBox.x).toBeGreaterThanOrEqual(0)
+  expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(375)
+  await setDoc(body(page), '')
   const toggle = page.getByRole('button', { name: '학습자 화면으로 보기' })
   await expect(toggle).toHaveCount(1)
   const editorBox = (await body(page).boundingBox())!
@@ -368,7 +388,7 @@ test('AC-7 375px에서는 서식 버튼을 옆으로 넘기고, 학습자 화면
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   expect(await docOf(body(page))).toBe('## ')
-  await expect(page.getByText('서식 버튼은 옆으로 넘겨 더 볼 수 있어요.', { exact: false })).toBeVisible()
+  await expect(page.getByText('줄 처음에 ## · - · [] 를 치거나', { exact: false })).toBeVisible()
 })
 
 test('코드 리뷰 반영: 둘째 줄 목록에서 Home은 기호 뒤로 가고, 들여쓴 목록 Backspace는 내어쓰며, `>글자`는 글자를 숨기지 않는다', async ({ page }) => {
@@ -384,4 +404,22 @@ test('코드 리뷰 반영: 둘째 줄 목록에서 Home은 기호 뒤로 가고
   expect(await docOf(body(page))).toBe('a\n- b')
   await setDoc(body(page), '>인용\n\n다음')
   await expect(lines(page).nth(0)).toContainText('인용')
+})
+
+test('MEG-322 리뷰 반영: 코드 블록에 닿는 선택에는 서식 메뉴가 뜨지 않고, 줄 종류 목록은 키보드로 고른다', async ({ page }) => {
+  await openNewNote(page)
+  await setDoc(body(page), '앞 글자\n\n```js\nconst a = 1\n```')
+  await selectText(body(page), 'const')
+  await expect(selectionMenu(page)).toHaveCount(0)
+  await selectText(body(page), '앞')
+  await expect(selectionMenu(page)).toBeVisible()
+  // 줄 종류 버튼을 키보드로 열면 지금 항목으로 포커스가 가고, 아래·Enter로 고른다
+  const lineButton = selectionMenu(page).getByRole('button', { name: /^텍스트/ })
+  await lineButton.focus()
+  await page.keyboard.press('Enter')
+  await expect(selectionMenu(page).getByRole('menuitemradio', { name: /^텍스트/ })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(selectionMenu(page).getByRole('menuitemradio', { name: /^제목 1/ })).toBeFocused()
+  await page.keyboard.press('Enter')
+  expect(await docOf(body(page))).toBe('# 앞 글자\n\n```js\nconst a = 1\n```')
 })

@@ -72,4 +72,6 @@ export async function typeText(page: Page, text: string) {
 }
 
 export const menu = (page: Page) => page.getByRole('listbox')
-export const tool = (page: Page, name: string) => page.getByRole('group', { name: '서식' }).getByRole('button', { name, exact: true })
+// 글자를 고르면 뜨는 서식 메뉴(MEG-322: 서식 버튼 줄 대신). 버튼 이름은 「굵게 (Ctrl+B)」처럼 단축키가 붙는다.
+export const selectionMenu = (page: Page) => page.getByRole('toolbar', { name: '고른 글자 서식' })
+export const tool = (page: Page, name: string) => selectionMenu(page).getByRole('button', { name: new RegExp(`^${name} \\(`) })

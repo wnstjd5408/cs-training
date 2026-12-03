@@ -59,3 +59,57 @@
   line-height: 18px;
   font-weight: 600;
 }
+
+/* 로그아웃 확인 창(MEG-322, 캔버스 F4-4c-logout-drafts-*). 노트 삭제 창과 같은 모양이다. */
+.dialog {
+  box-sizing: border-box;
+  width: min(480px, calc(100% - 32px));
+  padding: 0;
+  border: 1px solid var(--surface-300);
+  border-radius: var(--radius-md);
+  background: var(--surface-200);
+  color: var(--ink);
+}
+
+.dialog::backdrop {
+  background: color-mix(in srgb, var(--ink) 40%, transparent);
+}
+
+.dialogInner {
+  padding: var(--space-6);
+}
+
+.dialogTitle {
+  margin: 0 0 var(--space-3);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 700;
+}
+
+.dialogBody,
+.dialogHelp {
+  margin: 0 0 var(--space-3);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.dialogHelp {
+  margin-bottom: var(--space-4);
+  color: var(--ink-muted);
+}
+
+.dialogList {
+  max-height: 160px;
+  overflow-y: auto;
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-6);
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

@@ -12,10 +12,8 @@ export type CommandId =
   | 'h1' | 'h2' | 'h3' | 'bold' | 'italic' | 'code' | 'strike' | 'codeBlock' | 'bullet' | 'ordered' | 'todo' | 'quote' | 'link' | 'table' | 'hr'
 
 // 서식 버튼 줄의 순서와 이름. MEG-316 캔버스 Version 148 승인본(2026-12-01): v0.1의 12개에 「할 일」을 번호 목록 뒤에 더한다.
+// 제목 1·2·3은 버튼에서 뺐다(MEG-322, 2026-12-02 승인). 제목은 줄 처음 # · ## · ###과 / 메뉴로 넣는다.
 export const COMMANDS: ReadonlyArray<{ id: CommandId; label: string }> = [
-  { id: 'h1', label: '제목 1' },
-  { id: 'h2', label: '제목 2' },
-  { id: 'h3', label: '제목 3' },
   { id: 'bold', label: '굵게' },
   { id: 'italic', label: '기울임' },
   { id: 'code', label: '인라인 코드' },
@@ -454,4 +452,78 @@ export function codeBlockCommand(state: TextState, language: string): TextState 
     }
   }
   return blockCommand(state, 'codeBlock', language)
+}
+
+// ---- 글자를 고르면 뜨는 서식 메뉴(MEG-322, 2026-12-02 캔버스 Version 174 승인) ----
+
+export type LineType = 'text' | 'h1' | 'h2' | 'h3' | 'bullet' | 'ordered' | 'todo' | 'quote'
+
+// 메뉴의 줄 종류. 순서와 이름은 캔버스 F5-1b-v3-select-block-pc와 같다. key는 바로 치는 기호다.
+export const LINE_TYPES: ReadonlyArray<{ id: LineType; label: string; key: string }> = [
+  { id: 'text', label: '텍스트', key: '' },
+  { id: 'h1', label: '제목 1', key: '#' },
+  { id: 'h2', label: '제목 2', key: '##' },
+  { id: 'h3', label: '제목 3', key: '###' },
+  { id: 'bullet', label: '글머리 목록', key: '-' },
+  { id: 'ordered', label: '번호 목록', key: '1.' },
+  { id: 'todo', label: '할 일', key: '[]' },
+  { id: 'quote', label: '인용', key: '>' },
+]
+
+const HEADING_PREFIX = /^(#{1,6}) /
+
+function typeOfLine(line: string): LineType {
+  const heading = HEADING_PREFIX.exec(line)
+  if (heading) return heading[1].length === 1 ? 'h1' : heading[1].length === 2 ? 'h2' : 'h3'
+  if (LINE_PATTERN.quote.test(line)) return 'quote'
+  if (LINE_PATTERN.todo.test(line)) return 'todo'
+  if (LINE_PATTERN.bullet.test(line)) return 'bullet'
+  if (LINE_PATTERN.ordered.test(line)) return 'ordered'
+  return 'text'
+}
+
+// 선택이 시작하는 줄의 종류(메뉴에 「지금」으로 보인다)
+export function currentLineType(state: TextState): LineType {
+  const { from } = lineRange(state)
+  const lineEnd = state.value.indexOf('\n', from)
+  return typeOfLine(state.value.slice(from, lineEnd === -1 ? state.value.length : lineEnd))
+}
+
+// 고른 줄들의 종류를 정한다(켜고 끄기가 아니라 그 종류로 바꾼다). 「텍스트」는 줄 기호를 모두 뺀다.
+// 들여쓰기는 남기고, 번호 목록은 1부터 다시 센다. 빈 줄은 건드리지 않는다(빈 줄 하나뿐이면 그 줄에 넣는다).
+export function setLineType(state: TextState, type: LineType): TextState {
+  const { from, to } = lineRange(state)
+  const lines = state.value.slice(from, to).split('\n')
+  const skipBlank = lines.some((line) => line.trim() !== '')
+  let count = 0
+  const next = lines.map((line) => {
+    if (skipBlank && line.trim() === '') return line
+    let bare = line.replace(HEADING_PREFIX, '')
+    bare = strip(bare, LINE_PATTERN.quote)
+    bare = strip(strip(strip(bare, LINE_PATTERN.todo), LINE_PATTERN.bullet), LINE_PATTERN.ordered)
+    const indent = /^\s*/.exec(bare)![0]
+    const text = bare.slice(indent.length)
+    count += 1
+    if (type === 'text') return indent + text
+    if (type === 'h1' || type === 'h2' || type === 'h3') return '#'.repeat(Number(type[1])) + ' ' + text
+    const mark = type === 'bullet' ? '- ' : type === 'ordered' ? `${count}. ` : type === 'todo' ? '- [ ] ' : '> '
+    return indent + mark + text
+  })
+  const insert = next.join('\n')
+  const single = lines.length === 1
+  return replace(state, from, to, insert, single ? from + insert.length : from, from + insert.length)
+}
+
+// 고른 글자가 이미 그 서식 기호로 감싸여 있는지(메뉴 버튼의 눌린 모양). 기울임(*)은 굵게(**)와 헷갈리지 않게 본다.
+export function isWrapped(state: TextState, id: 'bold' | 'italic' | 'code' | 'strike'): boolean {
+  const mark = WRAP_MARK[id]!
+  const { value, start, end } = state
+  if (start === end) return false
+  const outside = value.slice(start - mark.length, start) === mark && value.slice(end, end + mark.length) === mark
+  const inside = end - start > mark.length * 2 && value.slice(start, start + mark.length) === mark && value.slice(end - mark.length, end) === mark
+  if (!outside && !inside) return false
+  if (id !== 'italic') return true
+  // `**굵게**`를 기울임으로 보지 않는다(별 세 개면 둘 다)
+  const before = outside ? value.slice(Math.max(0, start - 3), start) : value.slice(start, start + 3)
+  return !before.includes('**') || before === '***'
 }
