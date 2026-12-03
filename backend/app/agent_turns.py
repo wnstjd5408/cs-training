@@ -89,7 +89,9 @@ from app.ai_ledger import (
     agent_request_key,
     api_error_for,
     ledger_id_of,
+    model_id_for,
     run_ai_call,
+    validate_kind,
 )
 from app.auth import SessionUser, require_login
 from app.bedrock import AiCallError, AiConfigError, BedrockSettings, ensure_ready
@@ -669,7 +671,7 @@ def _execute(
             result=dict(NO_EVIDENCE_RESULT),
             ledger_id=outcome.ledger_id,
             paragraph_count=len(paragraphs),
-            model_id=job.settings.model_id,
+            model_id=model_id_for(job.settings, KIND_AGENT),
             prompt_version=PROMPT_VERSION,
             retrieval_version=retriever.version,
         ):
@@ -687,7 +689,7 @@ def _execute(
         sources=sources or None,
         ledger_id=outcome.ledger_id,
         paragraph_count=len(paragraphs),
-        model_id=job.settings.model_id,
+        model_id=model_id_for(job.settings, KIND_AGENT),
         prompt_version=PROMPT_VERSION,
         retrieval_version=retriever.version,
     ):
@@ -980,6 +982,8 @@ def prepare_turn(
         budget = runtime.load_budget()
         settings = runtime.load_settings()
         ensure_ready(settings, oidc_token)
+        # CS Agent 전용 모델·리전·단가 설정(MEG-313)이 맞는지도 선점 전에 본다.
+        validate_kind(settings, budget, KIND_AGENT)
     except (AiConfigError, AiCallError) as error:
         raise api_error_for(error) from None
 
@@ -1030,7 +1034,8 @@ def prepare_turn(
         limiter.check(AI_AGENT, f"user:{user.user_id}")
         # Q4 상한을 모두 채운 최대 예약액으로 남은 한도를 본다. 예약은 하지 않는다(spec E29 3단계).
         spec = CALL_SPECS[KIND_AGENT]
-        reserved = budget.cost(max_prompt_tokens(), spec.max_tokens)
+        # 단가는 kind별이다(CS Agent 전용 단가, MEG-313). 설정하지 않으면 기본 단가와 같다.
+        reserved = budget.for_kind(KIND_AGENT).cost(max_prompt_tokens(), spec.max_tokens)
         if not runtime.store.check_limit(
             user_id=user.user_id,
             kind=KIND_AGENT,
