@@ -415,7 +415,7 @@ CS Agent가 노트 문단을 의미로 찾을 때 쓰는 벡터 저장소다. �
 - DB 사용자와 시크릿: 환경마다 질의용 `nrag_reader_<env>`(SELECT만)와 동기화용 `nrag_writer_<env>`(SELECT·INSERT·DELETE)를 둔다. Data API는 시크릿으로 DB 사용자를 고르므로, 시크릿 ARN을 나눠 IAM에서 환경·용도별로 권한을 준다. Terraform은 빈 시크릿만 만들고 값은 사람이 `nrag-db/set-password.ps1`로 넣는다. 그래서 상태 파일에 비밀번호가 남지 않는다. 마스터 비밀번호는 RDS가 관리하는 시크릿에 있고 스키마 적용에만 쓴다.
 - 비밀번호 암호화: Data API는 scram-sha-256으로 저장된 비밀번호만 받는다. 클러스터 파라미터 그룹이 `password_encryption`을 `scram-sha-256`으로 고정한다.
 - 백업과 삭제 보호: 백업 1일, 삭제 보호 켬, 마지막 스냅숏 없음(A9). 벡터는 Supabase 노트에서 다시 만드는 사본이다.
-- 경보: `ServerlessDatabaseCapacity` 최댓값이 1 ACU를 넘는 상태가 30분(5분 × 6) 이어지면 SNS로 메일을 보낸다. 내려오면 OK 메일도 온다.
+- 경보: `ServerlessDatabaseCapacity` 최댓값이 1 ACU를 넘는 상태가 30분(5분 × 6) 이어지면 SNS로 메일을 보낸다. 내려오면 OK 메일도 온다. 경보를 만든 직후 첫 평가에서도 OK 알림이 한 번 나가는데, 보통 구독 확인 전이라 메일로 오지 않는다.
 
 **비용 (서울, 2026-12 기준 추정)**
 
@@ -440,7 +440,7 @@ Infra CD는 이 폴더를 실행하지 않는다. AI는 `plan`·`apply`·스키�
    terraform init "-backend-config=../backend.hcl"
    terraform plan "-out=plan.tfplan"
    ```
-   `Plan: 17 to add, 0 to change, 0 to destroy.`가 나와야 한다(VPC 1, 기본 보안 그룹 1, 서브넷 2, DB 서브넷 그룹 1, 보안 그룹 1, 파라미터 그룹 1, 클러스터 1, 인스턴스 1, 시크릿 4, SNS 토픽 1, 구독 1, 경보 1). 개수가 다르면 적용하지 말고 PR에 알린다.
+   `Plan: 16 to add, 0 to change, 0 to destroy.`가 나와야 한다(VPC 1, 기본 보안 그룹 1, 서브넷 2, DB 서브넷 그룹 1, 보안 그룹 1, 파라미터 그룹 1, 클러스터 1, 인스턴스 1, 시크릿 4, SNS 토픽 1, 구독 1, 경보 1). 개수가 다르면 적용하지 말고 PR에 알린다.
 2. 적용한다. 클러스터와 인스턴스를 만드는 데 10~15분 걸린다. **이 시점부터 과금된다.**
    ```powershell
    terraform apply plan.tfplan
@@ -452,14 +452,22 @@ Infra CD는 이 폴더를 실행하지 않는다. AI는 `plan`·`apply`·스키�
    aws sns list-subscriptions-by-topic --region ap-northeast-2 --topic-arn (terraform output -raw alerts_topic_arn) --query "Subscriptions[].SubscriptionArn" --output text
    ```
    `PendingConfirmation`이 아니라 ARN이 나와야 한다.
-4. 아래 "스키마 적용"을 한다.
+4. RDS가 만든 마스터 시크릿(`rds!cluster-…`)은 Terraform 밖에서 생겨 `default_tags`가 붙지 않을 수 있다. Owner 태그가 없으면 직접 단다. 이 시크릿은 클러스터를 지울 때 함께 지워진다.
+   ```powershell
+   $m = terraform output -raw master_secret_arn
+   aws secretsmanager describe-secret --region ap-northeast-2 --secret-id $m --query "Tags[?Key=='Owner']"
+   aws secretsmanager tag-resource --region ap-northeast-2 --secret-id $m --tags Key=Owner,Value=<owner>   # 위 결과가 빈 목록일 때만
+   ```
+5. 아래 "스키마 적용"을 한다.
 
 **스키마 적용 (사람, `nrag-db/`)**
 
 PowerShell 7.3 이상에서 실행한다. SQL 파일은 `apply.ps1`이 문장마다 Data API로 보낸다. 먼저 `-DryRun`으로 보낼 문장을 확인할 수 있다. ARN에는 계정 ID가 있으므로 출력을 이슈나 PR에 옮기지 않는다.
 
+위 적용 순서에 이어 `infra\nrag-aurora`에서 시작한다.
+
 ```powershell
-cd infra\nrag-db
+cd ..\nrag-db
 $cluster = terraform -chdir=..\nrag-aurora output -raw cluster_arn
 $master  = terraform -chdir=..\nrag-aurora output -raw master_secret_arn
 $secrets = terraform -chdir=..\nrag-aurora output -json db_user_secret_arns | ConvertFrom-Json
@@ -479,7 +487,7 @@ foreach ($e in 'stg', 'prd') { foreach ($k in 'reader', 'writer') {
 foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -Database "nrag_$e" @common }
 ```
 
-`set-password.ps1`은 비밀번호를 화면이나 파일에 쓰지 않는다. 다만 aws CLI 인수로 넘기므로 실행하는 동안 이 PC의 프로세스 목록에서 보일 수 있다. 공용 PC에서는 실행하지 않는다. 비밀번호를 바꿀 때도 같은 명령을 다시 실행한다.
+`set-password.ps1`은 비밀번호를 화면이나 파일에 쓰지 않는다. 다만 aws CLI 인수로 넘기므로 실행하는 동안 이 PC의 프로세스 목록에서 보일 수 있다. 공용 PC에서는 실행하지 않는다. AWS CLI v2 설치본(`aws.exe`)이 필요하다. 비밀번호를 바꿀 때도 같은 명령을 다시 실행한다. 바꾸는 동안 잠깐 DB 비밀번호와 시크릿이 어긋나므로 앱·동기화가 쉬는 시간에 바꾼다.
 
 `90_verify.sql` 기대값 (`stg`·`prd` 각각):
 
@@ -488,7 +496,7 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
 | 1) pgvector 버전 | `0.8.1` |
 | 2) 열 목록 | 8개: `note_id`, `chunk_index`, `revision`, `text_hash`, `chunk_rule`, `model_id`, `embedding`, `updated_at`. 원문·제목·절 이름 열이 없다 |
 | 3) 표 권한 | reader는 `SELECT`만 true. writer는 `SELECT`·`INSERT`·`DELETE`만 true. 둘 다 `UPDATE`·`TRUNCATE`는 false |
-| 4) DB 접속 권한 | `nrag_<kind>_stg`는 `nrag_stg`만, `nrag_<kind>_prd`는 `nrag_prd`만 true |
+| 4) DB 접속 권한 | `nrag_<kind>_stg`는 `nrag_stg`만, `nrag_<kind>_prd`는 `nrag_prd`만 true. 데이터가 없는 `postgres` DB에는 PostgreSQL 기본값대로 모든 사용자가 접속할 수 있다. RDS 관리 계정도 쓰는 DB라서 권한을 걷지 않는다 |
 | 5) 행 수 | `0`(동기화 전) |
 
 다르면 동기화를 시작하지 말고 PR이나 MEG-306에 어느 항목이 다른지 남긴다. 값 자체에는 비공개 정보가 없다.
@@ -499,11 +507,13 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
 
 - Data API가 `CREATE DATABASE`(트랜잭션 밖 실행)를 받는지. 실패하면 이 단계만 다른 방법을 정한다.
 - Data API가 RDS 관리형 마스터 시크릿을 그대로 받는지.
-- `ALTER ROLE … PASSWORD` 문장이 CloudTrail 데이터 이벤트나 PostgreSQL 로그에 남는지. 이 클러스터는 로그를 CloudWatch로 보내지 않고, 이 계정의 트레일은 관리 이벤트만 기록한다.
+- `ALTER ROLE … PASSWORD` 문장이 CloudTrail 데이터 이벤트나 PostgreSQL 로그에 남는지. 이 클러스터는 로그를 CloudWatch로 보내지 않고, 이 계정의 트레일은 관리 이벤트만 기록한다. 다만 `ALTER ROLE`이 실패하면 PostgreSQL은 기본 설정에서 실패한 문장을 비밀번호째 오류 로그(RDS 콘솔의 로그)에 남긴다. `set-password.ps1`은 가장 흔한 원인(사용자 없음)을 먼저 확인해 막는다. `set-password.ps1`의 1단계가 실패했으면 원인을 고친 뒤 다시 실행해 비밀번호를 바꾸고, 그 로그는 이슈나 PR에 옮기지 않는다.
 
 **정리 (사람)**
 
 삭제 보호가 켜져 있어 바로 `destroy`할 수 없다. 동기화 작업과 앱의 Aurora 경로를 먼저 끈다.
+
+저장소 루트에서 시작한다.
 
 ```powershell
 cd infra\nrag-aurora
@@ -512,7 +522,7 @@ aws rds modify-db-cluster --region ap-northeast-2 --db-cluster-identifier "$o-nr
 terraform destroy
 ```
 
-첫 명령은 `false`를 출력해야 한다. `destroy`는 마지막 줄이 `Destroy complete! Resources: 17 destroyed.`여야 하고 10분 넘게 걸릴 수 있다. 마지막 스냅숏은 만들지 않고 자동 백업도 함께 지워진다.
+첫 명령은 `false`를 출력해야 한다. `destroy`는 마지막 줄이 `Destroy complete! Resources: 16 destroyed.`여야 하고 10분 넘게 걸릴 수 있다. 마지막 스냅숏은 만들지 않고 자동 백업도 함께 지워진다.
 
 시크릿은 7일 복구 기간 뒤에 지워진다. 그동안 같은 이름으로 다시 만들 수 없다. 바로 다시 만들어야 하면 `aws secretsmanager delete-secret --force-delete-without-recovery --secret-id <이름>`으로 지운다.
 
@@ -559,7 +569,7 @@ terraform destroy
    terraform destroy
    cd ..
    ```
-   마지막 줄이 `Destroy complete! Resources: 17 destroyed.`여야 한다.
+   마지막 줄이 `Destroy complete! Resources: 16 destroyed.`여야 한다.
 8. **CD 역할을 지운다.** GitHub Environment 비밀값과 워크플로는 저장소에서 따로 지운다. 이 폴더는 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다.
    ```powershell
    cd github-oidc

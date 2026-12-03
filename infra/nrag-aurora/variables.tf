@@ -6,8 +6,8 @@ variable "owner" {
   type        = string
 
   validation {
-    condition     = can(regex("^[a-z0-9][a-z0-9-]*$", var.owner))
-    error_message = "owner는 소문자·숫자·하이픈만 쓴다."
+    condition     = can(regex("^[a-z][a-z0-9-]*$", var.owner))
+    error_message = "owner는 소문자로 시작하고 소문자·숫자·하이픈만 쓴다(RDS 식별자는 글자로 시작해야 한다)."
   }
 }
 
@@ -95,7 +95,7 @@ variable "environments" {
   default     = ["stg", "prd"]
 
   validation {
-    condition     = alltrue([for e in var.environments : can(regex("^[a-z]{2,8}$", e))])
-    error_message = "환경 이름은 소문자 2~8자다. DB 이름(nrag_<env>)과 DB 사용자 이름에 그대로 들어간다."
+    condition     = length(var.environments) > 0 && alltrue([for e in var.environments : contains(["stg", "prd"], e)])
+    error_message = "환경은 stg·prd만 쓴다. infra/nrag-db/의 스크립트와 90_verify.sql이 이 두 이름만 다룬다. 늘리려면 그쪽도 함께 고친다."
   }
 }

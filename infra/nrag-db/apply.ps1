@@ -5,6 +5,8 @@
 
 .DESCRIPTION
   - 줄 전체가 주석(--)인 줄을 빼고, 줄 끝의 세미콜론으로 문장을 나눈다. 문장 안에 세미콜론이나 줄 끝 주석을 쓰지 않는다.
+  - 연속 공백을 한 칸으로 줄인다. 문자열 리터럴 안의 공백도 줄어드니 공백이 의미 있는 리터럴을 쓰지 않는다.
+  - -Environment를 주면 -Database는 postgres 또는 nrag_<env>만 받는다.
   - {{env}}를 -Environment 값으로 바꾼다. 파일에 {{env}}가 있는데 -Environment가 없으면 실행하지 않는다.
   - 문장마다 따로 보낸다(트랜잭션 없이 자동 커밋). 실패하면 그 자리에서 멈춘다. 앞 문장은 이미 적용됐다.
   - SQL은 임시 JSON 파일(--cli-input-json)로 넘겨 따옴표·$ 해석 문제를 피한다. 이 파일들에는 비밀값이 없다.
@@ -31,6 +33,10 @@ $text = Get-Content -LiteralPath $path -Raw -Encoding utf8
 if ($text.Contains('{{env}}')) {
   if (-not $Environment) { throw "$File 에 {{env}}가 있다. -Environment stg 또는 -Environment prd를 준다." }
   $text = $text.Replace('{{env}}', $Environment)
+}
+# 다른 환경 DB에 이 환경 사용자 권한을 주는 실수를 막는다(A2). postgres는 00·01 파일용이다.
+if ($Environment -and $Database -notin @('postgres', "nrag_$Environment")) {
+  throw "-Environment $Environment 이면 -Database는 postgres 또는 nrag_$Environment 이다(받은 값: $Database)."
 }
 
 $lines = $text -split "`r?`n" | Where-Object { $_.Trim() -notmatch '^--' }
