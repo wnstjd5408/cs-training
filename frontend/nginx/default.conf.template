@@ -2,9 +2,13 @@
 # - /api/*, /health → 백엔드(경로 그대로)
 # - 그 밖 → 정적 파일, 없으면 index.html(화면의 깊은 경로)
 # ${API_UPSTREAM}만 시작할 때 환경변수로 채운다. nginx 변수($host 등)는 그대로 남는다.
+# 접근 로그에는 전체 주소·IP·Referer·User-Agent를 남기지 않는다. 백엔드도 경로 틀만 남긴다(backend/app/middleware.py).
+log_format cs_safe 'request_id=r-$request_id method=$request_method status=$status s=$request_time';
+
 server {
     listen 8080;
     server_tokens off;
+    access_log /dev/stdout cs_safe;
     root /usr/share/nginx/html;
 
     # 사전 이미지 올리기 상한(4 MiB, backend/app/images.py)과 multipart 머리를 담는다.
@@ -16,22 +20,37 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $http_host;
         proxy_set_header Connection "";
+        # 같은 내부망의 백엔드다. 연결이 안 되면 60초(기본)까지 기다리지 않고 바로 503 형식으로 돌려준다.
+        proxy_connect_timeout 5s;
         # CS Agent 질문(E29)은 SSE다. 백엔드가 X-Accel-Buffering: no를 보내 버퍼링을 끈다.
         proxy_read_timeout 300s;
         # 상한을 넘은 요청은 nginx가 막으므로, 화면이 기대하는 API 오류 형식(backend/app/errors.py)으로 돌려준다.
         error_page 413 = @api_payload_too_large;
+        # 백엔드에 닿지 못한 경우(nginx가 만든 502·504)도 API 오류 형식으로 준다. 백엔드가 직접 보낸 오류는 그대로 지나간다.
+        error_page 502 503 504 = @api_unavailable;
     }
 
+    # nginx가 만든 API 오류는 백엔드와 같은 본문·X-Request-Id·Cache-Control을 쓴다(backend/app/errors.py, middleware.py).
     location @api_payload_too_large {
         default_type application/json;
         add_header Cache-Control "private, no-store" always;
+        add_header X-Request-Id "r-$request_id" always;
         return 413 '{"error":{"code":"payload_too_large","message":"Request is too large","request_id":"r-$request_id"}}';
+    }
+
+    location @api_unavailable {
+        default_type application/json;
+        add_header Cache-Control "private, no-store" always;
+        add_header X-Request-Id "r-$request_id" always;
+        return 503 '{"error":{"code":"service_unavailable","message":"Service temporarily unavailable; retry later","request_id":"r-$request_id"}}';
     }
 
     # 정확히 /api도 nginx가 /api/로 리다이렉트하지 않고 백엔드에 넘긴다(API 응답 헤더 규칙 유지).
     location = /api {
         proxy_pass ${API_UPSTREAM};
         proxy_set_header Host $http_host;
+        proxy_connect_timeout 5s;
+        error_page 502 503 504 = @api_unavailable;
     }
 
     location = /health {

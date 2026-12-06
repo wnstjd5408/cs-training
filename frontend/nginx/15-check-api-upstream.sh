@@ -5,6 +5,11 @@
 set -eu
 # https는 받지 않는다. nginx는 기본으로 업스트림 인증서를 검증하지 않아, 검증 설정 없이 https를 쓰면
 # 로그인 정보와 세션 쿠키를 확인되지 않은 상대에게 보낼 수 있다. 검증을 붙일 때 함께 연다(MEG-302).
+# 여러 줄 값은 grep이 한 줄만 맞아도 통과하므로 먼저 막는다.
+case "${API_UPSTREAM:-}" in
+  *'
+'*) echo "API_UPSTREAM must be a single line" >&2; exit 1 ;;
+esac
 case "${API_UPSTREAM:-}" in
   http://*) ;;
   *) echo "API_UPSTREAM must start with http:// (https upstream is not supported yet)" >&2; exit 1 ;;
