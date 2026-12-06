@@ -9,7 +9,10 @@ case "${API_UPSTREAM:-}" in
   http://*) ;;
   *) echo "API_UPSTREAM must start with http:// (https upstream is not supported yet)" >&2; exit 1 ;;
 esac
-rest="${API_UPSTREAM#*://}"
-case "$rest" in
-  ""|*/*|*\?*|*#*) echo "API_UPSTREAM must be scheme://host[:port] without a path or trailing slash" >&2; exit 1 ;;
-esac
+# 나머지는 host[:port]만 허용한다. 경로·끝 슬래시·쿼리와 함께 user:password@도 여기서 막는다.
+# 오류 메시지에 값을 넣지 않는다(잘못 넣은 비밀번호가 로그에 남지 않게 한다).
+hostport="${API_UPSTREAM#http://}"
+if ! printf '%s' "$hostport" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$'; then
+  echo "API_UPSTREAM must be http://host[:port] without credentials, a path or a trailing slash" >&2
+  exit 1
+fi
