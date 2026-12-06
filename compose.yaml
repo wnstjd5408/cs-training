@@ -1,8 +1,12 @@
+# 로컬 앱 실행(MEG-174)과 운영 이미지 로컬 검증(MEG-331). 배포 구성이 아니다.
+# 기본 서비스(backend·frontend)는 Dockerfile의 dev 단계를 쓴다.
+# prod 프로필(backend-prod·frontend-prod)은 같은 Dockerfile의 prod 단계를 127.0.0.1:8080에 띄운다.
+# 직접 부르지 않고 backend 폴더에서 `uv run python -m scripts.local_compose up|prod|down|stop`으로 쓴다.
 services:
   backend:
     build:
       context: ./backend
-      dockerfile: Dockerfile.local
+      target: dev
     env_file: ./.local-backend/compose-backend.env
     networks: [default, supabase]
     healthcheck:
@@ -13,7 +17,7 @@ services:
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile.dev
+      target: dev
     environment:
       VITE_API_MOCK: 'false'
       LOCAL_API_TARGET: http://backend:8000
@@ -23,6 +27,37 @@ services:
         condition: service_healthy
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:5173/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  backend-prod:
+    profiles: [prod]
+    build:
+      context: ./backend
+      target: prod
+    env_file: ./.local-backend/compose-backend.env
+    environment:
+      # 운영 이미지 검증 화면의 출처다. Origin 검사와 CORS가 이 값만 받는다.
+      ALLOWED_ORIGINS: http://localhost:8080
+    networks: [default, supabase]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  frontend-prod:
+    profiles: [prod]
+    build:
+      context: ./frontend
+      target: prod
+    environment:
+      API_UPSTREAM: http://backend-prod:8000
+    ports: ['127.0.0.1:8080:8080']
+    depends_on:
+      backend-prod:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8080/api/health']
       interval: 5s
       timeout: 3s
       retries: 12
