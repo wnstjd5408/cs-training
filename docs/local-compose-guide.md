@@ -59,9 +59,9 @@ backend 폴더에서 실행한다.
 uv run python -m scripts.local_compose prod
 ```
 
-http://localhost:8080/login 에서 dev와 같은 합성 계정으로 로그인한다. 운영 이미지 백엔드는 출처 `http://localhost:8080`만 받는다. `down`과 `stop`은 운영 이미지도 함께 내린다.
+http://localhost:8080/login 에서 dev와 같은 합성 계정으로 로그인한다. localhost 쿠키는 포트를 가리지 않아 dev(5173)와 prod(8080)가 세션을 공유하고, 한쪽 로그인이 다른 쪽 세션을 바꾼다. prod 확인은 별도 브라우저 프로필(또는 시크릿 창)에서 하고, `/api/me`를 보기 전에 prod 로그인 요청이 성공했는지 먼저 본다. 운영 이미지 백엔드는 출처 `http://localhost:8080`만 받는다. `down`과 `stop`은 운영 이미지도 함께 내린다.
 
-프런트 운영 이미지는 `API_UPSTREAM`을 `scheme://host[:port]` 형식으로만 받는다. 끝에 `/`나 경로가 있으면 nginx가 `/api/` 접두어를 잘라 내므로 컨테이너가 시작하지 않는다. nginx는 시작할 때 백엔드 주소를 한 번 찾으므로, Compose는 백엔드가 새로 만들어지면 프런트도 다시 시작한다.
+프런트 운영 이미지는 `API_UPSTREAM`을 `http://host[:port]` 형식으로만 받는다. https 업스트림은 인증서 검증을 붙이기 전까지 받지 않는다. 끝에 `/`나 경로가 있으면 nginx가 `/api/` 접두어를 잘라 내므로 컨테이너가 시작하지 않는다. nginx는 시작할 때 백엔드 주소를 한 번 찾으므로, Compose는 백엔드가 새로 만들어지면 프런트도 다시 시작한다.
 
 - 비밀값은 이미지에 없다. 백엔드는 실행할 때 환경변수로 받고(`.local-backend/compose-backend.env`), 프런트의 `VITE_*`는 빌드 인자로 받아 브라우저에 그대로 노출된다. 비밀값을 `VITE_*`에 넣지 않는다.
 - 프런트 플래그(`VITE_CS_AGENT_DISABLED`·`VITE_CS_AGENT_WIKI_ENABLED`·`VITE_GUIDES_ENABLED`)는 빌드 인자다. 값을 바꾸면 이미지를 다시 빌드한다.
