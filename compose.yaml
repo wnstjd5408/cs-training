@@ -56,6 +56,8 @@ services:
     depends_on:
       backend-prod:
         condition: service_healthy
+        # nginx는 시작할 때 백엔드 주소를 한 번만 찾는다. 백엔드가 새로 만들어지면 프런트도 다시 시작해 새 주소를 쓴다.
+        restart: true
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8080/api/health']
       interval: 5s

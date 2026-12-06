@@ -61,6 +61,8 @@ uv run python -m scripts.local_compose prod
 
 http://localhost:8080/login 에서 dev와 같은 합성 계정으로 로그인한다. 운영 이미지 백엔드는 출처 `http://localhost:8080`만 받는다. `down`과 `stop`은 운영 이미지도 함께 내린다.
 
+프런트 운영 이미지는 `API_UPSTREAM`을 `scheme://host[:port]` 형식으로만 받는다. 끝에 `/`나 경로가 있으면 nginx가 `/api/` 접두어를 잘라 내므로 컨테이너가 시작하지 않는다. nginx는 시작할 때 백엔드 주소를 한 번 찾으므로, Compose는 백엔드가 새로 만들어지면 프런트도 다시 시작한다.
+
 - 비밀값은 이미지에 없다. 백엔드는 실행할 때 환경변수로 받고(`.local-backend/compose-backend.env`), 프런트의 `VITE_*`는 빌드 인자로 받아 브라우저에 그대로 노출된다. 비밀값을 `VITE_*`에 넣지 않는다.
 - 프런트 플래그(`VITE_CS_AGENT_DISABLED`·`VITE_CS_AGENT_WIKI_ENABLED`·`VITE_GUIDES_ENABLED`)는 빌드 인자다. 값을 바꾸면 이미지를 다시 빌드한다.
 - Vercel 밖이라 생기는 차이: Bedrock 인증이 Vercel OIDC에 묶여 있어 AI 호출은 이 이미지만으로 확인하지 못한다. 백엔드는 nginx 뒤에 있어 요청 제한이 모든 사용자를 nginx 주소 하나로 센다. 실제 배포 전에 MEG-302에서 처리한다.

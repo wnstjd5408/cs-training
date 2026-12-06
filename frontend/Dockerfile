@@ -27,6 +27,8 @@ FROM nginxinc/nginx-unprivileged:stable-alpine AS prod
 # 이미지 기본 설정 대신 templates의 설정을 쓴다. 시작할 때 API_UPSTREAM 값을 채워 conf.d에 쓴다.
 RUN rm -f /etc/nginx/conf.d/default.conf
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+# API_UPSTREAM 형식 검사. 템플릿 치환(20-envsubst) 전에 실행되고, 실패하면 컨테이너가 시작하지 않는다.
+COPY --chmod=0755 nginx/15-check-api-upstream.sh /docker-entrypoint.d/15-check-api-upstream.sh
 COPY --from=build /app/dist /usr/share/nginx/html
 ENV API_UPSTREAM=http://backend:8000
 EXPOSE 8080
