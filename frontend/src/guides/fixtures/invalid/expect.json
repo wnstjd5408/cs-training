@@ -33,5 +33,10 @@
     "paths": [
       "map.nodes_mobile"
     ]
+  },
+  "note-id-left.json": {
+    "paths": [
+      "note_id"
+    ]
   }
 }

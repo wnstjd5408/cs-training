@@ -9,6 +9,8 @@ import { AccountMenu } from '../account/AccountMenu.tsx'
 import { LOGIN_PROMPT_MESSAGES } from '../loginPrompt/messages.ts'
 import { useLoginPrompt } from '../loginPrompt/useLoginPrompt.ts'
 import { noteReadPath, operatorPaths, userPaths } from '../routes/paths.ts'
+import { GuideList } from '../guides/GuideList.tsx'
+import { GUIDES_ENABLED } from '../guides/catalog.ts'
 import styles from './NoteListPage.module.css'
 
 type Result = { query: string; data: NoteListResponse } | { query: string; error: string }
@@ -66,6 +68,8 @@ function NoteList() {
         : <AccountMenu />}
     </>} />
     <main className={styles.main}>
+      {/* 단계별 지도 가이드 영역(MEG-318, PRD v0.6). 과목 칩과 관계없이 목록 맨 위에 둔다. 플래그가 꺼지거나 공개한 가이드가 없으면 그리지 않는다. */}
+      {GUIDES_ENABLED ? <GuideList contentReady={current !== null} /> : null}
       <h1 className={styles.heading}>과목</h1>
       <div className={styles.toolbar}>
         <div className={styles.filters} role="group" aria-label="과목 선택">

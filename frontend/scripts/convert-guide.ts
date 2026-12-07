@@ -1,7 +1,7 @@
 // 내용 초안 생성기(비공개 Artifact용 build.mjs)의 레슨 객체를 가이드 파일 형식으로 바꾼다 (MEG-286).
 //
 //   node scripts/convert-guide.ts <레슨 모듈.mjs> <내보낸 이름> --slug <slug>
-//        [--figures <FIGS를 내보내는 모듈.mjs>] [--term-key <사전 용어>] [--note-id <노트 id>] [--out <파일>]
+//        [--figures <FIGS를 내보내는 모듈.mjs>] [--term-key <사전 용어>] [--out <파일>]
 //
 // 결과의 review는 null이다. 사람이 기술 검수를 마친 뒤 review를 채워야 공개 목록에 올릴 수 있다.
 // 검수 전 초안은 공개 저장소에 올리지 않는다(--out으로 src/guides 안을 주면 거절한다).
@@ -32,7 +32,7 @@ function parseArgs(argv: string[]) {
     opts[key.slice(2)] = value
   }
   if (!modulePath || !exportName || !opts.slug) {
-    throw new Error('사용법: node scripts/convert-guide.ts <레슨 모듈.mjs> <내보낸 이름> --slug <slug> [--figures <모듈>] [--term-key <용어>] [--note-id <id>] [--out <파일>]')
+    throw new Error('사용법: node scripts/convert-guide.ts <레슨 모듈.mjs> <내보낸 이름> --slug <slug> [--figures <모듈>] [--term-key <용어>] [--out <파일>]')
   }
   return { modulePath, exportName, opts }
 }
@@ -141,7 +141,6 @@ async function main() {
     scene: lesson.scene as string,
     note: lesson.note as string,
     term_key: opts['term-key'] ?? null,
-    note_id: opts['note-id'] ?? null,
     revision: 1,
     review: null,
     end_text: lesson.endText as string | undefined,

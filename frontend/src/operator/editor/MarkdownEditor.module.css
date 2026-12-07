@@ -12,61 +12,37 @@
   font-weight: 500;
 }
 
-.bar {
+/* 이름 줄: 왼쪽 이름, 오른쪽 「학습자 화면으로 보기」(넓은 화면). 서식 버튼 줄은 없다(MEG-322, 캔버스 Version 174). */
+.labelRow {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-1);
 }
 
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
+.labelRow .label {
+  margin-bottom: 0;
 }
 
-/* 터치 대상 44px 이상 */
-.tool {
+/* 「학습자 화면으로 보기」: 작은 텍스트 버튼(PRD v0.3 D1). 문구는 늘 같고, 열리면 굵은 밑줄로 보인다. 누르는 영역은 44px */
+.toggle {
   min-height: 44px;
-  min-width: 44px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-100);
+  padding: 0 var(--space-2);
+  border: 0;
+  background: transparent;
   color: var(--ink);
-  /* font 묶음 속성이 굵기를 덮지 않게 굵기를 뒤에 둔다(캔버스 .tool: 13px/18px, 600) */
   font: inherit;
   font-size: 13px;
   line-height: 18px;
   font-weight: 600;
-  cursor: pointer;
-}
-
-.tool[aria-disabled='true'] {
-  color: var(--ink-muted);
-  cursor: not-allowed;
-}
-
-/* 「학습자 화면으로 보기」: 문구는 늘 같고, 열리면 채운 모양이다 */
-.toggle {
-  min-height: 44px;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--ink);
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 
 .toggle[aria-expanded='true'] {
-  background: var(--ink);
-  color: var(--surface-100);
+  text-decoration-thickness: 2px;
 }
 
 .panes {
@@ -208,23 +184,12 @@
   cursor: pointer;
 }
 
-/* 좁은 화면(768px 미만): 서식 버튼은 옆으로 넘겨 보고, 학습자 화면 버튼과 패널은 편집 칸 아래에 둔다 */
+/* 좁은 화면(768px 미만): 학습자 화면 버튼과 패널은 편집 칸 아래에 둔다 */
 .onlyNarrow {
   display: none;
 }
 
 @media (max-width: 767px) {
-  .toolbar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: var(--space-1);
-  }
-
-  .tool {
-    flex: 0 0 auto;
-    padding: 0 var(--space-2);
-  }
-
   .onlyWide {
     display: none;
   }
@@ -235,7 +200,7 @@
 
   .toggle.onlyNarrow {
     display: block;
-    width: 100%;
+    align-self: flex-start;
   }
 
   .panel {
@@ -256,20 +221,7 @@
   }
 }
 
-/* 코드 블록 언어 목록(MEG-315, 캔버스 Version 153 F5-1b-code-lang-*). 모양은 승인된 / 메뉴(MEG-225 v0.2 live-slash)를 따른다. */
-.toolbarWrap {
-  position: relative;
-  /* 좁은 화면에서 서식 버튼 줄이 옆으로 넘어가게(폭이 버튼 전체로 늘지 않게) 줄 폭을 넘지 않는다 */
-  min-width: 0;
-  max-width: 100%;
-}
-
-/* 열린 「코드 블록」 버튼. 테두리 두께를 바꾸지 않고 안쪽 그림자로 굵게 보여 버튼 크기가 그대로다. */
-.tool[aria-expanded='true'] {
-  border-color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--ink);
-  background: var(--surface-300);
-}
+/* 코드 블록 언어 목록(MEG-315, 캔버스 Version 153 F5-1b-code-lang-*). MEG-322부터 코드 블록의 언어 칩이나 / 메뉴로 연다. */
 
 .langPop {
   position: absolute;
