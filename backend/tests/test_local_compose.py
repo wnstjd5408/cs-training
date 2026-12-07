@@ -63,7 +63,7 @@ def test_compose_failure_hides_output(monkeypatch):
     assert 'secret-value' not in str(result.value)
 
 
-@pytest.mark.parametrize('command', ['setup', 'up'])
+@pytest.mark.parametrize('command', ['setup', 'up', 'prod'])
 def test_existing_environment_is_not_reseeded(monkeypatch, tmp_path, command):
     monkeypatch.setattr(local, 'LOCAL', tmp_path)
     (tmp_path / '.env').write_text('synthetic')
@@ -83,7 +83,7 @@ def test_stop_orders_apps_before_db_and_never_removes_volumes(monkeypatch):
     monkeypatch.setattr(compose, 'invoke', lambda *a: calls.append(a))
     monkeypatch.setattr(local, 'cli', lambda *a: calls.append(a))
     compose.main()
-    assert calls == [('down',), ('stop',)]
+    assert calls == [('--profile', 'prod', 'down'), ('stop',)]
 
 
 def test_fresh_setup_prepares_checks_then_starts_apps(monkeypatch, tmp_path):
@@ -99,3 +99,31 @@ def test_fresh_setup_prepares_checks_then_starts_apps(monkeypatch, tmp_path):
     monkeypatch.setattr(compose, 'invoke', lambda *a: calls.append(('compose', a[0])))
     compose.main()
     assert calls == [('prepare', 57320), ('db', 'start'), 'fixture', 'check', 'configure', ('compose', 'up')]
+
+
+def test_prod_starts_only_production_services_without_reseeding(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(local, 'LOCAL', tmp_path)
+    (tmp_path / '.env').write_text('synthetic')
+    monkeypatch.setattr(compose.sys, 'argv', ['local_compose', 'prod'])
+    monkeypatch.setattr(local, 'config', lambda: {})
+    monkeypatch.setattr(local, 'cli', lambda *a: calls.append(('db', a[0])))
+    monkeypatch.setattr(local, 'fixture', lambda: pytest.fail('prod must not reseed'))
+    monkeypatch.setattr(compose, 'configure', lambda: calls.append('configure'))
+    monkeypatch.setattr(compose, 'invoke', lambda *a: calls.append(a))
+    compose.main()
+    assert calls[:2] == [('db', 'start'), 'configure']
+    args = calls[2]
+    assert args[:3] == ('--profile', 'prod', 'up')
+    assert args[-2:] == ('backend-prod', 'frontend-prod')
+    assert '-v' not in args and '--volumes' not in args
+
+
+def test_down_includes_prod_profile_and_keeps_db(monkeypatch):
+    calls = []
+    monkeypatch.setattr(compose.sys, 'argv', ['local_compose', 'down'])
+    monkeypatch.setattr(local, 'config', lambda: {})
+    monkeypatch.setattr(compose, 'invoke', lambda *a: calls.append(a))
+    monkeypatch.setattr(local, 'cli', lambda *a: pytest.fail('down must not stop Supabase'))
+    compose.main()
+    assert calls == [('--profile', 'prod', 'down')]

@@ -8,5 +8,9 @@
 !src/**
 !public/
 !public/**
+!scripts/check-guides.ts
+!scripts/convert-guide.ts
+!nginx/
+!nginx/**
 .env*
 **/.env*

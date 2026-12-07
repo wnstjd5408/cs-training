@@ -2,13 +2,26 @@
   {
     "slug": "sample-handshake",
     "title": "예시: 인사 주고받기",
-    "note_id": "11",
     "term_key": "example-term"
   },
   {
-    "slug": "sample-orphan",
-    "title": "예시: 노트가 사라진 가이드",
-    "note_id": "404",
+    "slug": "sample-second",
+    "title": "예시: 두 번째 가이드",
+    "term_key": "example-term"
+  },
+  {
+    "slug": "sample-third",
+    "title": "예시: 세 번째 가이드",
+    "term_key": "example-term"
+  },
+  {
+    "slug": "sample-fourth",
+    "title": "예시: 네 번째 가이드",
+    "term_key": "example-term"
+  },
+  {
+    "slug": "sample-fifth",
+    "title": "예시: 다섯 번째 가이드",
     "term_key": "example-term"
   }
 ]

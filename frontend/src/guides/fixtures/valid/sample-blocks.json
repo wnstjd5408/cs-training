@@ -1,0 +1,377 @@
+{
+  "schema_version": 1,
+  "slug": "sample-blocks",
+  "title": "예시: 덩어리 형식 가이드",
+  "scene": "형식 검사용 합성 예시예요. 단계 글을 이번 상황·알아 둘 개념·상자 덩어리로 나눠 적었어요.",
+  "note": "주소와 번호는 모두 설명용 예시예요.",
+  "term_key": "example-term",
+  "revision": 1,
+  "review": {
+    "reviewer": "예시 검수자",
+    "reviewed_on": "2026-11-25",
+    "sources": [
+      "합성 예시(근거 자료 없음)"
+    ],
+    "record_url": "https://example.com/review/sample-handshake"
+  },
+  "end_text": "예시 가이드는 여기까지예요.",
+  "map": {
+    "view": [
+      640,
+      360
+    ],
+    "nodes": [
+      {
+        "id": "client",
+        "x": 60,
+        "y": 160,
+        "icon": "client",
+        "label": "클라이언트",
+        "sub": "192.0.2.10"
+      },
+      {
+        "id": "server",
+        "x": 460,
+        "y": 160,
+        "icon": "server",
+        "label": "서버",
+        "sub": "198.51.100.20"
+      }
+    ],
+    "view_mobile": [
+      340,
+      330
+    ],
+    "nodes_mobile": [
+      {
+        "id": "client",
+        "x": 16,
+        "y": 160,
+        "icon": "client",
+        "label": "클라이언트",
+        "sub": "192.0.2.10"
+      },
+      {
+        "id": "server",
+        "x": 204,
+        "y": 160,
+        "icon": "server",
+        "label": "서버",
+        "sub": "198.51.100.20"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "short": "준비",
+      "kind": "문제",
+      "title": "아직 아무것도 오가지 않았어요",
+      "changed": [
+        "아직 바뀐 것이 없어요."
+      ],
+      "active": [
+        "client",
+        "server"
+      ],
+      "arrows": [],
+      "notes": {
+        "server": "기다리는 중"
+      },
+      "blocks": [
+        {
+          "kind": "situation",
+          "items": [
+            "클라이언트와 서버가 막 켜졌어요.",
+            "아직 서로의 번호를 몰라요."
+          ]
+        },
+        {
+          "kind": "lead",
+          "text": "이 예시는 인사를 주고받는 순서를 한 번에 훑어봐요."
+        },
+        {
+          "kind": "body",
+          "paragraphs": [
+            "**번호**는 __메시지를 구분하려고 붙인 값__이에요.",
+            "· 클라이언트 번호는 100에서 시작해요.",
+            "· 서버 번호는 300에서 시작해요."
+          ]
+        },
+        {
+          "kind": "check",
+          "title": "예시 서버에서는?",
+          "body": "예시 서버에서 확인한 시작 번호는 300이었어요.",
+          "checked_on": "2026-12-02"
+        }
+      ]
+    },
+    {
+      "short": "인사",
+      "kind": "과정",
+      "title": "클라이언트가 인사를 보내요",
+      "changed": [
+        "서버가 인사를 받았어요."
+      ],
+      "active": [
+        "client",
+        "server"
+      ],
+      "arrows": [
+        {
+          "from": "client",
+          "to": "server",
+          "label": "인사 · 번호 100"
+        }
+      ],
+      "notes": {},
+      "roles": {
+        "client": "보내는 쪽",
+        "server": "받는 쪽"
+      },
+      "figure": "compare",
+      "blocks": [
+        {
+          "kind": "situation",
+          "scene": "장면 1 · 보내기 전",
+          "items": [
+            "클라이언트가 인사를 보내려고 해요."
+          ]
+        },
+        {
+          "kind": "body",
+          "paragraphs": [
+            "인사는 순서대로 오가요.",
+            "#. 클라이언트 → 서버: 인사.",
+            "#- 번호 100을 실어요.",
+            "#. 서버 → 클라이언트: 답."
+          ]
+        },
+        {
+          "kind": "situation",
+          "scene": "장면 2 · 보낸 뒤",
+          "items": [
+            "서버에 인사가 닿았어요.",
+            "클라이언트는 답을 기다려요."
+          ]
+        },
+        {
+          "kind": "term",
+          "title": "번호란?",
+          "body": "예시에서 **메시지**를 구분하려고 붙인 값이에요."
+        },
+        {
+          "kind": "body",
+          "paragraphs": [
+            "서버는 받은 번호를 기억해요."
+          ]
+        },
+        {
+          "kind": "figure"
+        }
+      ]
+    },
+    {
+      "short": "답",
+      "kind": "해결",
+      "title": "서버가 답하고 클라이언트가 확인해요",
+      "changed": [
+        "양쪽이 서로의 번호를 알게 됐어요."
+      ],
+      "active": [
+        "client",
+        "server"
+      ],
+      "arrows": [
+        {
+          "from": "server",
+          "to": "client",
+          "label": "① 답 · 번호 101",
+          "shift": -7
+        },
+        {
+          "from": "client",
+          "to": "client",
+          "label": "② 번호 확인",
+          "local": true,
+          "style": "ok"
+        }
+      ],
+      "notes": {
+        "client": "확인 끝"
+      },
+      "blocks": [
+        {
+          "kind": "situation",
+          "items": [
+            "서버가 답을 보냈어요."
+          ]
+        },
+        {
+          "kind": "body",
+          "paragraphs": [
+            "서버가 받은 번호에 1을 더해 답해요.",
+            "클라이언트는 그 번호를 확인해요."
+          ]
+        },
+        {
+          "kind": "term",
+          "title": "확인이란?",
+          "body": "받은 번호가 기대한 값인지 보는 일이에요."
+        },
+        {
+          "kind": "check",
+          "title": "예시 서버에서는?",
+          "body": "예시 서버의 답 번호는 101이었어요.",
+          "checked_on": "2026-12-01"
+        }
+      ]
+    }
+  ],
+  "figures": {
+    "compare": [
+      {
+        "title": "① 인사가 도착한 경우",
+        "view": [
+          640,
+          220
+        ],
+        "desc": "클라이언트의 인사가 서버에 도착해요.",
+        "nodes": [
+          {
+            "id": "c",
+            "x": 90,
+            "y": 62,
+            "icon": "client",
+            "label": "클라이언트",
+            "sub": "보낸 쪽"
+          },
+          {
+            "id": "s",
+            "x": 550,
+            "y": 62,
+            "icon": "server",
+            "label": "서버",
+            "sub": "받은 쪽"
+          }
+        ],
+        "edges": [
+          {
+            "from": "c",
+            "to": "s",
+            "label": "인사"
+          }
+        ],
+        "notes": []
+      },
+      {
+        "title": "② 인사가 사라진 경우",
+        "view": [
+          640,
+          240
+        ],
+        "desc": "인사가 중간에 사라지면 서버는 아무것도 받지 못해요.",
+        "nodes": [
+          {
+            "id": "c",
+            "x": 90,
+            "y": 62,
+            "icon": "client",
+            "label": "클라이언트",
+            "sub": "보낸 쪽"
+          },
+          {
+            "id": "s",
+            "x": 550,
+            "y": 62,
+            "icon": "server",
+            "label": "서버",
+            "sub": "받지 못함",
+            "off": true
+          }
+        ],
+        "edges": [
+          {
+            "from": "c",
+            "to": "s",
+            "faint": true
+          }
+        ],
+        "notes": [
+          {
+            "x": 320,
+            "y": 228,
+            "text": "클라이언트는 시간이 지나면 다시 보내요."
+          }
+        ]
+      }
+    ]
+  },
+  "sequence": {
+    "placement": "appendix",
+    "actors": [
+      {
+        "id": "c",
+        "name": "클라이언트"
+      },
+      {
+        "id": "s",
+        "name": "서버"
+      }
+    ],
+    "tags": {
+      "plain": "요청",
+      "app": "응답"
+    },
+    "legend": [
+      [
+        "plain",
+        "요청"
+      ],
+      [
+        "app",
+        "응답"
+      ]
+    ],
+    "rows": [
+      {
+        "k": "note",
+        "step": 1,
+        "at": "s",
+        "label": "기다리는 중"
+      },
+      {
+        "k": "msg",
+        "step": 2,
+        "from": "c",
+        "to": "s",
+        "label": "인사 · 번호 100",
+        "prot": "plain"
+      },
+      {
+        "k": "msg",
+        "step": 3,
+        "from": "s",
+        "to": "c",
+        "label": "답 · 번호 101",
+        "prot": "app"
+      },
+      {
+        "k": "note",
+        "step": 3,
+        "at": "both",
+        "label": "서로의 번호를 앎"
+      }
+    ],
+    "appendix": {
+      "short": "전체 흐름",
+      "title": "1~3단계를 시간 순서로 다시 봐요",
+      "body": [
+        "아래 「전체 흐름 한눈에 보기」 목록은 위에서 아래로 시간 순서예요."
+      ],
+      "callout": {
+        "route": "1~3단계 전체",
+        "msg": "준비부터 답까지 오간 메시지"
+      }
+    }
+  }
+}
