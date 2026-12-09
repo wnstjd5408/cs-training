@@ -16,6 +16,9 @@ const MESSAGES = {
   // 티켓에 문구가 없는 경우의 임시 문구
   rateLimitedTitle: '시도가 너무 많아요',
   rateLimitedBody: '잠시 뒤에 다시 시도해 주세요.',
+  // 허용되지 않은 주소(PR 미리보기 배포 등)에서 로그인했을 때(MEG-330). 다시 시도해도 같으므로 「잠시 뒤」라고 하지 않는다.
+  originBlockedTitle: '이 주소에서는 로그인할 수 없어요',
+  originBlockedBody: '서비스 주소로 들어와서 다시 로그인해 주세요.',
   unavailableTitle: '로그인하지 못했어요',
   unavailableBody: '잠시 뒤에 다시 시도해 주세요.',
   // 제출하는 동안 버튼 글자(임시)
@@ -91,6 +94,9 @@ export default function LoginPage() {
           />
           {failure?.kind === 'rate_limited' ? (
             <StateMessage kind="error" title={MESSAGES.rateLimitedTitle} description={MESSAGES.rateLimitedBody} />
+          ) : null}
+          {failure?.kind === 'origin_blocked' ? (
+            <StateMessage kind="error" title={MESSAGES.originBlockedTitle} description={MESSAGES.originBlockedBody} />
           ) : null}
           {failure?.kind === 'unavailable' ? (
             <StateMessage kind="error" title={MESSAGES.unavailableTitle} description={MESSAGES.unavailableBody} />
