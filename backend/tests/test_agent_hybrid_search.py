@@ -765,3 +765,51 @@ def test_patching_the_module_client_function_reaches_the_default_search(monkeypa
     with pytest.raises(hybrid.SemanticUnavailable) as caught:
         AuroraSemanticSearch(OIDC, environ=ENV)(QUESTION, time.monotonic() + 3.0)
     assert seen == ["sts"] and caught.value.step == "sts"
+
+
+def test_a_thread_that_cannot_start_falls_back(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="app.agent")
+
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    retriever, found = retrieve(NOTES, FakeSemantic([hit(1, STORE, 0.9)]))
+    assert found == search_notes(NOTES, QUESTION, context()) and retriever.version == FALLBACK_VERSION
+    assert "reason=error step=thread " in caplog.text
+
+
+def test_a_result_that_is_ready_is_used_even_when_the_note_read_passed_the_deadline():
+    """Supabase 읽기가 3초를 넘겨도, 그사이 끝난 의미 검색 결과는 버리지 않는다."""
+    done = threading.Event()
+
+    class Semantic(FakeSemantic):
+        def __call__(self, question, deadline):
+            try:
+                return super().__call__(question, deadline)
+            finally:
+                done.set()
+
+    class SlowSupabase(FakeSupabase):
+        def list_published_note_bodies(self):
+            assert done.wait(5)
+            now[0] += 10.0
+            return super().list_published_note_bodies()
+
+    now = [0.0]
+    retriever = HybridRetriever(SlowSupabase(NOTES), Semantic([hit(1, CACHE, 0.9)]), clock=lambda: now[0])
+    found = list(retriever.retrieve(USER, QUESTION, context()))
+    assert retriever.version == RETRIEVAL_VERSION and CACHE in [p.text for p in found]
+
+
+def test_the_unsigned_sts_client_needs_no_local_credentials(monkeypatch):
+    """STS는 서명 없이 부른다. 자격증명이 어디에도 없어도(Vercel 함수와 같다) 클라이언트가 만들어진다."""
+    for name in ("AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_CONFIG_FILE", "no-such-config-file")
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", "no-such-credentials-file")
+    try:
+        client = hybrid._boto_client("sts", "ap-northeast-1", None, 3.0)
+    except Exception as error:  # noqa: BLE001
+        pytest.fail(f"unsigned client creation failed: {type(error).__name__}")
+    assert client.meta.config.retries["total_max_attempts"] == 1
