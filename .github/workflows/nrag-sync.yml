@@ -1,0 +1,213 @@
+name: NRAG Sync
+
+# 공개 노트 문단의 임베딩을 서울 Aurora(nrag_chunk)와 맞춘다(MEG-306 ②, Aurora 설계 v0.3 4.2절).
+# - 읽기: 앱의 공개 노트 API(E04·E05, 로그인 없음, A7). 쓰기: RDS Data API(writer 시크릿). 임베딩: 서울 Titan V2.
+# - 저장소가 공개라서 로그도 공개된다. 남기는 것은 개수(노트·문단·추가·삭제·호출·토큰)와 고정 오류 코드뿐이다.
+#   노트 원문·제목·ARN·AWS 오류 원문은 찍지 않는다. 실행 코드는 backend/nrag_sync/다.
+# - 비밀값은 배포 브랜치를 제한한 Environment(nrag-sync-stg·nrag-sync-prd)에만 둔다. 역할 신뢰 정책은 Environment
+#   이름만 보므로 브랜치 규칙이 경계다. 설정은 infra/README.md "NRAG 앱·동기화 권한" 절.
+#   Environment 두 개와 배포 브랜치 규칙을 만들기 전에는 이 워크플로를 수동으로도 돌리지 않는다. 없는 Environment를
+#   가리키는 job이 돌면 GitHub가 규칙 없는 Environment를 새로 만든다.
+# - 임베딩 호출은 사람 승인이 필요하다(거버넌스 8절).
+#   · 수동 apply: 승인 기록 번호(run_id)와 호출 상한(max_calls)을 입력해야 돈다.
+#   · 예약 실행: 저장소 변수 NRAG_SYNC_SCHEDULE이 비어 있으면 아무 환경도 돌지 않는다(처음 상태). 사람이 "stg",
+#     "prd", "stg,prd" 가운데 하나를 넣어야 켜진다. 켜는 것이 하루 SCHEDULE_MAX_CALLS회 이하 호출의 상시 승인이다.
+# - uv sync의 패키지 설치가 id-token 권한이 있는 job 안에서 돈다. backend 의존성을 더할 때 주의한다.
+on:
+  schedule:
+    # 매일 03:30 KST(18:30 UTC). 예약 실행은 기본 브랜치(main)에서만 돌고 몇 분~수십 분 늦을 수 있다.
+    - cron: "30 18 * * *"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "대상 환경"
+        type: choice
+        options: [stg, prd]
+        default: stg
+      mode:
+        description: "dry-run: AWS를 부르지 않고 개수만 / plan: 지금 행을 읽어 추가·삭제 개수 / apply: 임베딩해 넣고 지운다"
+        type: choice
+        options: [dry-run, plan, apply]
+        default: dry-run
+      max_calls:
+        description: "apply의 임베딩 호출 상한(승인받은 값, 0~1000)"
+        type: string
+        default: "0"
+      run_id:
+        description: "apply의 승인 기록 번호(예: NRAG-SYNC-STG-1). 승인 하나에 실행 하나다"
+        type: string
+        default: ""
+      allow_large_delete:
+        description: "지금 행의 절반 넘게 지우는 것을 허용한다(사람이 plan 결과를 확인한 뒤에만)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  UV_VERSION: "0.12.23"
+  # 예약 실행 한 번의 임베딩 호출 상한. 넘으면 일부만 넣고 실패로 끝나며, 나머지는 사람이 수동 apply로 돌린다.
+  SCHEDULE_MAX_CALLS: "100"
+
+jobs:
+  # 어느 환경을 돌릴지 정한다. 비밀값도 권한도 쓰지 않는다.
+  targets:
+    name: Pick environments
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      envs: ${{ steps.pick.outputs.envs }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Pick
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_ENV: ${{ inputs.environment }}
+          SCHEDULE: ${{ vars.NRAG_SYNC_SCHEDULE }}
+        run: |
+          envs=""
+          if [ "${EVENT}" = "workflow_dispatch" ]; then
+            case "${INPUT_ENV}" in
+              stg|prd) envs="\"${INPUT_ENV}\"" ;;
+            esac
+          else
+            for name in stg prd; do
+              case ",$(printf '%s' "${SCHEDULE}" | tr -d ' ')," in
+                *",${name},"*) envs="${envs:+${envs},}\"${name}\"" ;;
+              esac
+            done
+          fi
+          echo "envs=[${envs}]" >> "${GITHUB_OUTPUT}"
+          echo "대상 환경: [${envs}]"
+
+  sync:
+    name: Sync (${{ matrix.env }})
+    needs: targets
+    if: needs.targets.outputs.envs != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        env: ${{ fromJSON(needs.targets.outputs.envs) }}
+    environment: nrag-sync-${{ matrix.env }}
+    # 같은 환경의 동기화는 한 번에 하나만 돈다. 둘이 같은 계획으로 돌면 같은 문단을 두 번 임베딩한다.
+    concurrency:
+      group: nrag-sync-${{ matrix.env }}
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve run settings
+        id: settings
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_MAX_CALLS: ${{ inputs.max_calls }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          INPUT_ALLOW_LARGE_DELETE: ${{ inputs.allow_large_delete == true }}
+        run: |
+          if [ "${EVENT}" = "workflow_dispatch" ]; then
+            mode="${INPUT_MODE}"; max_calls="${INPUT_MAX_CALLS}"; run_id="${INPUT_RUN_ID}"
+            allow="${INPUT_ALLOW_LARGE_DELETE}"
+          else
+            mode="apply"; max_calls="${SCHEDULE_MAX_CALLS}"; allow="false"
+            run_id="schedule-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          fi
+          case "${mode}" in
+            dry-run|plan|apply) ;;
+            *) echo "::error::mode가 올바르지 않다"; exit 1 ;;
+          esac
+          if ! printf '%s' "${max_calls}" | grep -Eq '^[0-9]{1,4}$' || [ "${max_calls}" -gt 1000 ]; then
+            echo "::error::max_calls는 0~1000의 숫자여야 한다"; exit 1
+          fi
+          if [ "${mode}" = "apply" ] && ! printf '%s' "${run_id}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'; then
+            echo "::error::apply에는 승인 기록 번호(run_id)가 필요하다"; exit 1
+          fi
+          # 다시 실행(Re-run)은 같은 입력으로 임베딩을 또 부른다. 승인 하나에 실행 하나라서 apply는 첫 시도만 돈다.
+          if [ "${mode}" = "apply" ] && [ "${GITHUB_RUN_ATTEMPT}" != "1" ]; then
+            echo "::error::apply는 다시 실행할 수 없다. 새 승인을 받아 새로 실행한다"; exit 1
+          fi
+          {
+            echo "mode=${mode}"
+            echo "max_calls=${max_calls}"
+            echo "run_id=${run_id}"
+            echo "allow_large_delete=${allow}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: false
+
+      # 이 단계에는 비밀값이 없어 실패하면 uv 출력이 그대로 보인다.
+      - name: Install dependencies
+        run: uv sync --locked --no-dev
+
+      # dry-run은 AWS 자격증명 없이 돈다.
+      - name: Configure AWS credentials (OIDC)
+        if: steps.settings.outputs.mode != 'dry-run'
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.NRAG_REGION }}
+
+      # 표준 출력은 개수만 담은 JSON이라 로그와 요약에 남긴다. 표준 오류는 공개 로그에 옮기지 않는다.
+      - name: Sync
+        env:
+          MODE: ${{ steps.settings.outputs.mode }}
+          MAX_CALLS: ${{ steps.settings.outputs.max_calls }}
+          RUN_ID: ${{ steps.settings.outputs.run_id }}
+          ALLOW_LARGE_DELETE: ${{ steps.settings.outputs.allow_large_delete }}
+          TARGET_ENV: ${{ matrix.env }}
+          NRAG_NOTES_API_URL: ${{ vars.NRAG_NOTES_API_URL }}
+          # Vercel 배포 보호 우회 토큰(선택). staging 앱 주소만 보호가 걸려 있어 stg에서만 넘긴다. 비밀값이 없으면
+          # 빈 값이고, 그러면 헤더를 붙이지 않는다. dry-run도 노트 API를 읽으므로 이 값은 모든 모드에 넘긴다.
+          NRAG_NOTES_BYPASS_TOKEN: ${{ matrix.env == 'stg' && secrets.NRAG_NOTES_BYPASS_TOKEN || '' }}
+          NRAG_DATABASE: ${{ vars.NRAG_DATABASE }}
+          NRAG_REGION: ${{ vars.NRAG_REGION }}
+          NRAG_CLUSTER_ARN: ${{ steps.settings.outputs.mode != 'dry-run' && secrets.NRAG_CLUSTER_ARN || '' }}
+          NRAG_SECRET_ARN: ${{ steps.settings.outputs.mode != 'dry-run' && secrets.NRAG_SECRET_ARN || '' }}
+        run: |
+          # Environment 변수가 다른 환경 DB를 가리키면 멈춘다(stg 실행이 prd DB에 쓰지 않게).
+          if [ "${MODE}" != "dry-run" ] && [ "${NRAG_DATABASE}" != "nrag_${TARGET_ENV}" ]; then
+            echo "::error::NRAG_DATABASE가 nrag_${TARGET_ENV}가 아니다"
+            exit 1
+          fi
+          args=(--mode "${MODE}")
+          if [ "${MODE}" = "apply" ]; then
+            args+=(--max-calls "${MAX_CALLS}" --run-id "${RUN_ID}")
+            if [ "${ALLOW_LARGE_DELETE}" = "true" ]; then args+=(--allow-large-delete); fi
+          fi
+          code=0
+          uv run --no-sync python -m nrag_sync "${args[@]}" \
+            > "${RUNNER_TEMP}/nrag-sync-report.json" 2> "${RUNNER_TEMP}/nrag-sync.err" || code=$?
+          cat "${RUNNER_TEMP}/nrag-sync-report.json"
+          {
+            echo "### NRAG Sync (${TARGET_ENV}, ${MODE})"
+            echo '```json'
+            cat "${RUNNER_TEMP}/nrag-sync-report.json"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+          case "${code}" in
+            0) ;;
+            3) echo "::error::호출 상한에 닿아 일부만 넣었다. 남은 개수(remaining)를 보고 사람이 수동 apply를 승인한다." ;;
+            *) echo "::error::동기화 실패(종료 코드 ${code}). 보고의 error 코드를 본다. 공개 로그라서 오류 원문은 남기지 않는다." ;;
+          esac
+          exit "${code}"
