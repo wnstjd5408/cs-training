@@ -1,0 +1,1246 @@
+{
+  "title": "AWS 이전 후 Physical 뷰 2단계 HA (목표안)",
+  "edgeFontSize": 16,
+  "layout": "row",
+  "gap": 80,
+  "children": [
+    {
+      "id": "out",
+      "group": "plain",
+      "label": " ",
+      "layout": "column",
+      "align": "center",
+      "children": [
+        {
+          "id": "user",
+          "aws": "users",
+          "label": "학습자·운영자\n브라우저"
+        }
+      ],
+      "padTop": 578
+    },
+    {
+      "id": "cloud",
+      "group": "aws_cloud",
+      "label": "AWS Cloud",
+      "children": [
+        {
+          "id": "acct",
+          "group": "aws_account",
+          "label": "AWS 계정 (운영 계정은 미정)",
+          "layout": "column",
+          "children": [
+            {
+              "id": "edge",
+              "group": "plain",
+              "label": " ",
+              "layout": "row",
+              "gap": 40,
+              "padTop": 10,
+              "children": [
+                {
+                  "id": "cfc",
+                  "group": "plain",
+                  "label": " ",
+                  "layout": "column",
+                  "align": "center",
+                  "children": [
+                    {
+                      "id": "scf",
+                      "note": true,
+                      "text": " \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n ",
+                      "w": 40
+                    },
+                    {
+                      "id": "cf",
+                      "aws": "cloudfront",
+                      "label": "Amazon CloudFront\n전역 엣지"
+                    }
+                  ]
+                },
+                {
+                  "id": "seoul",
+                  "group": "region",
+                  "label": "Seoul ap-northeast-2",
+                  "layout": "column",
+                  "children": [
+                    {
+                      "id": "up",
+                      "group": "plain",
+                      "label": " ",
+                      "layout": "row",
+                      "gap": 70,
+                      "padTop": 10,
+                      "children": [
+                        {
+                          "id": "vpc",
+                          "group": "vpc",
+                          "label": "VPC (앱·DB 공용)",
+                          "layout": "row",
+                          "gap": 90,
+                          "children": [
+                            {
+                              "id": "gigw",
+                              "group": "plain",
+                              "label": " ",
+                              "layout": "column",
+                              "align": "center",
+                              "children": [
+                                {
+                                  "id": "s1",
+                                  "note": true,
+                                  "text": " \n \n \n \n \n \n \n \n \n \n \n ",
+                                  "w": 40
+                                },
+                                {
+                                  "id": "gir",
+                                  "group": "plain",
+                                  "label": " ",
+                                  "layout": "row",
+                                  "align": "center",
+                                  "children": [
+                                    {
+                                      "id": "gi",
+                                      "group": "plain",
+                                      "label": "Internet gateway",
+                                      "layout": "column",
+                                      "align": "center",
+                                      "children": [
+                                        {
+                                          "id": "igw",
+                                          "aws": "igw",
+                                          "label": " "
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "s1b",
+                                  "note": true,
+                                  "text": " \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n \n ",
+                                  "w": 40
+                                },
+                                {
+                                  "id": "vrow",
+                                  "group": "plain",
+                                  "label": " ",
+                                  "layout": "row",
+                                  "gap": 270,
+                                  "children": [
+                                    {
+                                      "id": "vpce",
+                                      "aws": "vpc_endpoint",
+                                      "label": "S3 게이트웨이\n엔드포인트",
+                                      "labelSide": "right"
+                                    },
+                                    {
+                                      "id": "vsp",
+                                      "note": true,
+                                      "text": " ",
+                                      "w": 270
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "id": "azs",
+                              "group": "plain",
+                              "label": " ",
+                              "layout": "column",
+                              "align": "center",
+                              "children": [
+                                {
+                                  "id": "aza",
+                                  "group": "az",
+                                  "label": "ap-northeast-2a",
+                                  "layout": "row",
+                                  "gap": 100,
+                                  "children": [
+                                    {
+                                      "id": "puba",
+                                      "group": "public_subnet",
+                                      "label": "Public subnet",
+                                      "layout": "column",
+                                      "align": "center",
+                                      "children": [
+                                        {
+                                          "id": "alba",
+                                          "aws": "alb",
+                                          "label": "ALB 노드\n태스크 IP로 전달"
+                                        },
+                                        {
+                                          "id": "nata",
+                                          "aws": "nat",
+                                          "label": "NAT Gateway"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "id": "appa",
+                                      "group": "private_subnet",
+                                      "label": "Private · ECS Fargate",
+                                      "layout": "column",
+                                      "align": "center",
+                                      "padTop": 174,
+                                      "children": [
+                                        {
+                                          "id": "apia",
+                                          "aws": "fargate",
+                                          "label": "FastAPI 태스크\nENI·사설 IP"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "id": "dba",
+                                      "group": "private_subnet",
+                                      "label": "Private · DB",
+                                      "layout": "column",
+                                      "align": "center",
+                                      "padTop": 174,
+                                      "children": [
+                                        {
+                                          "id": "writer",
+                                          "aws": "aurora",
+                                          "label": "Aurora PostgreSQL\nWriter"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                },
+                                {
+                                  "id": "azb",
+                                  "group": "az",
+                                  "label": "ap-northeast-2b",
+                                  "layout": "row",
+                                  "gap": 100,
+                                  "children": [
+                                    {
+                                      "id": "pubb",
+                                      "group": "public_subnet",
+                                      "label": "Public subnet",
+                                      "layout": "column",
+                                      "align": "center",
+                                      "children": [
+                                        {
+                                          "id": "albb",
+                                          "aws": "alb",
+                                          "label": "ALB 노드\n태스크 IP로 전달"
+                                        },
+                                        {
+                                          "id": "natb",
+                                          "aws": "nat",
+                                          "label": "NAT Gateway"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "id": "appb",
+                                      "group": "private_subnet",
+                                      "label": "Private · ECS Fargate",
+                                      "layout": "column",
+                                      "align": "center",
+                                      "padTop": 174,
+                                      "children": [
+                                        {
+                                          "id": "apib",
+                                          "aws": "fargate",
+                                          "label": "FastAPI 태스크\nENI·사설 IP"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "id": "dbb",
+                                      "group": "private_subnet",
+                                      "label": "Private · DB",
+                                      "layout": "column",
+                                      "align": "center",
+                                      "padTop": 174,
+                                      "children": [
+                                        {
+                                          "id": "reader",
+                                          "aws": "aurora",
+                                          "label": "Aurora PostgreSQL\nReader (standby)"
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ],
+                              "padTop": 10
+                            }
+                          ]
+                        },
+                        {
+                          "id": "vol",
+                          "group": "plain",
+                          "label": " ",
+                          "layout": "column",
+                          "align": "center",
+                          "children": [
+                            {
+                              "id": "s2",
+                              "note": true,
+                              "text": " \n \n \n \n \n \n \n \n \n \n \n \n \n ",
+                              "w": 40
+                            },
+                            {
+                              "id": "pg",
+                              "note": true,
+                              "box": true,
+                              "fill": "#F9EAF9",
+                              "stroke": "#C925D1",
+                              "text": "Aurora 클러스터 볼륨\n노트 원문·학습 기록\n+ pgvector 벡터\n3개 AZ에 사본 6개",
+                              "w": 170
+                            },
+                            {
+                              "id": "s3x",
+                              "note": true,
+                              "text": " \n ",
+                              "w": 40
+                            },
+                            {
+                              "id": "ecs",
+                              "aws": "ecs",
+                              "label": "Amazon ECS\n컨트롤 플레인"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "id": "svcw",
+                      "group": "plain",
+                      "label": " ",
+                      "layout": "row",
+                      "padTop": 30,
+                      "children": [
+                        {
+                          "id": "svc",
+                          "group": "plain",
+                          "label": " ",
+                          "layout": "row",
+                          "gap": 60,
+                          "children": [
+                            {
+                              "id": "s3web",
+                              "aws": "s3",
+                              "label": "Amazon S3\nReact 정적 파일"
+                            },
+                            {
+                              "id": "s3",
+                              "aws": "s3",
+                              "label": "Amazon S3\n노트·사전 이미지"
+                            },
+                            {
+                              "id": "spb",
+                              "note": true,
+                              "text": " ",
+                              "w": 60
+                            },
+                            {
+                              "id": "cog",
+                              "aws": "cognito",
+                              "label": "Amazon Cognito\n로그인"
+                            },
+                            {
+                              "id": "titan",
+                              "aws": "bedrock",
+                              "label": "Amazon Bedrock\nTitan 임베딩"
+                            },
+                            {
+                              "id": "sec",
+                              "aws": "secrets_manager",
+                              "label": "Secrets Manager\nDB 비밀번호"
+                            },
+                            {
+                              "id": "cw",
+                              "aws": "cloudwatch",
+                              "label": "CloudWatch\n로그·경보"
+                            },
+                            {
+                              "id": "ecr",
+                              "aws": "ecr",
+                              "label": "Amazon ECR\n앱 이미지"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "low",
+              "group": "plain",
+              "label": " ",
+              "layout": "row",
+              "gap": 430,
+              "padTop": 10,
+              "children": [
+                {
+                  "id": "tokyo",
+                  "group": "region",
+                  "label": "Tokyo ap-northeast-1",
+                  "layout": "column",
+                  "align": "center",
+                  "children": [
+                    {
+                      "id": "luna",
+                      "aws": "bedrock",
+                      "label": "Amazon Bedrock\n답변 생성 (global)"
+                    }
+                  ]
+                },
+                {
+                  "id": "iam",
+                  "group": "iam_group",
+                  "label": "AWS IAM (계정 전역)",
+                  "layout": "row",
+                  "children": [
+                    {
+                      "id": "role",
+                      "aws": "iam",
+                      "label": "ECS 태스크 역할\nBedrock·S3·Cognito"
+                    },
+                    {
+                      "id": "exec",
+                      "aws": "iam",
+                      "label": "ECS 실행 역할\nECR·로그·시크릿"
+                    },
+                    {
+                      "id": "dep",
+                      "aws": "iam",
+                      "label": "배포 역할\nGitHub OIDC"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "right",
+      "group": "plain",
+      "label": " ",
+      "layout": "column",
+      "children": [
+        {
+          "id": "gl1",
+          "group": "plain",
+          "label": "사용자 흐름",
+          "layout": "column",
+          "children": [
+            {
+              "id": "l1",
+              "note": true,
+              "text": "1 브라우저가 CloudFront에 HTTPS로 접속\n2 화면 파일은 비공개 S3에서 가져와 캐시\n3 /api·/health는 IGW → ALB → FastAPI로 전달\n4 FastAPI가 writer에 SQL 실행\n   (노트 원문, 학습 기록, 벡터 검색)\n5 NAT → IGW → AWS 서비스 호출\n   (로그인, 임베딩, 비밀번호, 로그)\n6 같은 경로로 답변 생성 모델 호출\n   (global = 처리 리전은 다를 수 있음)\n7 이미지를 S3에서 직접 받음\n   (노트는 서명 URL, 사전은 공개 방식 미정)\n8 앱은 게이트웨이 엔드포인트로 S3에 접근\n   (NAT를 거치지 않고 추가 요금 없음)",
+              "w": 370
+            }
+          ]
+        },
+        {
+          "id": "gl7",
+          "group": "plain",
+          "label": "Fargate 태스크가 있는 곳",
+          "layout": "column",
+          "children": [
+            {
+              "id": "l7",
+              "note": true,
+              "text": "태스크마다 ENI가 앱 서브넷에 하나씩 생김\nDB는 FastAPI의 보안 그룹만 허용\n서버(호스트)는 AWS가 관리해 그림에 없음\nECS 컨트롤 플레인은 VPC 밖의 리전 서비스",
+              "w": 370
+            }
+          ]
+        },
+        {
+          "id": "gl2",
+          "group": "plain",
+          "label": "Standalone에서 늘린 것",
+          "layout": "column",
+          "children": [
+            {
+              "id": "l2",
+              "note": true,
+              "text": "1) Aurora Reader: 장애 시 보통 60초 안에 승격\n2) 2b에 FastAPI 태스크 하나\n3) 2b에 NAT와 전용 라우팅\n   (월 약 43달러 + 처리량·공인 IP 요금)\n앱은 클러스터 엔드포인트로 새 writer에 재접속",
+              "w": 370
+            }
+          ]
+        },
+        {
+          "id": "gl3",
+          "group": "plain",
+          "label": "Vercel·Supabase에서 바뀌는 것",
+          "layout": "column",
+          "children": [
+            {
+              "id": "l3",
+              "note": true,
+              "text": "Vercel 화면 → S3 + CloudFront\nVercel 함수 → ECS Fargate\nPostgres → Aurora PostgreSQL\npgvector → 원문과 같은 클러스터\nAuth → Cognito, Storage → S3\n외부 노트 동기화 → 노트 저장 때 벡터 갱신",
+              "w": 370
+            }
+          ]
+        },
+        {
+          "id": "gl4",
+          "group": "plain",
+          "label": "메모",
+          "layout": "column",
+          "children": [
+            {
+              "id": "l4",
+              "note": true,
+              "text": "실선 = 요청·데이터, 점선 = 인증·제어\n보라 선 = 저장 볼륨 공유\nALB는 하나, 각 노드는 두 AZ의 태스크로 전달\n   (AZ를 넘는 선은 생략)\nALB는 CloudFront에서 온 요청만 허용 (제안)\nECS 역할의 권한 확인 선은 생략\nS3 엔드포인트는 앱 서브넷 라우팅에 연결 (제안)\nHTTPS용 도메인·인증서는 필요하지만 생략\nWAF·백업 기간·stg 환경은 미정\n목표안: MEG-302·303·327·329 결정 전",
+              "w": 370
+            }
+          ]
+        },
+        {
+          "id": "gl5",
+          "group": "plain",
+          "label": "배포 흐름",
+          "layout": "column",
+          "children": [
+            {
+              "id": "l5",
+              "note": true,
+              "text": "9 (점선) GitHub OIDC로 배포 역할을 맡음 (STS 생략)\n10 FastAPI 이미지를 ECR에 올림\n11 React 빌드 파일을 S3에 올림\n   (CloudFront 캐시 무효화 선은 생략)\n12 (점선) ECS 서비스 갱신을 요청\n13 (점선) ECS가 앱 서브넷에 새 태스크를 띄움\nECR 인증·조회는 5 경로, 이미지 레이어는\n   8의 엔드포인트로 ECR 관리용 S3(생략)에서 받음",
+              "w": 370
+            }
+          ]
+        },
+        {
+          "id": "sp",
+          "note": true,
+          "text": " ",
+          "w": 40
+        },
+        {
+          "id": "gha",
+          "logo": "githubactions",
+          "label": "GitHub Actions\n빌드·배포"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "user",
+      "to": "cf",
+      "type": "data",
+      "label": "1",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.48333333333333334
+      }
+    },
+    {
+      "from": "cf",
+      "to": "igw",
+      "type": "data",
+      "label": "3",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.38333333333333336
+      }
+    },
+    {
+      "from": "cf",
+      "to": "s3web",
+      "type": "data",
+      "label": "2",
+      "exit": {
+        "x": 0,
+        "y": 0.8
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.5
+      },
+      "via": [
+        {
+          "x": 365,
+          "y": 667
+        },
+        {
+          "x": 365,
+          "y": 1484
+        }
+      ]
+    },
+    {
+      "from": "igw",
+      "to": "alba",
+      "type": "data",
+      "label": "3",
+      "exit": {
+        "x": 1,
+        "y": 0.25
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.5
+      },
+      "via": [
+        {
+          "x": 986,
+          "y": 641
+        },
+        {
+          "x": 986,
+          "y": 448
+        }
+      ]
+    },
+    {
+      "from": "nata",
+      "to": "igw",
+      "type": "data",
+      "label": "5",
+      "exit": {
+        "x": 0,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 1,
+        "y": 0.42
+      },
+      "via": [
+        {
+          "x": 1018,
+          "y": 578
+        },
+        {
+          "x": 1018,
+          "y": 651.2
+        }
+      ]
+    },
+    {
+      "from": "igw",
+      "to": "albb",
+      "type": "data",
+      "label": "3",
+      "exit": {
+        "x": 1,
+        "y": 0.58
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.5
+      },
+      "via": [
+        {
+          "x": 1018,
+          "y": 660.8
+        },
+        {
+          "x": 1018,
+          "y": 844
+        }
+      ]
+    },
+    {
+      "from": "natb",
+      "to": "igw",
+      "type": "data",
+      "label": "5",
+      "exit": {
+        "x": 0,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 1,
+        "y": 0.75
+      },
+      "via": [
+        {
+          "x": 986,
+          "y": 974
+        },
+        {
+          "x": 986,
+          "y": 671
+        }
+      ]
+    },
+    {
+      "from": "alba",
+      "to": "apia",
+      "type": "data",
+      "label": "3",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.2
+      },
+      "via": [
+        {
+          "x": 1570,
+          "y": 448
+        },
+        {
+          "x": 1570,
+          "y": 560
+        }
+      ]
+    },
+    {
+      "from": "apia",
+      "to": "nata",
+      "type": "data",
+      "label": "5",
+      "exit": {
+        "x": 0,
+        "y": 0.75
+      },
+      "entry": {
+        "x": 1,
+        "y": 0.75
+      }
+    },
+    {
+      "from": "albb",
+      "to": "apib",
+      "type": "data",
+      "label": "3",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.2
+      },
+      "via": [
+        {
+          "x": 1570,
+          "y": 844
+        },
+        {
+          "x": 1570,
+          "y": 956
+        }
+      ]
+    },
+    {
+      "from": "apib",
+      "to": "natb",
+      "type": "data",
+      "label": "5",
+      "exit": {
+        "x": 0,
+        "y": 0.75
+      },
+      "entry": {
+        "x": 1,
+        "y": 0.75
+      }
+    },
+    {
+      "from": "apia",
+      "to": "writer",
+      "type": "data",
+      "label": "4",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.5
+      }
+    },
+    {
+      "from": "apib",
+      "to": "writer",
+      "type": "data",
+      "label": "4",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.9
+      },
+      "via": [
+        {
+          "x": 1865,
+          "y": 974
+        },
+        {
+          "x": 1865,
+          "y": 602
+        }
+      ]
+    },
+    {
+      "from": "writer",
+      "to": "pg",
+      "type": "attach",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.3
+      },
+      "via": [
+        {
+          "x": 2210,
+          "y": 578
+        },
+        {
+          "x": 2210,
+          "y": 561.2
+        }
+      ]
+    },
+    {
+      "from": "reader",
+      "to": "pg",
+      "type": "attach",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.85
+      },
+      "via": [
+        {
+          "x": 2210,
+          "y": 974
+        },
+        {
+          "x": 2210,
+          "y": 607.4
+        }
+      ]
+    },
+    {
+      "from": "ecs",
+      "to": "appb",
+      "type": "control",
+      "exit": {
+        "x": 0,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0.92,
+        "y": 0
+      },
+      "via": [
+        {
+          "x": 2275,
+          "y": 752
+        },
+        {
+          "x": 2275,
+          "y": 710
+        },
+        {
+          "x": 1792.04,
+          "y": 710
+        }
+      ]
+    },
+    {
+      "from": "ecs",
+      "to": "appa",
+      "type": "control",
+      "label": "13",
+      "exit": {
+        "x": 0,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0.92,
+        "y": 1
+      },
+      "via": [
+        {
+          "x": 2275,
+          "y": 752
+        },
+        {
+          "x": 2275,
+          "y": 710
+        },
+        {
+          "x": 1792.04,
+          "y": 710
+        }
+      ]
+    },
+    {
+      "from": "appb",
+      "to": "vpce",
+      "type": "data",
+      "exit": {
+        "x": 0.5,
+        "y": 1
+      },
+      "entry": {
+        "x": 0.5,
+        "y": 0
+      },
+      "via": [
+        {
+          "x": 1713.5,
+          "y": 1108
+        },
+        {
+          "x": 717,
+          "y": 1108
+        }
+      ]
+    },
+    {
+      "from": "appa",
+      "to": "vpce",
+      "type": "data",
+      "label": "8",
+      "exit": {
+        "x": 0.25,
+        "y": 1
+      },
+      "entry": {
+        "x": 0.5,
+        "y": 0
+      },
+      "via": [
+        {
+          "x": 1666.75,
+          "y": 710
+        },
+        {
+          "x": 717,
+          "y": 710
+        }
+      ]
+    },
+    {
+      "from": "vpce",
+      "to": "s3",
+      "type": "data",
+      "label": "8",
+      "exit": {
+        "x": 0.5,
+        "y": 1
+      },
+      "entry": {
+        "x": 0.5,
+        "y": 0
+      },
+      "via": [
+        {
+          "x": 717,
+          "y": 1402
+        },
+        {
+          "x": 856,
+          "y": 1402
+        }
+      ]
+    },
+    {
+      "from": "igw",
+      "to": "cog",
+      "type": "data",
+      "exit": {
+        "x": 0.65,
+        "y": 1
+      },
+      "entry": {
+        "x": 0.5,
+        "y": 0
+      },
+      "via": [
+        {
+          "x": 935,
+          "y": 1402
+        },
+        {
+          "x": 1149,
+          "y": 1402
+        }
+      ]
+    },
+    {
+      "from": "igw",
+      "to": "titan",
+      "type": "data",
+      "exit": {
+        "x": 0.65,
+        "y": 1
+      },
+      "entry": {
+        "x": 0.5,
+        "y": 0
+      },
+      "via": [
+        {
+          "x": 935,
+          "y": 1402
+        },
+        {
+          "x": 1325,
+          "y": 1402
+        }
+      ]
+    },
+    {
+      "from": "igw",
+      "to": "sec",
+      "type": "data",
+      "exit": {
+        "x": 0.65,
+        "y": 1
+      },
+      "entry": {
+        "x": 0.5,
+        "y": 0
+      },
+      "via": [
+        {
+          "x": 935,
+          "y": 1402
+        },
+        {
+          "x": 1505,
+          "y": 1402
+        }
+      ]
+    },
+    {
+      "from": "igw",
+      "to": "cw",
+      "type": "data",
+      "exit": {
+        "x": 0.65,
+        "y": 1
+      },
+      "entry": {
+        "x": 0.5,
+        "y": 0
+      },
+      "via": [
+        {
+          "x": 935,
+          "y": 1402
+        },
+        {
+          "x": 1670,
+          "y": 1402
+        }
+      ]
+    },
+    {
+      "from": "igw",
+      "to": "ecr",
+      "type": "data",
+      "label": "5",
+      "exit": {
+        "x": 0.65,
+        "y": 1
+      },
+      "entry": {
+        "x": 0.5,
+        "y": 0
+      },
+      "via": [
+        {
+          "x": 935,
+          "y": 1402
+        },
+        {
+          "x": 1820,
+          "y": 1402
+        }
+      ]
+    },
+    {
+      "from": "igw",
+      "to": "luna",
+      "type": "data",
+      "label": "6",
+      "exit": {
+        "x": 0.35,
+        "y": 1
+      },
+      "entry": {
+        "x": 1,
+        "y": 0.5
+      },
+      "via": [
+        {
+          "x": 917,
+          "y": 1696
+        },
+        {
+          "x": 538,
+          "y": 1696
+        },
+        {
+          "x": 538,
+          "y": 1792
+        }
+      ]
+    },
+    {
+      "from": "user",
+      "to": "s3",
+      "type": "data",
+      "label": "7",
+      "exit": {
+        "x": 1,
+        "y": 0.85
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.8
+      },
+      "via": [
+        {
+          "x": 187,
+          "y": 669
+        },
+        {
+          "x": 187,
+          "y": 1564
+        },
+        {
+          "x": 762,
+          "y": 1564
+        },
+        {
+          "x": 762,
+          "y": 1502
+        }
+      ]
+    },
+    {
+      "from": "gha",
+      "to": "s3web",
+      "type": "data",
+      "label": "11",
+      "exit": {
+        "x": 0,
+        "y": 0.68
+      },
+      "entry": {
+        "x": 1,
+        "y": 0.3
+      },
+      "via": [
+        {
+          "x": 2602,
+          "y": 1475.8
+        },
+        {
+          "x": 2602,
+          "y": 1584
+        },
+        {
+          "x": 780,
+          "y": 1584
+        },
+        {
+          "x": 780,
+          "y": 1472
+        }
+      ]
+    },
+    {
+      "from": "gha",
+      "to": "dep",
+      "type": "control",
+      "label": "9",
+      "exit": {
+        "x": 0,
+        "y": 0.88
+      },
+      "entry": {
+        "x": 1,
+        "y": 0.5
+      },
+      "via": [
+        {
+          "x": 2620,
+          "y": 1487.8
+        },
+        {
+          "x": 2620,
+          "y": 1792
+        }
+      ]
+    },
+    {
+      "from": "gha",
+      "to": "ecs",
+      "type": "control",
+      "label": "12",
+      "exit": {
+        "x": 0,
+        "y": 0.12
+      },
+      "entry": {
+        "x": 1,
+        "y": 0.5
+      },
+      "via": [
+        {
+          "x": 2620,
+          "y": 1442.2
+        },
+        {
+          "x": 2620,
+          "y": 752
+        }
+      ]
+    },
+    {
+      "from": "gha",
+      "to": "ecr",
+      "type": "data",
+      "label": "10",
+      "exit": {
+        "x": 0,
+        "y": 0.4
+      },
+      "entry": {
+        "x": 1,
+        "y": 0.5
+      },
+      "via": [
+        {
+          "x": 2585,
+          "y": 1459
+        },
+        {
+          "x": 2585,
+          "y": 1484
+        }
+      ]
+    }
+  ]
+}

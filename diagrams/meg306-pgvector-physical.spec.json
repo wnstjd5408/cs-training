@@ -1,0 +1,645 @@
+{
+  "title": "MEG-306 pgvector 적용 후 Physical 뷰",
+  "edgeFontSize": 16,
+  "layout": "row",
+  "gap": 70,
+  "children": [
+    {
+      "id": "c1",
+      "group": "plain",
+      "label": " ",
+      "layout": "column",
+      "align": "center",
+      "children": [
+        {
+          "id": "user",
+          "aws": "users",
+          "label": "학습자\n브라우저"
+        },
+        {
+          "id": "sp1",
+          "note": true,
+          "text": " \n \n \n \n \n ",
+          "w": 40
+        },
+        {
+          "id": "supa",
+          "logo": "supabase",
+          "label": "Supabase · 서울\n노트 원본 (기존)"
+        }
+      ],
+      "padTop": 300
+    },
+    {
+      "id": "c2",
+      "group": "plain",
+      "label": " ",
+      "layout": "column",
+      "align": "center",
+      "children": [
+        {
+          "id": "vercel",
+          "group": "generic",
+          "label": "Vercel · 도쿄 hnd1",
+          "layout": "column",
+          "align": "center",
+          "children": [
+            {
+              "id": "api",
+              "logo": "fastapi",
+              "label": "FastAPI\nAI 채팅 (변경)"
+            }
+          ]
+        },
+        {
+          "id": "sp2",
+          "note": true,
+          "text": " \n \n \n \n \n \n \n \n \n \n \n \n \n ",
+          "w": 40
+        },
+        {
+          "id": "gha",
+          "logo": "githubactions",
+          "label": "GitHub Actions\n노트 동기화 (신규)"
+        }
+      ],
+      "padTop": 262
+    },
+    {
+      "id": "spg",
+      "note": true,
+      "text": " ",
+      "w": 40
+    },
+    {
+      "id": "cloud",
+      "group": "aws_cloud",
+      "label": "AWS Cloud",
+      "children": [
+        {
+          "id": "acct",
+          "group": "aws_account",
+          "label": "AWS 공용 실습 계정",
+          "layout": "column",
+          "children": [
+            {
+              "id": "top",
+              "group": "plain",
+              "label": " ",
+              "layout": "row",
+              "gap": 70,
+              "padTop": 10,
+              "children": [
+                {
+                  "id": "tokyo",
+                  "group": "region",
+                  "label": "Tokyo ap-northeast-1 (기존)",
+                  "layout": "column",
+                  "align": "center",
+                  "children": [
+                    {
+                      "id": "luna",
+                      "aws": "bedrock",
+                      "label": "Amazon Bedrock\n답변 생성 (global)"
+                    },
+                    {
+                      "id": "sts",
+                      "aws": "sts",
+                      "label": "AWS STS\n임시 자격 증명"
+                    }
+                  ]
+                },
+                {
+                  "id": "iam",
+                  "group": "iam_group",
+                  "label": "AWS IAM (계정 전역)",
+                  "layout": "row",
+                  "padTop": 60,
+                  "children": [
+                    {
+                      "id": "r1",
+                      "aws": "iam",
+                      "label": "앱 prd 역할\n(권한 추가)"
+                    },
+                    {
+                      "id": "r2",
+                      "aws": "iam",
+                      "label": "앱 preview 역할\n(권한 추가)"
+                    },
+                    {
+                      "id": "r3",
+                      "aws": "iam",
+                      "label": "동기화 역할 ×2\nstg·prd (신규)"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "seoul",
+              "group": "region",
+              "label": "Seoul ap-northeast-2 (아래 자원은 모두 이번에 새로 사용)",
+              "layout": "row",
+              "gap": 70,
+              "children": [
+                {
+                  "id": "svc",
+                  "group": "plain",
+                  "label": "리전 서비스 (VPC 밖)",
+                  "layout": "column",
+                  "align": "center",
+                  "children": [
+                    {
+                      "id": "titan",
+                      "aws": "bedrock",
+                      "label": "Amazon Bedrock\nTitan Embeddings V2"
+                    },
+                    {
+                      "id": "dapi",
+                      "aws": "rds",
+                      "label": "RDS Data API\nHTTPS 엔드포인트"
+                    },
+                    {
+                      "id": "sec",
+                      "aws": "secrets_manager",
+                      "label": "Secrets Manager\nDB 시크릿 5개"
+                    }
+                  ],
+                  "gap": 50
+                },
+                {
+                  "id": "data",
+                  "group": "plain",
+                  "label": " ",
+                  "layout": "column",
+                  "padTop": 10,
+                  "children": [
+                    {
+                      "id": "vpc",
+                      "group": "vpc",
+                      "label": "VPC 10.86.0.0/16 · IGW·NAT 없음 · 보안 그룹 규칙 없음",
+                      "layout": "row",
+                      "padTop": 60,
+                      "children": [
+                        {
+                          "id": "aza",
+                          "group": "az",
+                          "label": "ap-northeast-2a",
+                          "layout": "column",
+                          "children": [
+                            {
+                              "id": "sna",
+                              "group": "private_subnet",
+                              "label": "DB subnet 10.86.0.0/24",
+                              "layout": "column",
+                              "align": "center",
+                              "children": [
+                                {
+                                  "id": "writer",
+                                  "aws": "aurora",
+                                  "label": "Aurora PG 17.9\nwriter 0.5~2 ACU"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "id": "azb",
+                          "group": "az",
+                          "label": "ap-northeast-2b",
+                          "layout": "column",
+                          "children": [
+                            {
+                              "id": "snb",
+                              "group": "private_subnet",
+                              "label": "DB subnet 10.86.1.0/24",
+                              "layout": "column",
+                              "align": "center",
+                              "children": [
+                                {
+                                  "id": "reader",
+                                  "note": true,
+                                  "box": true,
+                                  "text": "인스턴스 없음\nHA 때 Reader 추가",
+                                  "w": 140
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "id": "low",
+                      "group": "plain",
+                      "label": " ",
+                      "layout": "row",
+                      "gap": 60,
+                      "padTop": 10,
+                      "children": [
+                        {
+                          "id": "store",
+                          "group": "plain",
+                          "label": " ",
+                          "layout": "row",
+                          "children": [
+                            {
+                              "id": "dbs",
+                              "note": true,
+                              "box": true,
+                              "fill": "#F9EAF9",
+                              "stroke": "#C925D1",
+                              "text": "Aurora 클러스터 볼륨\nDB nrag_stg · nrag_prd\npgvector 0.8.1 · vector(1024)\n3개 AZ에 사본 6개",
+                              "w": 230
+                            }
+                          ]
+                        },
+                        {
+                          "id": "mon",
+                          "group": "plain",
+                          "label": " ",
+                          "layout": "row",
+                          "children": [
+                            {
+                              "id": "alarm",
+                              "aws": "cloudwatch_alarm",
+                              "label": "CloudWatch 경보\n1 ACU 초과 30분"
+                            },
+                            {
+                              "id": "sns",
+                              "aws": "sns",
+                              "label": "Amazon SNS\n이메일 알림"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "legend",
+      "group": "plain",
+      "label": "범례",
+      "layout": "column",
+      "children": [
+        {
+          "id": "gl1",
+          "group": "plain",
+          "label": "질문할 때",
+          "layout": "column",
+          "children": [
+            {
+              "id": "l1",
+              "note": true,
+              "text": "1 학습자가 질문을 보냄\n2 (점선) Vercel OIDC로 IAM 역할을 맡음\n3 질문을 벡터로 변환\n4 벡터 검색 SQL을 HTTPS로 요청\n5 (점선) 요청에 지정한 시크릿으로 DB 인증\n6 writer에서 실행, 가까운 문단 키를 반환\n7 키워드 검색과 노트 원문 확인\n8 고른 근거로 답변 생성",
+              "w": 370
+            }
+          ]
+        },
+        {
+          "id": "gl2",
+          "group": "plain",
+          "label": "노트를 동기화할 때 (하루 1회 + 수동)",
+          "layout": "column",
+          "children": [
+            {
+              "id": "l2",
+              "note": true,
+              "text": "9 (점선) GitHub OIDC로 동기화 역할을 맡음\n10 앱의 공개 API로 공개 노트를 읽음 (앱은 7로 조회)\n11 저장된 문단 키를 조회\n12 새 문단만 벡터로 변환\n13 새 벡터 추가, 사라진 문단 삭제\n11·13도 5·6을 거침",
+              "w": 370
+            }
+          ]
+        },
+        {
+          "id": "gl3",
+          "group": "plain",
+          "label": "메모",
+          "layout": "column",
+          "children": [
+            {
+              "id": "l3",
+              "note": true,
+              "text": "실선 = 요청·데이터, 점선 = 인증·경보\n보라 선 = writer와 저장 볼륨의 연결\nAurora에는 벡터와 키만 저장, 원문은 Supabase\n벡터 검색이 실패하면 키워드 검색만 사용\nprd 앱 → nrag_prd, preview·staging → nrag_stg\nStandalone: PR #254와 같이 writer 하나만 둠\n2b 서브넷은 DB 서브넷 그룹의 필수 조건\nAZ 이름과 인스턴스 배치는 예시\nglobal = 도쿄에서 호출, 처리 리전은 다를 수 있음\n2026-12-09 기준 Aurora 자원은 아직 없음",
+              "w": 370
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "user",
+      "to": "api",
+      "type": "data",
+      "label": "1",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.5
+      }
+    },
+    {
+      "from": "api",
+      "to": "sts",
+      "type": "control",
+      "label": "2",
+      "exit": {
+        "x": 1,
+        "y": 0.35
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.35
+      }
+    },
+    {
+      "from": "sts",
+      "to": "iam",
+      "type": "control",
+      "label": "2 · 9",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.6891891891891891
+      }
+    },
+    {
+      "from": "api",
+      "to": "titan",
+      "type": "data",
+      "label": "3",
+      "exit": {
+        "x": 1,
+        "y": 0.7
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.3
+      },
+      "via": [
+        {
+          "x": 497,
+          "y": 382
+        },
+        {
+          "x": 497,
+          "y": 618
+        }
+      ]
+    },
+    {
+      "from": "api",
+      "to": "dapi",
+      "type": "data",
+      "label": "4",
+      "exit": {
+        "x": 1,
+        "y": 0.95
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.13
+      },
+      "via": [
+        {
+          "x": 465,
+          "y": 397
+        },
+        {
+          "x": 465,
+          "y": 755.8
+        }
+      ]
+    },
+    {
+      "from": "dapi",
+      "to": "sec",
+      "type": "control",
+      "label": "5",
+      "exit": {
+        "x": 1,
+        "y": 0.8
+      },
+      "entry": {
+        "x": 1,
+        "y": 0.5
+      },
+      "via": [
+        {
+          "x": 925,
+          "y": 796
+        },
+        {
+          "x": 925,
+          "y": 926
+        }
+      ]
+    },
+    {
+      "from": "dapi",
+      "to": "writer",
+      "type": "data",
+      "label": "6",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.5
+      }
+    },
+    {
+      "from": "api",
+      "to": "supa",
+      "type": "data",
+      "label": "7",
+      "exit": {
+        "x": 0,
+        "y": 0.8
+      },
+      "entry": {
+        "x": 1,
+        "y": 0.5
+      },
+      "via": [
+        {
+          "x": 240,
+          "y": 388
+        },
+        {
+          "x": 240,
+          "y": 630
+        }
+      ]
+    },
+    {
+      "from": "api",
+      "to": "luna",
+      "type": "data",
+      "label": "8",
+      "exit": {
+        "x": 1,
+        "y": 0.05
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.5
+      },
+      "via": [
+        {
+          "x": 465,
+          "y": 343
+        },
+        {
+          "x": 465,
+          "y": 240
+        }
+      ]
+    },
+    {
+      "from": "gha",
+      "to": "sts",
+      "type": "control",
+      "label": "9",
+      "exit": {
+        "x": 1,
+        "y": 0.4
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.75
+      },
+      "via": [
+        {
+          "x": 529,
+          "y": 768
+        },
+        {
+          "x": 529,
+          "y": 385
+        }
+      ]
+    },
+    {
+      "from": "gha",
+      "to": "api",
+      "type": "data",
+      "label": "10",
+      "exit": {
+        "x": 0,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.97
+      },
+      "via": [
+        {
+          "x": 316,
+          "y": 774
+        },
+        {
+          "x": 316,
+          "y": 398.2
+        }
+      ]
+    },
+    {
+      "from": "gha",
+      "to": "dapi",
+      "type": "data",
+      "label": "11 · 13",
+      "exit": {
+        "x": 1,
+        "y": 0.95
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.8833333333333333
+      }
+    },
+    {
+      "from": "gha",
+      "to": "titan",
+      "type": "data",
+      "label": "12",
+      "exit": {
+        "x": 1,
+        "y": 0.67
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.75
+      },
+      "via": [
+        {
+          "x": 561,
+          "y": 784.2
+        },
+        {
+          "x": 561,
+          "y": 645
+        }
+      ]
+    },
+    {
+      "from": "writer",
+      "to": "dbs",
+      "type": "attach",
+      "exit": {
+        "x": 0,
+        "y": 0.9
+      },
+      "entry": {
+        "x": 0.09004739336492891,
+        "y": 0
+      },
+      "via": [
+        {
+          "x": 1090,
+          "y": 802
+        }
+      ]
+    },
+    {
+      "from": "vpc",
+      "to": "alarm",
+      "type": "control",
+      "exit": {
+        "x": 0.648854961832061,
+        "y": 1
+      },
+      "entry": {
+        "x": 0.5,
+        "y": 0
+      }
+    },
+    {
+      "from": "alarm",
+      "to": "sns",
+      "type": "control",
+      "exit": {
+        "x": 1,
+        "y": 0.5
+      },
+      "entry": {
+        "x": 0,
+        "y": 0.5
+      }
+    }
+  ]
+}
