@@ -1070,3 +1070,19 @@ def test_connection_failure_reports_a_fixed_code_without_the_token(monkeypatch, 
     assert json.loads(out.getvalue())["error"] == "notes_list_request_failed"
     captured = capsys.readouterr()
     assert BYPASS not in out.getvalue() + captured.out + captured.err
+
+
+# --- 검색기(③, app/agent_hybrid_search.py)와 맞춰야 하는 계약 ---
+
+
+def test_contract_matches_the_hybrid_retriever():
+    from app import agent_hybrid_search as hybrid
+
+    assert (sync.MODEL_ID, sync.DIMENSIONS, sync.NORMALIZE, sync.CHUNK_RULE) == (
+        hybrid.MODEL_ID, hybrid.DIMENSIONS, hybrid.NORMALIZE, hybrid.CHUNK_RULE)
+    assert sync.text_hash("문단 원문이다.") == hybrid.text_hash("문단 원문이다.")
+    assert (hybrid.CLUSTER_ARN_ENV, hybrid.SECRET_ARN_ENV, hybrid.DATABASE_ENV, hybrid.REGION_ENV) == (
+        "NRAG_CLUSTER_ARN", "NRAG_SECRET_ARN", "NRAG_DATABASE", "NRAG_REGION")
+    # 검색기는 model_id·chunk_rule이 같은 행만 읽는다. 동기화가 넣는 값과 같아야 한다.
+    assert "model_id = :model_id AND chunk_rule = :chunk_rule" in hybrid._QUERY_SQL
+    assert "public.nrag_chunk" in hybrid._QUERY_SQL and "CAST(:q AS vector)" in hybrid._QUERY_SQL

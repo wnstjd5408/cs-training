@@ -351,9 +351,18 @@ class _Candidate:
     paragraph: Paragraph
     body: str
     head: str
+    # 선택 문맥에 쓰인 문단인가. keep_selected로 남겼을 때만 True가 있다(하이브리드 검색의 해시 대조용, MEG-306).
+    selected: bool = False
 
 
-def _candidates(notes: Iterable[dict[str, Any]], excluded: dict[int, list[_Selection]]) -> list[_Candidate]:
+def _candidates(
+    notes: Iterable[dict[str, Any]], excluded: dict[int, list[_Selection]], *, keep_selected: bool = False
+) -> list[_Candidate]:
+    """공개 노트 행을 근거 후보 문단으로 바꾼다. 선택 문맥에 쓰인 문단은 뺀다.
+
+    keep_selected면 빼지 않고 selected 표시만 한다. 하이브리드 검색이 "지금 노트에 있는 문단인가"와 "선택 문맥이라 빼는
+    문단인가"를 나눠 세는 데 쓴다. 표시된 문단을 근거로 쓰면 안 된다.
+    """
     out = []
     for note in notes:
         note_id = note["id"]
@@ -363,7 +372,8 @@ def _candidates(notes: Iterable[dict[str, Any]], excluded: dict[int, list[_Selec
         selections = excluded.get(note_id, [])
         revision = note["revision"]
         for index, chunk in enumerate(note_chunks(note["body_markdown"])):
-            if any(_selected(chunk, revision, selection) for selection in selections):
+            selected = any(_selected(chunk, revision, selection) for selection in selections)
+            if selected and not keep_selected:
                 continue
             paragraph = Paragraph(
                 source_kind=SOURCE_KIND,
@@ -374,12 +384,12 @@ def _candidates(notes: Iterable[dict[str, Any]], excluded: dict[int, list[_Selec
                 section=chunk.section,
             )
             head = f"{title}\n{chunk.section or ''}".lower()
-            out.append(_Candidate(note_id, index, paragraph, chunk.text.lower(), head))
+            out.append(_Candidate(note_id, index, paragraph, chunk.text.lower(), head, selected))
     return out
 
 
-def search_notes(notes: Iterable[dict[str, Any]], question: str, context: RetrievalContext) -> list[Paragraph]:
-    """공개 노트 행(id·revision·title·body_markdown)에서 질문에 맞는 문단을 점수 순으로 최대 MAX_RESULTS개 고른다."""
+def selections_by_note(context: RetrievalContext) -> dict[int, list[_Selection]]:
+    """대화의 선택 문맥을 노트별로 묶는다. 그 문단을 검색에서 빼는 데 쓴다."""
     excluded: dict[int, list[_Selection]] = {}
     spans = context.selection_spans if len(context.selection_spans) == len(context.selection_texts) else ()
     for index, (note_id, text) in enumerate(zip(context.selection_note_ids, context.selection_texts, strict=False)):
@@ -389,7 +399,13 @@ def search_notes(notes: Iterable[dict[str, Any]], question: str, context: Retrie
         pieces = selection_pieces(text)
         if pieces or span is not None:
             excluded.setdefault(note_id, []).append(_Selection(pieces, span[1:] if span else None))
+    return excluded
 
+
+def rank_candidates(
+    candidates: Iterable[_Candidate], question: str, context: RetrievalContext, limit: int
+) -> list[_Candidate]:
+    """후보 문단을 키워드 점수 순으로 최대 limit개 고른다(note-keyword-v1의 점수 규칙)."""
     asked = keywords(question)
     context_text = "\n".join([*context.selection_texts, context.topic_label, *context.recent_questions[-1:]])
     around = [word for word in keywords(context_text) if word not in asked]
@@ -400,15 +416,21 @@ def search_notes(notes: Iterable[dict[str, Any]], question: str, context: Retrie
         return []
 
     scored = []
-    for candidate in _candidates(notes, excluded):
+    for candidate in candidates:
         main = _score(asked, candidate.body, candidate.head)
         if main <= 0:
             continue
         total = main + CONTEXT_WEIGHT * _score(around, candidate.body, candidate.head)
-        scored.append((-total, candidate.note_id, candidate.index, candidate.paragraph))
+        scored.append((-total, candidate.note_id, candidate.index, candidate))
     # 점수가 같으면 노트 id, 문단 순서로 정한다(같은 입력이면 같은 결과).
     scored.sort(key=lambda row: row[:3])
-    return [row[3] for row in scored[:MAX_RESULTS]]
+    return [row[3] for row in scored[:limit]]
+
+
+def search_notes(notes: Iterable[dict[str, Any]], question: str, context: RetrievalContext) -> list[Paragraph]:
+    """공개 노트 행(id·revision·title·body_markdown)에서 질문에 맞는 문단을 점수 순으로 최대 MAX_RESULTS개 고른다."""
+    candidates = _candidates(notes, selections_by_note(context))
+    return [candidate.paragraph for candidate in rank_candidates(candidates, question, context, MAX_RESULTS)]
 
 
 class NoteRetriever:
