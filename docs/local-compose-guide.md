@@ -43,12 +43,36 @@ uv run python -m scripts.local_compose stop
 
 데이터 초기화는 별도 작업이다. 결과를 먼저 기록한 뒤 기존 `local_backend fixture → check`를 실행한다. fixture는 예약 데이터와 기본 네 계정을 복원하지만 E24 추가 계정을 지우지 않는다. 추가 계정은 공통 계정 정리 가이드가 포함된 커밋에서 지정 UUID로 정리하거나 기존 가이드의 새 worktree 재생성 절차를 따른다. 고객 자료는 넣지 않는다.
 
+## 운영 이미지 확인 (MEG-331)
+
+`backend/Dockerfile`과 `frontend/Dockerfile`은 단계가 둘이다. Compose의 기본 앱은 `dev` 단계를 쓰고, 배포에 쓸 수 있는 운영 이미지는 `prod` 단계다. 배포 대상(ECS·App Runner 등)과 배포 절차는 아직 정하지 않았다(MEG-302). 운영은 지금도 Vercel이 소스에서 빌드한다.
+
+| 단계 | 백엔드 | 프런트엔드 |
+|---|---|---|
+| `dev` | uvicorn, 이전 `Dockerfile.local`과 같다 | Vite 개발 서버, 이전 `Dockerfile.dev`와 같다 |
+| `prod` | 가상환경만 옮긴 python slim, uid 10001로 실행, 8000 포트 | 빌드 결과를 nginx(비root, 8080 포트)로 낸다. `/api/*`·`/health`는 `API_UPSTREAM`으로 넘기고 나머지 깊은 경로는 `index.html`이다(`vercel.json`과 같은 규칙) |
+
+backend 폴더에서 실행한다.
+
+```powershell
+# dev 앱은 그대로 두고, 같은 Supabase에 붙은 운영 이미지를 127.0.0.1:8080에 띄운다
+uv run python -m scripts.local_compose prod
+```
+
+http://localhost:8080/login 에서 dev와 같은 합성 계정으로 로그인한다. localhost 쿠키는 포트를 가리지 않아 dev(5173)와 prod(8080)가 세션을 공유하고, 한쪽 로그인이 다른 쪽 세션을 바꾼다. prod 확인은 별도 브라우저 프로필(또는 시크릿 창)에서 하고, `/api/me`를 보기 전에 prod 로그인 요청이 성공했는지 먼저 본다. 운영 이미지 백엔드는 출처 `http://localhost:8080`만 받는다. `down`과 `stop`은 운영 이미지도 함께 내린다.
+
+프런트 운영 이미지는 `API_UPSTREAM`을 `http://host[:port]` 형식으로만 받는다. https 업스트림은 인증서 검증을 붙이기 전까지 받지 않는다. 끝에 `/`나 경로가 있으면 nginx가 `/api/` 접두어를 잘라 내므로 컨테이너가 시작하지 않는다. nginx는 시작할 때 백엔드 주소를 한 번 찾으므로, Compose는 백엔드가 새로 만들어지면 프런트도 다시 시작한다.
+
+- 비밀값은 이미지에 없다. 백엔드는 실행할 때 환경변수로 받고(`.local-backend/compose-backend.env`), 프런트의 `VITE_*`는 빌드 인자로 받아 브라우저에 그대로 노출된다. 비밀값을 `VITE_*`에 넣지 않는다.
+- 프런트 플래그(`VITE_CS_AGENT_DISABLED`·`VITE_CS_AGENT_WIKI_ENABLED`·`VITE_GUIDES_ENABLED`)는 빌드 인자다. 값을 바꾸면 이미지를 다시 빌드한다.
+- Vercel 밖이라 생기는 차이: Bedrock 인증이 Vercel OIDC에 묶여 있어 AI 호출은 이 이미지만으로 확인하지 못한다. 백엔드는 nginx 뒤에 있어 요청 제한이 모든 사용자를 nginx 주소 하나로 센다. 실제 배포 전에 MEG-302에서 처리한다.
+
 ## 설정과 문제 해결
 
 - `.local-backend/compose-backend.env`는 검증한 로컬 연결에서 생성한다. backend용 URL·키·Origin만 들어가고 테스트 비밀번호는 전달하지 않는다. 직접 편집하지 않는다.
 - `docker compose config`, `docker inspect` 전체 출력에는 키가 포함될 수 있다. 공유하지 않는다. 보조 도구는 실패 원문을 숨긴다.
 - Docker 실패: Desktop 실행·Linux 모드·로컬 context를 확인한다. 원격 DOCKER_HOST/DOCKER_CONTEXT는 거부한다.
-- 빌드 실패: 레지스트리 연결·디스크 여유를 확인한다. 키 없는 빌드 단계만 별도 진단할 수 있다. 루트에서 `docker build -f backend/Dockerfile.local backend` 또는 `docker build -f frontend/Dockerfile.dev frontend`를 실행한다.
+- 빌드 실패: 레지스트리 연결·디스크 여유를 확인한다. 키 없는 빌드 단계만 별도 진단할 수 있다. 루트에서 `docker build --target dev backend` 또는 `docker build --target dev frontend`를 실행한다. 운영 이미지는 `--target prod`다.
 - 시작 실패: 5173 충돌·Docker 자원을 확인한다. 다른 세션의 서버는 강제 종료하지 않는다. 부분 시작은 down으로 이 프로젝트 앱만 정리한다.
 - DB/네트워크 불일치: 현재 worktree에서 local_backend check를 실행한다. 다른 폴더의 .env를 복사하지 않는다.
 - 스키마 변경: prepare는 마이그레이션을 복사한다. 새 worktree에서 setup으로 다시 준비한다. 앱 up만으로 스키마를 갱신하지 않는다.
