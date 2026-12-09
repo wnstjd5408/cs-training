@@ -23,9 +23,10 @@ AWS 계정의 비용 경보, 감사 로그, 감사 이벤트 알림을 Terraform
 | `cloudtrail.tf` | 트레일 `cs-learning-audit`, 로그 버킷과 공개 차단·암호화·소유권·정책 | ap-northeast-2 | 콘솔에서 만든 것을 가져옴 |
 | `alerts.tf` | SNS 토픽 `<owner>-cs-learning-audit-alerts`·이메일 구독, EventBridge 규칙 `<owner>-cs-learning-…`·대상 | ap-northeast-1(STS), us-east-1(IAM) | 새로 만듦 |
 | `github-oidc/` | GitHub OIDC 공급자, IAM 역할 `<owner>-infra-plan`·`<owner>-infra-apply` | 글로벌 | 새로 만듦. CD 전용이며 상태 파일이 따로다. CD가 아니라 사람이 로컬에서 적용한다 |
-| `vercel-oidc/` | Vercel OIDC 공급자(team issuer), IAM 역할 `<owner>-vercel-bedrock-prd`·`<owner>-vercel-bedrock-preview`와 Bedrock 호출 정책 | 글로벌(호출 리전 ap-northeast-1) | 새로 만듦(MEG-119). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "Vercel OIDC 역할" 절 참고 |
+| `vercel-oidc/` | Vercel OIDC 공급자(team issuer), IAM 역할 `<owner>-vercel-bedrock-prd`·`<owner>-vercel-bedrock-preview`와 Bedrock 호출 정책, NRAG 질의 정책 `nrag-query`(`nrag.tf`) | 글로벌(호출 리전 ap-northeast-1, NRAG는 ap-northeast-2) | 새로 만듦(MEG-119, NRAG는 MEG-306). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "Vercel OIDC 역할"·"NRAG 앱·동기화 권한" 절 참고 |
 | `db-backup/` | 백업 버킷 `<owner>-cs-learning-db-backup`(공개 차단·SSE-S3·TLS 강제·버전 관리·수명 주기), IAM 역할 `<owner>-db-backup`과 업로드 정책 | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-94). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "DB·이미지 백업" 절 참고 |
 | `nrag-aurora/` | VPC `<owner>-nrag-aurora`(사설 서브넷 2개, 인바운드 없는 보안 그룹), Aurora PostgreSQL Serverless v2 클러스터 `<owner>-nrag-aurora`·writer 1대·파라미터 그룹, 시크릿 `<owner>-nrag-{reader,writer}-{stg,prd}`, ACU 경보·SNS 토픽 `<owner>-nrag-aurora-alerts` | ap-northeast-2 | 새로 만듦(MEG-306). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. DB 안의 스키마는 `nrag-db/`. "NRAG Aurora" 절 참고 |
+| `nrag-sync/` | IAM 역할 `<owner>-nrag-sync-stg`·`<owner>-nrag-sync-prd`(GitHub OIDC)와 동기화 정책 | 글로벌(조회·호출 리전 ap-northeast-2) | 새로 만듦(MEG-306). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "NRAG 앱·동기화 권한" 절 참고 |
 
 `imports.tf`의 `import` 블록이 콘솔 리소스를 상태로 가져온다. 가져온 리소스는 `plan`에서 변경·삭제가 0건이어야 한다.
 
@@ -229,7 +230,7 @@ aws iam list-service-specific-credentials --user-name $u --query "ServiceSpecifi
 **되돌리기**
 
 - 변경을 되돌리려면 변경 PR을 revert하는 PR을 올려 병합하고 CD 승인을 거친다. 가져온 리소스를 삭제하는 revert는 위 "되돌리기" 절의 주의를 따른다.
-- CD를 끄려면 `.github/workflows/infra-cd.yml`을 지우는 PR을 올린다. AWS 쪽 역할은 "정리(삭제) 방법"의 8단계에서 지운다. 비상 때는 `infra-apply` Environment를 지우거나 역할 정책을 비워도 apply가 멈춘다.
+- CD를 끄려면 `.github/workflows/infra-cd.yml`을 지우는 PR을 올린다. AWS 쪽 역할은 "정리(삭제) 방법"의 9단계에서 지운다. 비상 때는 `infra-apply` Environment를 지우거나 역할 정책을 비워도 apply가 멈춘다.
 
 **알아 둘 것**
 
@@ -275,7 +276,7 @@ Vercel 배포의 FastAPI가 장기 키 없이 Bedrock을 부를 때 맡는 역�
    terraform init "-backend-config=../backend.hcl"
    terraform plan "-out=plan.tfplan"
    ```
-   `Plan: 5 to add, 0 to change, 0 to destroy.`가 나와야 한다(공급자 1, 역할 2, 역할 정책 2).
+   `Plan: 5 to add, 0 to change, 0 to destroy.`가 나와야 한다(공급자 1, 역할 2, 역할 정책 2). 이 개수는 `nrag_enabled = false`일 때다. 기본값 `true`면 NRAG 질의 정책 2개가 더해져 7개가 되고, `nrag-aurora/`의 클러스터·시크릿이 있어야 plan이 된다("NRAG 앱·동기화 권한" 절). 처음 만들 때 Aurora가 아직 없으면 `terraform.tfvars`에 `nrag_enabled = false`를 넣는다.
 3. 적용하고 역할 ARN을 확인한다. ARN에는 계정 ID가 있으므로 이슈나 PR에 옮기지 않는다.
    ```powershell
    terraform apply plan.tfplan
@@ -405,7 +406,7 @@ aws s3api list-object-versions --bucket $bucket --prefix db/latest/backup.tar --
 
 ## NRAG Aurora (MEG-306)
 
-CS Agent가 노트 문단을 의미로 찾을 때 쓰는 벡터 저장소다. 설계는 MEG-306 "Aurora 아키텍처 설계 v0.2"(결정 A1~A9, 2026-12-02 수락)를 따른다. 동기화 작업이 Supabase 노트를 문단으로 나눠 임베딩을 넣고, FastAPI가 질의할 때 읽는다. 앱·동기화 코드와 그 IAM 권한은 이 폴더에 없고 다음 PR에서 따로 올린다.
+CS Agent가 노트 문단을 의미로 찾을 때 쓰는 벡터 저장소다. 설계는 MEG-306 "Aurora 아키텍처 설계 v0.3"(결정 A1~A10)을 따른다. 동기화 작업이 Supabase 노트를 문단으로 나눠 임베딩을 넣고, FastAPI가 질의할 때 읽는다. 앱·동기화의 IAM 권한은 아래 "NRAG 앱·동기화 권한" 절에 있고, 앱·동기화 코드는 이 폴더에 없다.
 
 **구성**
 
@@ -514,7 +515,7 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
 
 **정리 (사람)**
 
-두 장치가 실수로 지우는 것을 막는다. 동기화 작업과 앱의 Aurora 경로를 먼저 끈다.
+두 장치가 실수로 지우는 것을 막는다. 동기화 작업과 앱의 Aurora 경로를 먼저 끈다. 그다음 "NRAG 앱·동기화 권한" 절의 "되돌리기"대로 권한을 먼저 걷는다. 클러스터·시크릿이 사라지면 `nrag-sync/`와 `vercel-oidc/`의 plan이 이름 조회에서 실패하기 때문이다.
 
 - **`prevent_destroy`:** `main.tf`의 클러스터·writer 인스턴스·사용자 시크릿에 있다. 이것이 있으면 `terraform destroy`가 plan 단계에서 멈추고 아무것도 지우지 않는다. 지울 때만 `main.tf`에서 `lifecycle { prevent_destroy = true }` 블록 3개를 로컬에서 지운다. 이 수정은 커밋하지 않는다.
 - **클러스터 삭제 보호:** 클러스터만 막고 인스턴스는 막지 않는다(AWS 문서 "Deleting Aurora DB clusters and DB instances"). 그래서 위 `prevent_destroy`를 함께 둔다. 아래 첫 명령으로 끈다.
@@ -545,6 +546,136 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 
 영구 삭제는 뒤에서 비동기로 끝난다(AWS DeleteSecret 문서). 1)을 다시 실행해 목록에서 사라진 것을 본 뒤에 같은 이름으로 다시 만든다.
 
+## NRAG 앱·동기화 권한 (MEG-306)
+
+노트 의미 검색의 IAM 권한이다. 설계 v0.3 5절과 결정 A1·A8을 따른다. 기존 앱 역할에는 질의 권한을 더하고(`vercel-oidc/nrag.tf`), 동기화 작업용 역할은 새 폴더 `nrag-sync/`에 둔다. 동기화 작업과 검색기 코드는 이 절에 없고 다음 PR에서 따로 올린다.
+
+**구성**
+
+| 주체 | 허용 | 리소스 |
+|---|---|---|
+| 앱 prd 역할 `<owner>-vercel-bedrock-prd` | `rds-data:ExecuteStatement`, `secretsmanager:GetSecretValue`, `bedrock:InvokeModel` | 클러스터, 시크릿 `<owner>-nrag-reader-prd`, 서울 Titan V2 |
+| 앱 preview 역할 `<owner>-vercel-bedrock-preview` | 같음 | 클러스터, 시크릿 `<owner>-nrag-reader-stg`, 서울 Titan V2 |
+| 동기화 역할 `<owner>-nrag-sync-<env>` | `rds-data:ExecuteStatement`·`BatchExecuteStatement`, `secretsmanager:GetSecretValue`, `bedrock:InvokeModel` | 클러스터, 시크릿 `<owner>-nrag-writer-<env>`, 서울 Titan V2 |
+
+- **경계:** Data API 권한은 클러스터 단위다. 어느 DB·DB 사용자로 실행할지는 시크릿이 정하므로 시크릿을 나눠 준다. 앱 역할에는 writer 시크릿이 없고, 동기화 역할에는 reader 시크릿과 다른 환경 시크릿이 없다.
+- **Preview 한계(A8):** Preview 역할은 PR 미리보기 배포도 맡을 수 있다("Vercel OIDC 역할" 절). 그래서 stg 질의 시크릿만 준다. 노출되는 것은 공개 노트의 벡터와 해시뿐이다.
+- **동기화 역할 신뢰:** 이 저장소의 GitHub Environment `nrag-sync-<env>`에서 온 토큰만 받는다(`sub` = `repo:<owner@ID/name@ID>:environment:nrag-sync-<env>`). GitHub OIDC 공급자는 `github-oidc/`가 만든 것을 조회해 쓴다.
+- **Titan:** 서울(`ap-northeast-2`) 기반 모델 ARN 하나만, `aws:RequestedRegion` 조건과 함께 준다(A1). 생성 모델(도쿄 글로벌 추론 프로필) 권한은 바뀌지 않는다.
+- **ARN 참조:** 클러스터·시크릿·GitHub 공급자를 이름으로 찾는 data source로 읽는다. ARN에 계정 ID가 있어 변수나 커밋에 두지 않는다. 그래서 `nrag-aurora/`를 적용한 뒤에만 두 폴더의 plan이 된다. 정책에는 apply 때 찾은 시크릿 ARN(끝의 임의 6자 포함)이 들어간다. NRAG 시크릿을 지우고 다시 만들었으면 두 폴더를 다시 plan·apply한다. 그러지 않으면 Data API 호출이 `AccessDeniedException`으로 실패한다.
+- 트랜잭션 API(`BeginTransaction` 등)는 주지 않았다. 동기화는 없는 문단만 넣고 사라진 문단만 지워 다시 실행해도 결과가 같다(설계 4.2절).
+
+**적용 순서 (사람, 로컬)**
+
+`nrag-aurora/` 적용, 스키마 적용, 비밀번호 설정이 끝나 있어야 한다. Infra CD는 두 폴더를 실행하지 않는다. 저장소 루트에서 시작한다.
+
+1. 앱 역할에 질의 권한을 더한다.
+   ```powershell
+   cd infra\vercel-oidc
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `Plan: 2 to add, 0 to change, 0 to destroy.`(역할 정책 `nrag-query` 2개)가 나와야 한다. change나 destroy가 있으면 적용하지 말고 PR에 알린다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   cd ..
+   ```
+2. **역할을 만들기 전에** GitHub Environment `nrag-sync-stg`·`nrag-sync-prd`를 만들고 배포 브랜치 규칙을 건다(필수). 역할 신뢰 정책은 Environment 이름만 본다. 브랜치는 이 규칙이 막는다. 워크플로가 없는 Environment를 가리키면 GitHub가 보호 없이 새로 만든다. 그래서 규칙 없이 역할부터 있으면 아무 브랜치의 워크플로나 prd writer 권한을 얻는다.
+   - 저장소 **Settings → Environments → New environment**로 둘을 만든다.
+   - **Deployment branches and tags**를 **Selected branches and tags**로 바꾼다. `nrag-sync-prd`는 `main`만, `nrag-sync-stg`는 `main`·`staging`만 넣는다. 예약 실행은 기본 브랜치(`main`)에서만 돈다.
+   - 필수 승인자는 두지 않는다. 두면 하루 1회 실행이 승인을 기다리며 멈춘다.
+   - 확인: 아래 두 명령이 각각 `main` 한 줄, `main`·`staging` 두 줄만 내야 한다. 빈 결과면 규칙이 없는 것이니 다음 단계로 가지 않는다.
+   ```powershell
+   gh api repos/wnstjd5408/cs-training/environments/nrag-sync-prd/deployment-branch-policies --jq '.branch_policies[].name'
+   gh api repos/wnstjd5408/cs-training/environments/nrag-sync-stg/deployment-branch-policies --jq '.branch_policies[].name'
+   ```
+3. 동기화 역할을 만든다.
+   ```powershell
+   cd nrag-sync
+   Copy-Item terraform.tfvars.example terraform.tfvars   # owner를 채운다
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `Plan: 4 to add, 0 to change, 0 to destroy.`(역할 2, 역할 정책 2)가 나와야 한다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   terraform output role_arns   # GitHub Environment의 AWS_ROLE_ARN. 이슈·PR에 옮기지 않는다
+   cd ..
+   ```
+4. 경계를 확인한다(읽기 전용). 역할마다 자기 시크릿만 `allowed`이고 나머지 셋은 `implicitDeny`여야 한다. 시크릿 하나씩 따로 시험하므로 결과 순서에 기대지 않는다. 출력에는 ARN이 없고, 명령 안에서만 ARN을 쓴다.
+   ```powershell
+   $o = "<owner>"
+   $acct = aws sts get-caller-identity --query Account --output text
+   $names = 'reader-stg', 'reader-prd', 'writer-stg', 'writer-prd'
+   $s = @{}; foreach ($n in $names) { $s[$n] = aws secretsmanager describe-secret --region ap-northeast-2 --secret-id "$o-nrag-$n" --query ARN --output text }
+   if (-not $acct -or ($names | Where-Object { -not $s[$_] })) { throw "계정이나 시크릿 ARN을 읽지 못했다" }
+   # 역할 이름 접미사 = allowed여야 하는 시크릿
+   $own = [ordered]@{ 'vercel-bedrock-prd' = 'reader-prd'; 'vercel-bedrock-preview' = 'reader-stg'; 'nrag-sync-stg' = 'writer-stg'; 'nrag-sync-prd' = 'writer-prd' }
+   foreach ($role in $own.Keys) {
+     $line = foreach ($n in $names) {
+       $d = aws iam simulate-principal-policy --policy-source-arn "arn:aws:iam::${acct}:role/$o-$role" --action-names secretsmanager:GetSecretValue `
+         --resource-arns $s[$n] --query "EvaluationResults[0].EvalDecision" --output text
+       $ok = if ($n -eq $own[$role]) { $d -eq 'allowed' } else { $d -ne 'allowed' }
+       "$n=$d$(if (-not $ok) { ' (틀림)' })"
+     }
+     "${role}: $($line -join ', ')"
+   }
+   ```
+   `(틀림)`이 하나라도 있으면 Vercel·GitHub 값을 넣지 말고 PR에 알린다.
+5. GitHub Environment 2개에 비밀값·변수를 넣는다(아래 표). `AWS_ROLE_ARN`은 3단계 `role_arns` 출력에서 가져온다.
+6. Vercel 환경변수를 넣는다(아래 표). Production에는 prd 값, Preview에는 Git Branch `staging`에만 stg 값을 넣는다. Preview 공통값으로 넣지 않는다. 앱은 검색기 PR이 배포된 뒤에 이 값을 읽는다.
+7. 두 폴더에서 `terraform plan`이 `No changes.`인지 확인한다.
+
+**Vercel 환경변수 (검색기가 읽는다)**
+
+| 이름 | Production | Preview(Git Branch `staging`만) | 값 얻는 곳 |
+|---|---|---|---|
+| `NRAG_CLUSTER_ARN` | 클러스터 ARN | 같은 값 | `terraform -chdir=infra/nrag-aurora output -raw cluster_arn` |
+| `NRAG_SECRET_ARN` | `reader-prd` 시크릿 ARN | `reader-stg` 시크릿 ARN | `terraform -chdir=infra/nrag-aurora output -json db_user_secret_arns` |
+| `NRAG_DATABASE` | `nrag_prd` | `nrag_stg` | 고정 |
+| `NRAG_REGION` | `ap-northeast-2` | `ap-northeast-2` | 고정(`nrag_region`) |
+
+- 임베딩 모델 ID는 환경변수로 두지 않는다. 코드 상수 `amazon.titan-embed-text-v2:0`이 IAM의 `nrag_embedding_model_id`와 같아야 하고, 문단 임베딩과도 같아야 한다(A1). 바꾸려면 IAM·코드·동기화를 함께 바꾼다.
+- 기능 플래그 이름은 검색기 PR이 정한다. 역할 전환은 기존 `AWS_ROLE_ARN`을 그대로 쓴다.
+- 값을 넣거나 바꾼 뒤에는 그 환경을 다시 배포한다.
+
+**GitHub Environment (동기화 워크플로가 읽는다)**
+
+| 이름 | 종류 | `nrag-sync-stg` | `nrag-sync-prd` |
+|---|---|---|---|
+| `AWS_ROLE_ARN` | 비밀값 | `role_arns` 출력의 `stg` | `role_arns` 출력의 `prd` |
+| `NRAG_CLUSTER_ARN` | 비밀값 | 클러스터 ARN | 같은 값 |
+| `NRAG_SECRET_ARN` | 비밀값 | `writer-stg` 시크릿 ARN | `writer-prd` 시크릿 ARN |
+| `NRAG_DATABASE` | 변수 | `nrag_stg` | `nrag_prd` |
+| `NRAG_REGION` | 변수 | `ap-northeast-2` | `ap-northeast-2` |
+| `NRAG_NOTES_API_URL` | 변수 | staging 앱의 공개 노트 API 기준 주소 | 운영 앱의 공개 노트 API 기준 주소 |
+
+- ARN은 변수가 아니라 비밀값으로 넣는다. 공개 저장소의 Actions 로그는 누구나 볼 수 있는데, 변수 값은 로그에서 가려지지 않고 비밀값은 가려진다. ARN에는 계정 ID가 있다.
+- `NRAG_NOTES_API_URL`은 공개 노트 읽기 API(E04·E05, A7)의 기준 주소다. 정확한 경로는 동기화 PR이 정한다.
+- 배포 브랜치 규칙은 필수다(적용 순서 2단계). `nrag-sync-prd`는 `main`만, `nrag-sync-stg`는 `main`·`staging`만 허용한다. 규칙을 지우거나 넓히면 그 브랜치에 워크플로를 올릴 수 있는 사람이 writer 권한을 얻는다. 첫 실행의 임베딩 호출 승인은 동기화 PR에서 따로 받는다.
+
+**되돌리기**
+
+권한만 걷고 Aurora는 남길 때도, Aurora를 지우기 전에도 이 순서로 한다. 저장소 루트에서 시작한다.
+
+1. Vercel의 `NRAG_*` 환경변수와 GitHub Environment `nrag-sync-stg`·`nrag-sync-prd`를 지운다. 동기화 워크플로가 있으면 먼저 끈다.
+2. 동기화 역할을 지운다. `Destroy complete! Resources: 4 destroyed.`여야 한다.
+   ```powershell
+   cd infra\nrag-sync
+   terraform destroy
+   cd ..
+   ```
+3. 앱 역할의 질의 권한을 걷는다. `vercel-oidc/terraform.tfvars`에 `nrag_enabled = false`를 넣고 plan이 `0 to add, 0 to change, 2 to destroy.`인지 본 뒤 적용한다. 이 값은 Aurora를 다시 쓸 때 `true`로 돌린다.
+   ```powershell
+   cd vercel-oidc
+   terraform plan "-out=plan.tfplan"
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   cd ..
+   ```
+
 ## 정리(삭제) 방법
 
 수업이 끝나면 이 폴더가 만든 리소스와 상태 버킷을 모두 지운다. 사람이 PowerShell에서 실행한다. `$o`는 owner, `$log`는 로그 버킷 이름, `$state`는 상태 버킷 이름이다.
@@ -573,15 +704,22 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    terraform destroy
    cd ..
    ```
-   마지막 줄이 `Destroy complete! Resources: 5 destroyed.`여야 한다.
-6. **백업 버킷과 역할을 지운다.** 먼저 GitHub에서 **Actions → DB Backup → Disable workflow**로 예약 실행을 끄고 `db-backup` Environment를 지운다(비밀값도 함께 지워진다). Supabase의 백업 전용 secret key도 지운다. 보관할 백업이 있으면 내려받는다. 버전 관리가 켜져 있어 이전 버전까지 지워야 하므로 S3 콘솔에서 백업 버킷을 고르고 **비우기(Empty)** 를 누른다. 그다음 이 폴더를 지운다. GitHub OIDC 공급자를 조회하므로 8단계보다 먼저 실행한다.
+   마지막 줄이 `Destroy complete! Resources: 7 destroyed.`여야 한다(NRAG 질의 정책 2개 포함). `nrag_enabled = false`로 이미 걷었다면 5개다. Aurora 클러스터·시크릿을 이미 지웠다면 먼저 `nrag_enabled = false`를 넣는다.
+6. **백업 버킷과 역할을 지운다.** 먼저 GitHub에서 **Actions → DB Backup → Disable workflow**로 예약 실행을 끄고 `db-backup` Environment를 지운다(비밀값도 함께 지워진다). Supabase의 백업 전용 secret key도 지운다. 보관할 백업이 있으면 내려받는다. 버전 관리가 켜져 있어 이전 버전까지 지워야 하므로 S3 콘솔에서 백업 버킷을 고르고 **비우기(Empty)** 를 누른다. 그다음 이 폴더를 지운다. GitHub OIDC 공급자를 조회하므로 9단계보다 먼저 실행한다.
    ```powershell
    cd db-backup
    terraform destroy
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 9 destroyed.`여야 한다.
-7. **NRAG Aurora를 지운다.** 먼저 동기화 작업과 앱의 Aurora 경로를 끈다. `nrag-aurora/main.tf`의 `prevent_destroy` 블록 3개를 로컬에서만 지우고(커밋하지 않는다) 삭제 보호를 끈 뒤 이 폴더를 지운다. 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다. 자세한 내용은 "NRAG Aurora" 절의 "정리"에 있다.
+7. **NRAG 동기화 역할을 지운다.** 먼저 GitHub에서 동기화 워크플로를 끄고 `nrag-sync-stg`·`nrag-sync-prd` Environment를 지운다. 이 폴더는 클러스터·시크릿과 GitHub OIDC 공급자를 조회하므로 8·9단계보다 먼저 실행한다.
+   ```powershell
+   cd nrag-sync
+   terraform destroy
+   cd ..
+   ```
+   마지막 줄이 `Destroy complete! Resources: 4 destroyed.`여야 한다.
+8. **NRAG Aurora를 지운다.** 먼저 동기화 작업과 앱의 Aurora 경로를 끈다. `nrag-aurora/main.tf`의 `prevent_destroy` 블록 3개를 로컬에서만 지우고(커밋하지 않는다) 삭제 보호를 끈 뒤 이 폴더를 지운다. 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다. 자세한 내용은 "NRAG Aurora" 절의 "정리"에 있다.
    ```powershell
    cd nrag-aurora
    terraform plan -destroy   # 16 to destroy여야 한다. prevent_destroy 오류가 나면 블록부터 지운다
@@ -591,14 +729,14 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 16 destroyed.`여야 한다.
-8. **CD 역할을 지운다.** GitHub Environment 비밀값과 워크플로는 저장소에서 따로 지운다. 이 폴더는 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다.
+9. **CD 역할을 지운다.** GitHub Environment 비밀값과 워크플로는 저장소에서 따로 지운다. 이 폴더는 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다.
    ```powershell
    cd github-oidc
    terraform destroy
    ```
    마지막 줄이 `Destroy complete! Resources: 5 destroyed.`여야 한다.
-9. **상태 버킷을 지운다.** 버전 관리가 켜져 있어 이전 버전까지 지워야 한다. S3 콘솔에서 상태 버킷을 고르고 **비우기(Empty)** 다음 **삭제(Delete)** 를 누른다.
-10. **삭제 확인:** 아래 명령이 모두 빈 결과나 NotFound(404) 오류를 내야 한다.
+10. **상태 버킷을 지운다.** 버전 관리가 켜져 있어 이전 버전까지 지워야 한다. S3 콘솔에서 상태 버킷을 고르고 **비우기(Empty)** 다음 **삭제(Delete)** 를 누른다.
+11. **삭제 확인:** 아래 명령이 모두 빈 결과나 NotFound(404) 오류를 내야 한다.
    ```powershell
    aws budgets describe-budgets --account-id (aws sts get-caller-identity --query Account --output text) --query "Budgets[?BudgetName=='cs-learning-monthly']"
    aws ce get-anomaly-monitors --query "AnomalyMonitors[?contains(MonitorName, '$o')]"
@@ -616,6 +754,8 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    aws iam get-role --role-name "$o-vercel-bedrock-preview"   # NoSuchEntity
    aws s3api head-bucket --bucket "$o-cs-learning-db-backup"  # 404
    aws iam get-role --role-name "$o-db-backup"                # NoSuchEntity
+   aws iam get-role --role-name "$o-nrag-sync-stg"            # NoSuchEntity
+   aws iam get-role --role-name "$o-nrag-sync-prd"            # NoSuchEntity
    aws rds describe-db-clusters --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora"   # DBClusterNotFoundFault
    aws ec2 describe-vpcs --region ap-northeast-2 --filters "Name=tag:Name,Values=$o-nrag-aurora" --query "Vpcs[].VpcId"
    aws secretsmanager list-secrets --region ap-northeast-2 --include-planned-deletion --filters "Key=name,Values=$o-nrag-" --query "SecretList[].[Name,DeletedDate]" --output text   # 모두 DeletedDate가 있어야 한다
