@@ -5,6 +5,7 @@
 """
 
 import json
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -23,6 +24,13 @@ MAX_RETRY_AFTER_SECONDS = 60
 # 읽으면 약 18분이라 워크플로 시간 제한(30분) 안이다. 노트가 이만큼 늘면 읽는 방식을 다시 정한다.
 MAX_NOTES = 1000
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+# Vercel 배포 보호 우회(Protection Bypass for Automation). 헤더 하나로 통과하며 쿠키는 필요 없다.
+# https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation
+# x-vercel-set-bypass-cookie는 보내지 않는다(브라우저용이고, 쿠키를 심으려고 리다이렉트로 답한다).
+BYPASS_HEADER = "x-vercel-protection-bypass"
+_BYPASS_TOKEN = re.compile(r"[A-Za-z0-9_-]{16,128}")
+# 보호에 막힌 응답의 표시: SSO 논스 쿠키, 또는 vercel.com 로그인으로 보내는 리다이렉트.
+_VERCEL_SSO_COOKIE = "_vercel_sso_nonce"
 
 CONNECT_TIMEOUT_SECONDS = 5
 BEDROCK_READ_TIMEOUT_SECONDS = 30
@@ -71,6 +79,28 @@ def notes_base_url(value: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def checked_bypass_token(value: str | None) -> str | None:
+    """NRAG_NOTES_BYPASS_TOKEN(선택)을 검사한다. 비어 있으면 None이다. 오류에 값을 넣지 않는다."""
+    token = (value or "").strip()
+    if not token:
+        return None
+    if not _BYPASS_TOKEN.fullmatch(token):
+        raise SyncError("notes_bypass_token_invalid")
+    return token
+
+
+def _blocked_by_vercel(response: httpx.Response) -> bool:
+    if any(_VERCEL_SSO_COOKIE in cookie for cookie in response.headers.get_list("set-cookie")):
+        return True
+    if 300 <= response.status_code < 400:
+        try:
+            host = urlsplit(response.headers.get("location", "")).hostname or ""
+        except ValueError:
+            return False
+        return host == "vercel.com" or host.endswith(".vercel.com")
+    return False
+
+
 class NotesApi:
     """로그인 없이 공개 노트를 읽는다(A7). 쿠키·인증 헤더를 보내지 않으므로 API가 공개 노트만 준다."""
 
@@ -79,10 +109,18 @@ class NotesApi:
         base_url: str,
         client: httpx.Client | None = None,
         *,
+        bypass_token: str | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ):
         self._base = notes_base_url(base_url)
+        # 우회 토큰은 요청마다 붙인다(클라이언트 기본 헤더에 두지 않는다). 주소는 늘 self._base로 시작하고
+        # 리다이렉트를 따라가지 않으므로 토큰은 NRAG_NOTES_API_URL의 호스트로만 간다.
+        token = checked_bypass_token(bypass_token)
+        if token and self._base.startswith("http://"):
+            raise SyncError("notes_bypass_token_needs_https")
+        self._headers = {BYPASS_HEADER: token} if token else {}
+        self.bypass = bool(token)
         # 리다이렉트를 따라가지 않는다. 배포 보호가 로그인 화면으로 보내면 노트가 아닌 응답을 받게 된다.
         self._client = client or httpx.Client(
             timeout=NOTES_TIMEOUT_SECONDS, follow_redirects=False,
@@ -102,7 +140,7 @@ class NotesApi:
             self._last = self._clock()
             self.requests += 1
             try:
-                response = self._client.get(f"{self._base}{path}")
+                response = self._client.get(f"{self._base}{path}", headers=self._headers, follow_redirects=False)
             except httpx.HTTPError:
                 raise SyncError(f"{stage}_request_failed") from None
             if response.status_code != 429 or attempt:
@@ -113,8 +151,10 @@ class NotesApi:
             self._sleep(min(seconds, MAX_RETRY_AFTER_SECONDS))
         raise AssertionError("unreachable")
 
-    @staticmethod
-    def _json(response: httpx.Response, stage: str) -> dict[str, Any]:
+    def _json(self, response: httpx.Response, stage: str) -> dict[str, Any]:
+        if response.status_code != 200 and _blocked_by_vercel(response):
+            # Vercel 배포 보호에 막혔다. 우회 토큰(NRAG_NOTES_BYPASS_TOKEN)이 없거나 틀렸다.
+            raise SyncError(f"{stage}_vercel_protection" + ("_token_rejected" if self.bypass else ""))
         if response.status_code != 200:
             # 401·403·3xx면 배포 보호(Vercel Deployment Protection)나 잘못된 주소일 수 있다.
             raise SyncError(f"{stage}_http_{response.status_code}")

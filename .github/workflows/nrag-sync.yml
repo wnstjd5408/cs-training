@@ -177,6 +177,9 @@ jobs:
           ALLOW_LARGE_DELETE: ${{ steps.settings.outputs.allow_large_delete }}
           TARGET_ENV: ${{ matrix.env }}
           NRAG_NOTES_API_URL: ${{ vars.NRAG_NOTES_API_URL }}
+          # Vercel 배포 보호 우회 토큰(선택). staging 앱 주소만 보호가 걸려 있어 stg에서만 넘긴다. 비밀값이 없으면
+          # 빈 값이고, 그러면 헤더를 붙이지 않는다. dry-run도 노트 API를 읽으므로 이 값은 모든 모드에 넘긴다.
+          NRAG_NOTES_BYPASS_TOKEN: ${{ matrix.env == 'stg' && secrets.NRAG_NOTES_BYPASS_TOKEN || '' }}
           NRAG_DATABASE: ${{ vars.NRAG_DATABASE }}
           NRAG_REGION: ${{ vars.NRAG_REGION }}
           NRAG_CLUSTER_ARN: ${{ steps.settings.outputs.mode != 'dry-run' && secrets.NRAG_CLUSTER_ARN || '' }}

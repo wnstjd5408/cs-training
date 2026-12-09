@@ -7,6 +7,7 @@
            사람 승인이 필요하다(거버넌스 8절). 승인 기록 번호를 --run-id로 남긴다.
 
 환경변수: NRAG_NOTES_API_URL(앱 주소), plan·apply는 NRAG_CLUSTER_ARN·NRAG_SECRET_ARN·NRAG_DATABASE·NRAG_REGION도.
+NRAG_NOTES_BYPASS_TOKEN(선택)이 있으면 노트 API 요청에 Vercel 배포 보호 우회 헤더를 붙인다.
 AWS 자격증명은 표준 경로(GitHub OIDC로 받은 환경변수)에서 읽는다.
 
 출력은 개수만 담은 JSON 한 덩어리다. 종료 코드: 0 끝남, 1 실패, 2 설정 오류, 3 호출 상한에 닿아 일부만 함.
@@ -25,7 +26,7 @@ from .clients import DataApi, NotesApi, TitanEmbedder
 
 DATABASES = ("nrag_stg", "nrag_prd")
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-CONFIG_ERROR_PREFIXES = ("missing_", "notes_url_")
+CONFIG_ERROR_PREFIXES = ("missing_", "notes_url_", "notes_bypass_token_")
 CONFIG_ERRORS = ("max_calls_required", "max_calls_out_of_range", "run_id_required", "database_not_allowed",
                  "region_not_allowed")
 
@@ -62,9 +63,11 @@ def run(args: argparse.Namespace, env: Mapping[str, str], *, notes_api=None, dat
         database = _database(env)
     if args.mode == "apply" and embedder is None:
         embedder = TitanEmbedder()
-    notes_api = notes_api or NotesApi(_required(env, "NRAG_NOTES_API_URL"))
+    notes_api = notes_api or NotesApi(_required(env, "NRAG_NOTES_API_URL"),
+                                      bypass_token=env.get("NRAG_NOTES_BYPASS_TOKEN"))
     corpus = sync.build_corpus(notes_api.read_public_notes())
-    extra = {"notes_requests": notes_api.requests, "notes_gone": notes_api.gone}
+    extra = {"notes_requests": notes_api.requests, "notes_gone": notes_api.gone,
+             "notes_bypass": bool(getattr(notes_api, "bypass", False))}
     if args.mode == "dry-run":
         return {**sync.dry_run_report(corpus), **extra}
     extra["database"] = env.get("NRAG_DATABASE", "").strip() or None

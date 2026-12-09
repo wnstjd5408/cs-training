@@ -58,12 +58,33 @@ NRAG_NOTES_API_URL=http://localhost:8000 uv run python -m nrag_sync --mode dry-r
 | 이름 | 쓰는 모드 | 값 |
 |---|---|---|
 | `NRAG_NOTES_API_URL` | 전부 | 앱 주소(`scheme://host`). 경로는 코드가 `/api/notes`를 붙인다. 로컬 밖에서는 https만 받는다 |
+| `NRAG_NOTES_BYPASS_TOKEN` | 전부(선택) | Vercel 배포 보호 우회 값. 있으면 노트 API 요청에 `x-vercel-protection-bypass` 헤더로 붙인다. 없으면 붙이지 않는다 |
 | `NRAG_CLUSTER_ARN` | plan·apply | Aurora 클러스터 ARN |
 | `NRAG_SECRET_ARN` | plan·apply | 그 환경의 **writer** 시크릿 ARN |
 | `NRAG_DATABASE` | plan·apply | `nrag_stg` 또는 `nrag_prd` |
 | `NRAG_REGION` | plan·apply | `ap-northeast-2`만 받는다(A1) |
 
 GitHub Environment `nrag-sync-stg`·`nrag-sync-prd`에 넣는 방법은 `infra/README.md` "NRAG 앱·동기화 권한" 절에 있다(cs-training#258). ARN은 비밀값으로, 나머지는 변수로 넣는다.
+
+### Vercel 배포 보호와 우회 토큰 (stg)
+
+staging 앱 주소에는 Vercel 배포 보호가 걸려 있다. 로그인 없이 `/api/notes`를 부르면 401(또는 `vercel.com` 로그인으로 가는 302)이 오고, 동기화는 `notes_list_vercel_protection`으로 멈춘다(토큰을 보냈는데도 막히면 `notes_list_vercel_protection_token_rejected`). 운영 주소는 보호가 없다.
+
+Vercel의 [Protection Bypass for Automation](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation) 값을 `x-vercel-protection-bypass` 헤더로 보내면 통과한다. 쿠키는 필요 없다.
+
+사람이 할 일:
+
+1. Vercel 프로젝트 **Settings → Deployment Protection → Protection Bypass for Automation**에서 값을 만든다.
+2. GitHub Environment `nrag-sync-stg`의 **비밀값** `NRAG_NOTES_BYPASS_TOKEN`으로 넣는다. `nrag-sync-prd`에는 넣지 않는다.
+3. `mode: dry-run`을 돌려 보고의 `notes_bypass: true`와 노트 개수를 본다.
+
+알아 둘 것:
+
+- 이 값은 프로젝트의 보호된 배포 전체를 여는 값이다. 변수가 아니라 비밀값으로만 둔다. 값을 지우거나 다시 만들면 동기화가 `notes_list_vercel_protection_token_rejected`로 멈춘다.
+- Vercel은 값을 만들면 배포에 `VERCEL_AUTOMATION_BYPASS_SECRET` 시스템 환경변수로도 넣어 준다(Vercel 문서). 동기화는 이 환경변수를 쓰지 않고 GitHub 비밀값만 읽는다.
+- 동기화는 이 헤더를 `NRAG_NOTES_API_URL` 호스트로 가는 요청에만 붙이고, 리다이렉트를 따라가지 않는다. http 주소에는 붙이지 않는다(`notes_bypass_token_needs_https`). 값은 보고·오류에 나오지 않는다.
+- 워크플로는 stg 실행에만 이 비밀값을 넘긴다. prd에 넣어도 쓰이지 않는다.
+- 값의 글자가 영문·숫자·`_`·`-` 16~128자가 아니면 `notes_bypass_token_invalid`로 멈춘다.
 
 ## 실행과 승인 (사람)
 
@@ -80,6 +101,6 @@ GitHub Environment `nrag-sync-stg`·`nrag-sync-prd`에 넣는 방법은 `infra/R
 ## 미검증 (STG 첫 실행에서 확인)
 
 - Data API가 `CAST(:embedding AS vector)`와 문자열 매개변수(`text_hash` char(64))를 받는지. `plan`의 확인 문장이 먼저 알려 주지만, 그 문장(`vector_dims`) 자체도 실제 DB에서 돌려 보지 못했다
-- staging 앱 주소에 Vercel 배포 보호가 걸려 공개 API가 401·302를 주는지(`notes_list_http_401` 등으로 멈춘다)
+- 우회 토큰을 넣은 요청이 staging 공개 API에서 200 JSON을 받는지. 토큰 없이 401이 오는 것만 확인했다(2026-12-09). 헤더 방식은 Vercel 문서를 따랐다
 - GitHub 러너 IP에서 공개 읽기 속도 제한(분당 120회)과 서명 URL 제한(분당 60회)에 닿는지. 요청 사이를 1.1초 띄운다
 - Data API 호출 속도 제한과 첫 실행(약 685문단) 소요 시간

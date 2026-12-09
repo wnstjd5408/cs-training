@@ -926,3 +926,147 @@ def test_default_clients_do_not_retry_embeddings_or_follow_redirects(monkeypatch
     api = clients.NotesApi("https://app.example.test")
     assert api._client.follow_redirects is False
     assert "authorization" not in api._client.headers and "cookie" not in api._client.headers
+
+
+# --- Vercel 배포 보호 우회 토큰 ---
+
+BYPASS = "fake-bypass-token-0123456789abcd"
+
+
+def test_bypass_header_is_sent_only_when_a_token_is_set():
+    api, seen, _ = notes_api(public_handler, bypass_token=BYPASS)
+    assert api.read_public_notes() == NOTES and api.bypass is True
+    assert len(seen) == 3
+    assert all(request.headers["x-vercel-protection-bypass"] == BYPASS for request in seen)
+    assert all(request.url.host == "app.example.test" and not request.url.query for request in seen)
+    assert all("x-vercel-set-bypass-cookie" not in request.headers and "cookie" not in request.headers
+               for request in seen)
+
+    for empty in (None, "", "   "):
+        api, seen, _ = notes_api(public_handler, bypass_token=empty)
+        api.read_public_notes()
+        assert api.bypass is False
+        assert all("x-vercel-protection-bypass" not in request.headers for request in seen)
+
+
+def test_bypass_token_is_not_a_client_default_header():
+    api = clients.NotesApi("https://app.example.test", bypass_token=BYPASS)
+    assert "x-vercel-protection-bypass" not in api._client.headers
+
+
+def test_redirect_is_not_followed_so_the_token_stays_on_the_notes_host():
+    hosts = []
+
+    def handler(request):
+        hosts.append(request.url.host)
+        return httpx.Response(302, headers={"location": "https://other.example.test/api/notes"})
+
+    # 클라이언트가 리다이렉트를 따르게 만들어져 있어도 요청마다 끈다.
+    client = httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+    clock = FakeClock()
+    api = clients.NotesApi("https://app.example.test", client, bypass_token=BYPASS, clock=clock, sleep=clock.sleep)
+    with pytest.raises(sync.SyncError) as error:
+        api.read_public_notes()
+    assert str(error.value) == "notes_list_http_302" and hosts == ["app.example.test"]
+
+
+@pytest.mark.parametrize("response", [
+    httpx.Response(302, headers={"location": "https://vercel.com/sso-api?url=x&nonce=y"}),
+    httpx.Response(401, headers={"set-cookie": "_vercel_sso_nonce=abc; Path=/; Secure"}, json={}),
+    httpx.Response(307, headers={"location": "https://sso.vercel.com/login"}),
+])
+def test_vercel_protection_block_has_its_own_code(response):
+    api, seen, _ = notes_api(lambda request: response, bypass_token=BYPASS)
+    with pytest.raises(sync.SyncError) as error:
+        api.read_public_notes()
+    assert str(error.value) == "notes_list_vercel_protection_token_rejected" and len(seen) == 1
+    api, _, _ = notes_api(lambda request: response)
+    with pytest.raises(sync.SyncError) as error:
+        api.read_public_notes()
+    assert str(error.value) == "notes_list_vercel_protection"
+
+
+def test_vercel_protection_on_a_single_note_stops_instead_of_counting_it_gone():
+    blocked = httpx.Response(401, headers={"set-cookie": "_vercel_sso_nonce=abc"}, json={})
+
+    def handler(request):
+        return public_handler(request) if request.url.path == "/api/notes" else blocked
+
+    api, _, _ = notes_api(handler)
+    with pytest.raises(sync.SyncError) as error:
+        api.read_public_notes()
+    assert str(error.value) == "note_vercel_protection"
+    assert api.gone == 0
+
+
+def test_plain_redirect_or_401_keeps_the_http_code():
+    api, _, _ = notes_api(lambda request: httpx.Response(302, headers={"location": "https://evilvercel.com/x"}))
+    with pytest.raises(sync.SyncError, match="notes_list_http_302"):
+        api.list_note_ids()
+    api, _, _ = notes_api(lambda request: httpx.Response(401, json={}))
+    with pytest.raises(sync.SyncError, match="notes_list_http_401"):
+        api.list_note_ids()
+
+
+@pytest.mark.parametrize("value", ["short", "has space in the token value", "line\nbreak-in-token-value",
+                                   "x" * 129, "non-ascii-é-token-value"])
+def test_invalid_bypass_token_stops_without_echoing_it(value):
+    with pytest.raises(sync.SyncError) as error:
+        clients.NotesApi("https://app.example.test", bypass_token=value)
+    assert str(error.value) == "notes_bypass_token_invalid"
+
+
+def test_bypass_token_is_refused_over_plain_http():
+    with pytest.raises(sync.SyncError, match="notes_bypass_token_needs_https"):
+        clients.NotesApi("http://localhost:8000", bypass_token=BYPASS)
+
+
+def test_main_passes_the_token_to_the_notes_client_and_never_prints_it(monkeypatch):
+    made = {}
+
+    class Recorder(FakeNotes):
+        def __init__(self, base_url, *, bypass_token=None):
+            super().__init__()
+            made["url"], made["token"] = base_url, bypass_token
+            self.bypass = bool(bypass_token)
+
+    monkeypatch.setattr("nrag_sync.__main__.NotesApi", Recorder)
+    out = io.StringIO()
+    assert main(["--mode", "dry-run"], env={**ENV, "NRAG_NOTES_BYPASS_TOKEN": BYPASS}, out=out) == 0
+    assert made == {"url": ENV["NRAG_NOTES_API_URL"], "token": BYPASS}
+    report = json.loads(out.getvalue())
+    assert report["notes_bypass"] is True and BYPASS not in out.getvalue()
+
+    out = io.StringIO()
+    assert main(["--mode", "dry-run"], env=ENV, out=out) == 0
+    assert made["token"] is None and json.loads(out.getvalue())["notes_bypass"] is False
+
+
+def test_main_reports_a_bad_token_as_a_config_error_without_the_value(capsys):
+    out = io.StringIO()
+    bad = "bad token value with spaces"
+    assert main(["--mode", "dry-run"], env={**ENV, "NRAG_NOTES_BYPASS_TOKEN": bad}, out=out) == 2
+    assert json.loads(out.getvalue())["error"] == "notes_bypass_token_invalid"
+    captured = capsys.readouterr()
+    assert bad not in out.getvalue() + captured.out + captured.err
+
+
+def test_rate_limit_retry_sends_the_bypass_header_again():
+    answers = iter([httpx.Response(429, headers={"retry-after": "1"}), httpx.Response(200, json={"notes": []})])
+    api, seen, _ = notes_api(lambda request: next(answers), bypass_token=BYPASS)
+    assert api.list_note_ids() == []
+    assert [request.headers.get("x-vercel-protection-bypass") for request in seen] == [BYPASS, BYPASS]
+
+
+def test_connection_failure_reports_a_fixed_code_without_the_token(monkeypatch, capsys):
+    def handler(request):
+        raise httpx.ConnectError(f"cannot connect with {request.headers['x-vercel-protection-bypass']}", request=request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("nrag_sync.__main__.NotesApi",
+                        lambda url, *, bypass_token=None: clients.NotesApi(url, client, bypass_token=bypass_token))
+    out = io.StringIO()
+    assert main(["--mode", "dry-run"], env={**ENV, "NRAG_NOTES_BYPASS_TOKEN": BYPASS}, out=out) == 1
+    assert json.loads(out.getvalue())["error"] == "notes_list_request_failed"
+    captured = capsys.readouterr()
+    assert BYPASS not in out.getvalue() + captured.out + captured.err
