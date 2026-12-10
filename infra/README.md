@@ -651,9 +651,11 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 | `NRAG_DATABASE` | 변수 | `nrag_stg` | `nrag_prd` |
 | `NRAG_REGION` | 변수 | `ap-northeast-2` | `ap-northeast-2` |
 | `NRAG_NOTES_API_URL` | 변수 | staging 앱의 공개 노트 API 기준 주소 | 운영 앱의 공개 노트 API 기준 주소 |
+| `NRAG_NOTES_BYPASS_TOKEN` | 비밀값 | Vercel Protection Bypass for Automation 값 | 넣지 않는다 |
 
 - ARN은 변수가 아니라 비밀값으로 넣는다. 공개 저장소의 Actions 로그는 누구나 볼 수 있는데, 변수 값은 로그에서 가려지지 않고 비밀값은 가려진다. ARN에는 계정 ID가 있다.
-- `NRAG_NOTES_API_URL`은 공개 노트 읽기 API(E04·E05, A7)의 기준 주소다. 정확한 경로는 동기화 PR이 정한다.
+- `NRAG_NOTES_API_URL`은 공개 노트 읽기 API(E04·E05, A7)의 기준 주소다(`scheme://host`). 경로는 동기화 코드가 붙인다.
+- `NRAG_NOTES_BYPASS_TOKEN`은 staging 앱 주소의 Vercel 배포 보호를 지나는 값이다. 만드는 곳과 주의점은 `backend/nrag_sync/README.md` "Vercel 배포 보호와 우회 토큰" 절에 있다.
 - 배포 브랜치 규칙은 필수다(적용 순서 2단계). `nrag-sync-prd`는 `main`만, `nrag-sync-stg`는 `main`·`staging`만 허용한다. 규칙을 지우거나 넓히면 그 브랜치에 워크플로를 올릴 수 있는 사람이 writer 권한을 얻는다. 첫 실행의 임베딩 호출 승인은 동기화 PR에서 따로 받는다.
 
 **되돌리기**

@@ -234,6 +234,79 @@ console.log(r.status, (await r.json()).error.fields.map((f) => f.name))
 
 **검증 상태:** 플래그 동작은 단위 테스트(`backend/tests/test_agent_wiki.py`)로만 확인했다. 실제 Vercel 배포와 실제 DB에서 켜고 끈 기록은 아직 없다.
 
+## CS Agent 노트 의미 검색 플래그 (MEG-306)
+
+CS Agent "AI에게 질문"의 노트 근거 검색을 키워드(`note-keyword-v1`)에서 하이브리드(`note-hybrid-v1`, 키워드 + Aurora 의미 검색)로 바꾸는 환경변수 `CS_AGENT_NOTE_HYBRID_ENABLED`다. **기본은 꺼짐이고, 꺼진 동안은 지금 동작 그대로다.** 화면과 E27~E32 응답 모양은 바뀌지 않는다(CS Agent 근거 확장 PRD v0.4 14·15절, MEG-306 Aurora 아키텍처 설계 v0.3 4.1절).
+
+- **켤지 정하는 곳:** MEG-306. 스테이징은 동기화와 확인 순서를 따라 켜고, 운영은 L1 평가와 G-PR 뒤에 사람이 정한다(PRD 6.3절).
+- **바꾸는 사람:** Vercel 프로젝트의 환경변수를 바꾸고 새 배포를 만들 수 있는 사람.
+- **기준 구현:** [`backend/app/agent_retrieval.py`](../backend/app/agent_retrieval.py)의 `note_hybrid_enabled()`와 `get_retriever`, [`backend/app/agent_hybrid_search.py`](../backend/app/agent_hybrid_search.py).
+
+### 켜기 전 조건
+
+1. 그 환경의 앱 역할에 Aurora Data API·질의 시크릿·서울 Titan 권한이 적용돼 있다([인프라 가이드](../infra/README.md) "NRAG 앱·동기화 권한" 절).
+2. 같은 환경에 `NRAG_CLUSTER_ARN`·`NRAG_SECRET_ARN`·`NRAG_DATABASE`·`NRAG_REGION`이 등록돼 있다. 값은 위 절의 표를 따른다. Preview에는 Git Branch `staging`에만 stg 값을 넣는다.
+3. 그 환경의 Aurora DB에 동기화 작업이 공개 노트 문단을 넣었다. 인덱스가 비어 있으면 모든 질문이 키워드로 대체된다.
+4. `AI_AUTH_MODE`가 `oidc`다(비워 두면 `oidc`). `api_key` 모드에서는 Data API를 부를 수 없어 키워드로 대체된다.
+5. MEG-306에서 사람이 켜기로 정했다.
+
+조건이 빠져도 질문은 실패하지 않는다. 키워드 결과로 답하고 실행 기록에 `note-hybrid-v1:fallback`이 남는다.
+
+### 켜면 바뀌는 것
+
+| 대상 | 꺼짐(기본) | 켜짐 |
+|---|---|---|
+| E29 노트 근거 검색 | 키워드(`note-keyword-v1`) | 질문 원문만 서울 Titan V2로 임베딩해 Aurora에서 가까운 문단 20개를 받고, 키워드 상위 20과 합쳐 상위 5를 고른다(`note-hybrid-v1`). 코사인 유사도 0.35 미만인 의미 후보는 버린다 |
+| 모델에 보내는 문단 원문 | Supabase의 지금 공개 노트 문단 | 같다. Aurora에는 원문이 없다. 의미 후보의 `(note_id, text_hash)`가 지금 문단과 맞지 않으면 버린다 |
+| 의미 검색 실패(3초 초과, 스로틀링, 권한·설정 누락, 빈 인덱스) | 해당 없음 | 키워드 결과로 답한다. 턴은 실패하지 않고 `note-hybrid-v1:fallback`이 기록된다 |
+| 턴 실행 기록 `ai_turns.retrieval_version` | `note-keyword-v1` | `note-hybrid-v1` 또는 `note-hybrid-v1:fallback` |
+| 응답(E27~E32)과 화면 | 변화 없음 | 변화 없음 |
+
+- 위키 플래그 `CS_AGENT_WIKI_ENABLED`가 켜져 있으면 위키 검색이 이긴다. 이 플래그는 무시하고 로그에 `note_hybrid_flag=ignored`를 남긴다(기술 검토 T7).
+- 노출 중단 `CS_AGENT_DISABLED`가 먼저다. 그것이 켜져 있으면 E27·E29가 503이다.
+- PR 미리보기 배포(Preview인데 브랜치가 `staging`이 아님)는 플래그가 켜져 있어도 AWS를 부르지 않고 키워드로 대체한다.
+- 대화 주제와 선택 문맥 원문은 의미 검색 질의에 넣지 않는다. 키워드 검색은 지금처럼 주제를 쓴다.
+- 플래그는 요청마다 본다. 바꾼 값은 새 배포부터 반영된다.
+
+### 값 규칙
+
+- `1`·`true`·`yes`·`on`일 때만 켜짐이다. 대소문자와 앞뒤 공백은 무시한다. 켤 때는 `1`을 쓴다.
+- 비우거나 그 밖의 값(잘못 쓴 값 포함)은 모두 꺼짐이다. 위키 플래그와 같은 규칙이다.
+
+### 켜는 순서
+
+1. 위 "켜기 전 조건"을 확인한다.
+2. Vercel 프로젝트의 **Settings → Environment Variables**에서 `CS_AGENT_NOTE_HYBRID_ENABLED`를 `1`로 등록한다. 비밀값이 아니므로 타입은 Config로 둔다. 화면용 값은 없다.
+3. 환경을 고른다. 운영은 **Production**, 스테이징은 **Preview**의 Git Branch `staging`이다. 스테이징에서 먼저 켜고 확인한다.
+4. 그 환경의 새 배포를 만든다(위 "CS Agent 노출 중단"의 켜는 순서 3번과 같다).
+5. 아래 "적용 확인"을 한다.
+6. 환경, 시각, 배포 ID, 확인 결과를 내부 배포 기록과 MEG-306에 남긴다. 값과 쿠키는 기록하지 않는다.
+
+### 끄는 순서
+
+1. 같은 환경에서 `CS_AGENT_NOTE_HYBRID_ENABLED`를 지우거나 `0`으로 바꾼다. `NRAG_*` 값은 그대로 둬도 된다(플래그가 꺼져 있으면 읽지 않는다).
+2. 켜는 순서의 4~6번을 똑같이 한다. 이번에는 아래 확인에서 꺼짐 결과가 나와야 한다.
+
+### 적용 확인
+
+응답에는 검색 방식이 나오지 않는다. 그래서 질문을 하나 보낸 뒤 서버 쪽 기록으로 확인한다. 이 확인은 생성 모델을 한 번 부르므로 AI 사용 한도를 쓴다.
+
+1. 새 배포가 그 환경의 현재 배포가 됐는지 Vercel에서 확인한다.
+2. 그 환경에 로그인해 공개 노트에서 "AI에게 질문"으로 질문을 하나 보낸다.
+3. Vercel 런타임 로그에서 그 요청의 `stage=retrieve` 줄을 본다.
+
+| 로그 | 뜻 |
+|---|---|
+| `stage=retrieve mode=hybrid … rows=… stale=… below=… semantic=… paragraphs=… ms=…` | 켜짐. 의미 검색이 됐다. `stale`은 지금 노트와 맞지 않아 버린 수, `below`는 기준값 미만이라 버린 수다 |
+| `stage=retrieve mode=hybrid_fallback reason=… step=… code=…` | 켜짐. 의미 검색이 안 돼 키워드로 답했다. `reason`은 `timeout`·`throttled`·`access_denied`·`not_found`·`config_missing`·`blocked_environment`·`empty`·`stale`·`invalid_response`·`error` 중 하나다 |
+| `stage=retrieve notes=… paragraphs=…`(`mode` 없음) | 꺼짐. 키워드 검색이다 |
+
+- 로그에는 개수·시간·오류 코드만 있다. 질문·문단 원문·ARN은 남지 않는다.
+- DB로 볼 때는 `ai_turns.retrieval_version`의 개수만 센다. 원문 열은 읽지 않는다.
+
+**검증 상태:** 플래그와 대체 경로는 단위 테스트(`backend/tests/test_agent_hybrid_search.py`)로만 확인했다. 실제 Data API의 `vector` 캐스팅, Aurora `<=>` 코사인 값이 로컬 측정과 같은지, 도쿄 → 서울 지연은 스테이징에서 확인해야 한다(Aurora 설계 v0.3 9절).
+
+
 ## 프론트 헬스체크 사용법
 
 동일 출처의 상대경로 `GET /api/health`를 호출한다. 인증 쿠키나 DB·Auth·AI 자격증명은 필요하지 않다. 단, Production의 서버 기동 설정은 충족해야 한다.
