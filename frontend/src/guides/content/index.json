@@ -3,5 +3,10 @@
     "slug": "web-request-flow",
     "title": "주소창에 google.com을 입력하면",
     "term_key": "http"
+  },
+  {
+    "slug": "tls-handshake",
+    "title": "TLS 보안 연결",
+    "term_key": "tls"
   }
 ]
