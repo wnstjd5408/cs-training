@@ -80,6 +80,22 @@ test('AC-2 계정이 없어도 같은 문구다(계정 유무를 알리지 않�
   await expect(page.getByRole('alert')).toContainText('이메일 또는 비밀번호가 맞지 않아요.')
 })
 
+test('MEG-330 AC-3 허용되지 않은 주소에서 로그인하면 이유를 알리고 입력은 그대로 둔다', async ({ page }) => {
+  await page.goto('/login')
+  // 가짜 응답은 이 합성 이메일에 403 origin_not_allowed를 준다(src/api/mocks/handlers.ts).
+  await submit(page, 'blocked-origin@example.test', PASSWORD)
+  await expect(page).toHaveURL(/\/login$/)
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('이 주소에서는 로그인할 수 없어요')
+  await expect(alert).toContainText('서비스 주소로 들어와서 다시 로그인해 주세요.')
+  // 비밀번호 오류·잠시 뒤 재시도 문구와 섞이지 않는다.
+  await expect(page.getByText('이메일 또는 비밀번호가 맞지 않아요.')).toHaveCount(0)
+  await expect(page.getByText('잠시 뒤에 다시 시도해 주세요.')).toHaveCount(0)
+  await expect(page.getByLabel('비밀번호')).not.toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByLabel('이메일')).toHaveValue('blocked-origin@example.test')
+  await expect(page.getByLabel('비밀번호')).toHaveValue(PASSWORD)
+})
+
 test('실패 뒤 올바른 계정으로 다시 로그인할 수 있다', async ({ page }) => {
   await page.goto('/login')
   await submit(page, 'member@example.test', 'wrong-password')
@@ -99,6 +115,9 @@ test('실패 종류는 서버 message가 아니라 code로 가른다', async ({ 
     return {
       credentials: classifyLoginFailure(make(401, 'invalid_credentials', '아무 글자나')),
       rateLimited: classifyLoginFailure(make(429, 'rate_limited', 'x', 30)),
+      originBlocked: classifyLoginFailure(make(403, 'origin_not_allowed', 'x')),
+      // 같은 403이라도 다른 code는 주소 문제가 아니다
+      forbidden: classifyLoginFailure(make(403, 'forbidden', 'x')),
       unavailable: classifyLoginFailure(make(503, 'service_unavailable', 'x')),
       network: classifyLoginFailure(make(0, 'network_error', 'x')),
       notAnApiError: classifyLoginFailure(new Error('boom')),
@@ -106,6 +125,8 @@ test('실패 종류는 서버 message가 아니라 code로 가른다', async ({ 
   })
   expect(result.credentials).toEqual({ kind: 'credentials' })
   expect(result.rateLimited).toEqual({ kind: 'rate_limited', retryAfterSeconds: 30 })
+  expect(result.originBlocked).toEqual({ kind: 'origin_blocked' })
+  expect(result.forbidden).toEqual({ kind: 'unavailable' })
   expect(result.unavailable).toEqual({ kind: 'unavailable' })
   expect(result.network).toEqual({ kind: 'unavailable' })
   expect(result.notAnApiError).toEqual({ kind: 'unavailable' })
