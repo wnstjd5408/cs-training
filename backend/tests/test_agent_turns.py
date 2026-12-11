@@ -1470,3 +1470,78 @@ def test_a_hidden_suggested_turn_whose_source_turn_is_hidden_cannot_be_retried(c
     assert turns[2]["hidden"] == {"reason": "source_revoked", "retry_allowed": False}
     assert_error(ask(client, cid, body={"retry_of_turn_id": hidden}), 409, "conflict", "turn_not_retryable")
     assert "claim_agent_turn" not in fake.calls and bedrock.calls == 0
+
+
+# --- MEG-313: CS Agent 전용 모델·리전·단가 ---
+
+SOLAR_ARN = "arn:aws:sagemaker:ap-northeast-2:111122223333:endpoint/owner-solar-mini-quant"
+
+
+def _runtime_app(fake, store, bedrock, retriever, settings, budget, regions):
+    app = build_app(fake, store, bedrock, retriever)
+
+    def factory(s, token=None):
+        regions.append(s.region)
+        return bedrock
+
+    app.dependency_overrides[get_ai_runtime] = lambda: AiRuntime(
+        store=store, load_budget=lambda: budget, load_settings=lambda: settings,
+        client_factory=factory, sleep=lambda seconds: None)
+    return app
+
+
+def test_the_agent_model_region_and_price_apply_to_the_call_check_and_record(fake, store, bedrock, retriever):
+    from dataclasses import replace
+
+    from app.agent_output import max_prompt_tokens
+
+    settings = replace(SETTINGS, agent_model_id=SOLAR_ARN, agent_region="ap-northeast-2")
+    budget = replace(BUDGET, agent_input_usd_per_mtok=Decimal("0"), agent_output_usd_per_mtok=Decimal("0"))
+    seen, regions = [], []
+    real = bedrock.converse
+
+    def converse(**kwargs):
+        seen.append((kwargs["modelId"], kwargs.get("additionalModelRequestFields")))
+        return real(**kwargs)
+
+    bedrock.converse = converse
+    app = _runtime_app(fake, store, bedrock, retriever, settings, budget, regions)
+    events(ask(TestClient(app), fake.conversation(A)))
+    # 전용 모델·리전으로 부르고 OpenAI 전용 추론 필드를 보내지 않는다. 턴 기록도 전용 모델이다.
+    assert seen == [(SOLAR_ARN, None)]
+    assert regions == ["ap-northeast-2"]
+    assert fake.finishes[-1]["p_model_id"] == SOLAR_ARN
+    # 사전 확인액은 전용 단가(0)로 계산한다.
+    [check] = store.checks
+    assert check["reserved_usd"] == budget.for_kind("agent").cost(max_prompt_tokens(), 1500) == Decimal("0")
+
+
+def test_without_the_agent_settings_the_call_and_record_are_unchanged(client, fake, store, bedrock):
+    from app.agent_output import max_prompt_tokens
+
+    seen = []
+    real = bedrock.converse
+
+    def converse(**kwargs):
+        seen.append((kwargs["modelId"], kwargs.get("additionalModelRequestFields")))
+        return real(**kwargs)
+
+    bedrock.converse = converse
+    events(ask(client, fake.conversation(A)))
+    assert seen == [(SETTINGS.model_id, {"reasoning": {"effort": "none"}})]
+    assert fake.finishes[-1]["p_model_id"] == SETTINGS.model_id
+    [check] = store.checks
+    assert check["reserved_usd"] == BUDGET.cost(max_prompt_tokens(), 1500)
+
+
+def test_a_mismatched_agent_config_is_rejected_before_claiming_the_turn(fake, store, bedrock, retriever):
+    from dataclasses import replace
+
+    # 모델만 바꾸고 단가를 빠뜨린 설정은 선점 전에 500이다. 턴·원장·모델 호출이 없다.
+    settings = replace(SETTINGS, agent_model_id=SOLAR_ARN, agent_region="ap-northeast-2")
+    app = _runtime_app(fake, store, bedrock, retriever, settings, BUDGET, [])
+    cid = fake.conversation(A)
+    response = ask(TestClient(app), cid)
+    assert response.status_code == 500
+    assert not [t for t in fake.turns.values() if t["conversation_id"] == cid]
+    assert store.reserves == [] and store.checks == [] and bedrock.calls == 0

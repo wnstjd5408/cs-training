@@ -15,13 +15,15 @@ E09(설명)·E11(퀴즈)·E13(꼬리 질문)은 run_ai_call 하나로 Bedrock을
 import logging
 import math
 import os
+import re
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Protocol
 
 from app.bedrock import (
+    AGENT_MODEL_ENV,
     SETTLE_FALLBACK,
     SETTLE_RELEASED,
     SETTLE_USAGE,
@@ -31,6 +33,7 @@ from app.bedrock import (
     converse_text,
     ensure_ready,
     make_client,
+    model_request_fields,
 )
 from app.errors import ApiError
 from app.supabase import SupabaseClient
@@ -60,6 +63,66 @@ CALL_SPECS: dict[str, CallSpec] = {
     # agent 금액 몫 70%는 SQL 기본값을 쓴다(MEG-232 결정 1). 실측(MEG-236 AC-5) 뒤 다시 정한다.
     KIND_AGENT: CallSpec(max_tokens=1500, effort="none", daily_count_limit=20),
 }
+# CS Agent 전용 모델·리전·단가를 쓰는 kind(MEG-313). E09(explain)·퀴즈·꼬리 질문은 늘 기본 모델·단가다.
+AGENT_KINDS = frozenset({KIND_AGENT})
+
+
+def settings_for_kind(settings: BedrockSettings, kind: str) -> BedrockSettings:
+    """이 kind의 호출에 쓸 설정. CS Agent kind는 전용 모델·리전이 있으면 그 값으로 바꾼다(MEG-313).
+
+    사전 한도 검사·예약·클라이언트(리전)·호출·정산·기록이 모두 이 결과를 쓴다. 그 밖의 kind는 그대로다.
+    """
+    if kind not in AGENT_KINDS or not (settings.agent_model_id or settings.agent_region):
+        return settings
+    return replace(
+        settings,
+        model_id=settings.agent_model_id or settings.model_id,
+        region=settings.agent_region or settings.region,
+    )
+
+
+def model_id_for(settings: BedrockSettings, kind: str) -> str:
+    """이 kind의 호출에 쓸 모델 ID(기록용)."""
+    return settings_for_kind(settings, kind).model_id
+
+
+def validate_kind(settings: BedrockSettings, budget: "AiBudget", kind: str) -> None:
+    """이 kind의 호출 설정이 맞는지 예약·선점 전에 본다. 틀리면 AiConfigError(500)다.
+
+    - CS Agent kind: 전용 모델·단가 짝(check_agent_config), 전용 단가 값(for_kind)
+    - 모든 kind: 모델과 추론 강도의 짝(OpenAI가 아닌 모델에 effort를 주면 막음)
+    """
+    # 단가 값 오류를 먼저 낸다. 그래야 "함께 설정" 대신 실제 원인(0 이상의 숫자)이 보인다.
+    budget.for_kind(kind)
+    if kind in AGENT_KINDS:
+        check_agent_config(settings, budget)
+    chosen = settings_for_kind(settings, kind)
+    _check_arn_region(chosen)
+    model_request_fields(chosen.model_id, CALL_SPECS[kind].effort)
+
+
+_ARN_REGION = re.compile(r"^arn:aws[a-z-]*:[a-z0-9-]+:([a-z0-9-]*):")
+
+
+def _check_arn_region(settings: BedrockSettings) -> None:
+    """모델 ID가 리전이 든 ARN(예: Marketplace 엔드포인트)이면 호출 리전과 같아야 한다.
+
+    다르면 Bedrock이 예약 뒤에 거절해 하루 턴 수만 쓴다. 리전이 빈 ARN(foundation-model 등)은 보지 않는다.
+    """
+    match = _ARN_REGION.match(settings.model_id)
+    if match and match.group(1) and match.group(1) != settings.region:
+        raise AiConfigError("모델 ARN의 리전과 호출 리전이 다르다(BEDROCK_AGENT_REGION 확인)")
+
+
+def check_agent_config(settings: BedrockSettings, budget: "AiBudget") -> None:
+    """CS Agent 전용 모델과 전용 단가는 함께 설정해야 한다(MEG-282 PR #229 리뷰 H1).
+
+    모델만 바꾸면 다른 모델의 원가가 기본 단가로 기록되어 한도가 실제 금액과 어긋난다. 단가만 바꾸면 반대다.
+    """
+    model_set = bool(settings.agent_model_id) and settings.agent_model_id != settings.model_id
+    price_set = budget.agent_input_usd_per_mtok is not None
+    if model_set != price_set:
+        raise AiConfigError(f"{AGENT_MODEL_ENV}와 {' · '.join(AGENT_PRICE_ENV.values())}는 함께 설정해야 한다")
 # 한 사용자가 하루 전체 예산에서 쓸 수 있는 몫(5.3)
 USER_DAILY_SHARE = Decimal("0.5")
 # 퀴즈 세트 선점 만료와 선점 횟수(6.4)
@@ -87,6 +150,13 @@ BUDGET_ENV = {
     "monthly_usd": "AI_MONTHLY_BUDGET_USD",
     "input_usd_per_mtok": "AI_INPUT_USD_PER_MTOK",
     "output_usd_per_mtok": "AI_OUTPUT_USD_PER_MTOK",
+}
+# CS Agent 전용 모델의 토큰 단가(MEG-313). 둘 다 비면 위 단가다. 하나만 있으면 설정 오류다.
+# 0을 받는다: Bedrock Marketplace 엔드포인트는 토큰이 아니라 인스턴스 시간으로 과금되므로 토큰 원장은 0으로 둘 수 있다.
+# 그때 엔드포인트 시간 비용은 원장 밖에서 따로 잰다(원장 금액이 총비용이 아니다).
+AGENT_PRICE_ENV = {
+    "agent_input_usd_per_mtok": "AI_AGENT_INPUT_USD_PER_MTOK",
+    "agent_output_usd_per_mtok": "AI_AGENT_OUTPUT_USD_PER_MTOK",
 }
 
 
@@ -133,6 +203,15 @@ class AiBudget:
     monthly_usd: Decimal
     input_usd_per_mtok: Decimal
     output_usd_per_mtok: Decimal
+    # CS Agent 전용 모델의 단가(MEG-313). None이면 위 단가를 쓴다.
+    agent_input_usd_per_mtok: Decimal | None = None
+    agent_output_usd_per_mtok: Decimal | None = None
+    # CS Agent 단가 설정 오류. 다른 kind(E09·퀴즈·꼬리 질문)는 막지 않고 CS Agent kind만 for_kind에서 막는다.
+    agent_price_error: str | None = None
+
+    def __post_init__(self):
+        if (self.agent_input_usd_per_mtok is None) != (self.agent_output_usd_per_mtok is None):
+            raise ValueError("agent prices must be set together")
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "AiBudget":
@@ -148,7 +227,42 @@ class AiBudget:
             if not value.is_finite() or value <= 0:
                 raise AiConfigError(f"{name}가 필요하다(양의 숫자)")
             values[field] = value
-        return cls(**values)
+        agent: dict = {}
+        error = None
+        for field, name in AGENT_PRICE_ENV.items():
+            raw = (env.get(name) or "").strip()
+            if not raw:
+                continue
+            try:
+                value = Decimal(raw)
+            except InvalidOperation:
+                value = None
+            if value is None or not value.is_finite() or value < 0:
+                error = f"{name}는 0 이상의 숫자여야 한다"
+                continue
+            agent[field] = value
+        if error is None and len(agent) == 1:
+            # 한쪽만 바꾸면 입력·출력 단가가 서로 다른 모델 기준이 된다.
+            error = f"{' · '.join(AGENT_PRICE_ENV.values())}는 함께 설정해야 한다"
+        if error is not None:
+            # CS Agent 전용 설정 하나가 E09·퀴즈까지 멈추지 않게, 오류는 CS Agent kind를 부를 때만 낸다.
+            return cls(**values, agent_price_error=error)
+        return cls(**values, **agent)
+
+    def for_kind(self, kind: str) -> "AiBudget":
+        """이 kind의 호출에 쓸 예산(단가). CS Agent kind에 전용 단가가 있으면 그 단가, 아니면 그대로다.
+
+        하루·월 예산은 모든 kind가 함께 쓴다. 바뀌는 것은 토큰 단가뿐이다.
+        """
+        if kind in AGENT_KINDS and self.agent_price_error is not None:
+            raise AiConfigError(self.agent_price_error)
+        if kind in AGENT_KINDS and self.agent_input_usd_per_mtok is not None:
+            return replace(
+                self,
+                input_usd_per_mtok=self.agent_input_usd_per_mtok,
+                output_usd_per_mtok=self.agent_output_usd_per_mtok,
+            )
+        return self
 
     def cost(self, input_tokens: int, output_tokens: int, cache_write_tokens: int = 0) -> Decimal:
         """input_tokens는 캐시 읽기·쓰기를 포함한 전체 입력이다. 그 가운데 cache_write_tokens에는 웃돈을 붙인다.
@@ -415,6 +529,17 @@ def run_ai_call(
     예약한 뒤에 낸 예외에는 마지막 예약의 원장 id를 붙인다(ledger_id_of로 읽는다).
     """
     spec = CALL_SPECS[kind]
+    # CS Agent kind는 전용 모델·리전·단가를 쓸 수 있다(MEG-313). 그 밖의 kind는 그대로다.
+    # 바꾼 settings·budget을 아래 예약·클라이언트·호출·정산이 모두 쓴다.
+    try:
+        validate_kind(settings, budget, kind)
+        budget = budget.for_kind(kind)
+        settings = settings_for_kind(settings, kind)
+    except AiConfigError as error:
+        if first_reservation is not None:
+            logger.warning("ai kind config failed with a claimed reservation type=%s", type(error).__name__)
+            _settle(store, first_reservation, SETTLE_RELEASED)
+        raise
     try:
         ensure_ready(settings, oidc_token)
     except (AiConfigError, AiCallError) as error:

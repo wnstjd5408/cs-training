@@ -15,6 +15,7 @@ PR 코드가 STS를 직접 부르는 경우는 막지 못한다(infra/README.md 
 """
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -28,6 +29,9 @@ AUTH_API_KEY = "api_key"
 AUTH_MODES = (AUTH_OIDC, AUTH_API_KEY)
 
 API_KEY_ENV = "AWS_BEARER_TOKEN_BEDROCK"
+# CS Agent(E29, 원장 kind agent)만 다른 모델·리전으로 부를 때(MEG-313). 비우면 BEDROCK_MODEL_ID·BEDROCK_REGION이다.
+AGENT_MODEL_ENV = "BEDROCK_AGENT_MODEL_ID"
+AGENT_REGION_ENV = "BEDROCK_AGENT_REGION"
 
 # AI를 부를 수 있는 Preview 배포의 브랜치. 다른 브랜치의 Preview(PR 미리보기)는 막는다.
 STAGING_BRANCH = "staging"
@@ -139,6 +143,10 @@ class BedrockSettings:
     region: str = "ap-northeast-1"
     model_id: str = "global.openai.gpt-6-luna"
     role_arn: str | None = None
+    # CS Agent 전용 모델·리전(MEG-313). 없으면 model_id·region을 쓴다. E09·퀴즈·꼬리 질문은 늘 기본값이다.
+    # Bedrock Marketplace 엔드포인트(예: Upstage Solar)는 엔드포인트 ARN을 모델 ID로 넣는다.
+    agent_model_id: str | None = None
+    agent_region: str | None = None
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "BedrockSettings":
@@ -160,6 +168,8 @@ class BedrockSettings:
             region=env.get("BEDROCK_REGION") or defaults.region,
             model_id=env.get("BEDROCK_MODEL_ID") or defaults.model_id,
             role_arn=role_arn,
+            agent_model_id=(env.get(AGENT_MODEL_ENV) or "").strip() or None,
+            agent_region=(env.get(AGENT_REGION_ENV) or "").strip() or None,
         )
 
 
@@ -293,6 +303,32 @@ def _usage(response: Mapping) -> tuple[int | None, int | None, int]:
     return None, None, 0
 
 
+_OPENAI_MODEL = re.compile(r"(?:^|[./])openai\.")
+
+
+def is_openai_model(model_id: str) -> bool:
+    """OpenAI 계열 모델 ID인가. 추론 프로필 접두사(global./jp./apac.)와 ARN(…/openai.…)을 포함해도 된다.
+
+    Bedrock Marketplace 엔드포인트 ARN(arn:aws:sagemaker:…:endpoint/…)·application inference profile처럼
+    모델 이름이 드러나지 않는 ID는 OpenAI가 아닌 것으로 본다. 그러면 추론 필드를 보내지 않는다.
+    """
+    return bool(_OPENAI_MODEL.search(model_id))
+
+
+def model_request_fields(model_id: str, effort: str) -> dict | None:
+    """모델별 additionalModelRequestFields(MEG-282 PR #229 → MEG-313).
+
+    - OpenAI 계열: 지금처럼 추론 강도를 늘 명시한다({"reasoning": {"effort": ...}}).
+    - 그 밖(Solar·Claude 등): 이 필드는 OpenAI 전용이라 보내지 않는다. 추론을 켜는 방법이 모델마다 달라
+      effort가 none이 아니면 설정 오류로 막는다(조용히 추론 없이 부르지 않는다).
+    """
+    if is_openai_model(model_id):
+        return {"reasoning": {"effort": effort}}
+    if effort != "none":
+        raise AiConfigError("OpenAI가 아닌 모델에는 추론 강도(effort)를 설정할 수 없다")
+    return None
+
+
 def converse_text(
     client,
     settings: BedrockSettings,
@@ -301,14 +337,20 @@ def converse_text(
     max_tokens: int,
     effort: str = "none",
 ) -> AiResult:
-    """텍스트 한 번 묻고 답을 받는다. 추론 강도와 maxTokens는 호출마다 명시한다."""
+    """텍스트 한 번 묻고 답을 받는다. 추론 강도와 maxTokens는 호출마다 명시한다.
+
+    모델은 settings.model_id다. kind별 모델(CS Agent 전용)은 호출하는 쪽이 settings를 바꿔 넘긴다(ai_ledger).
+    """
+    request: dict = {
+        "modelId": settings.model_id,
+        "messages": [{"role": "user", "content": [{"text": prompt}]}],
+        "inferenceConfig": {"maxTokens": max_tokens},
+    }
+    fields = model_request_fields(settings.model_id, effort)
+    if fields is not None:
+        request["additionalModelRequestFields"] = fields
     try:
-        response = client.converse(
-            modelId=settings.model_id,
-            messages=[{"role": "user", "content": [{"text": prompt}]}],
-            inferenceConfig={"maxTokens": max_tokens},
-            additionalModelRequestFields={"reasoning": {"effort": effort}},
-        )
+        response = client.converse(**request)
     except (ClientError, BotoCoreError) as error:
         raise AiCallError("bedrock", _error_code(error)) from None
 
