@@ -128,6 +128,16 @@ def test_extract_takes_hangul_english_pairs_from_notes_only():
         ("분산된 환경에서 확장성(scalability)", ("확장성", "scalability")),
         # 노트는 강조하려고 인라인 코드를 쓴다. 호출 모양이 아니면 산문으로 읽는다.
         ("먼저 실행하는 ` 비순차 실행(Out-of-Order Execution) ` 활용", ("비순차 실행", "Out-of-Order Execution")),
+        # 2차 적대적 리뷰 지적: 대문자로 시작하는 용어는 인라인 코드 안이어도 호출이 아니다.
+        ("`Context Switch(문맥 교환)` 비용", ("문맥 교환", "Context Switch")),
+        ("`ALU(산술 논리 장치)`", ("산술 논리 장치", "ALU")),
+        # "없는"은 뜻을 뒤집으므로 용어에 남긴다. "관리하는" 같은 다른 꾸밈말은 앞말로 보고 뗀다.
+        ("상태 없는 프로토콜(Stateless Protocol)", ("상태 없는 프로토콜", "Stateless Protocol")),
+        ("커널이 관리하는 커널 공간(Kernel Space)", ("커널 공간", "Kernel Space")),
+        # 밑줄 강조와 붙은 목록 번호를 뗀다(TIME_WAIT 같은 이름 속 밑줄은 남긴다).
+        ("_문맥 교환_(Context Switch)", ("문맥 교환", "Context Switch")),
+        ("__시스템 콜__(System Call)", ("시스템 콜", "System Call")),
+        ("1.캐시(Cache)", ("캐시", "Cache")),
     ],
 )
 def test_extract_keeps_only_the_term_next_to_the_parenthesis(body, pair):
@@ -143,6 +153,11 @@ def test_extract_keeps_only_the_term_next_to_the_parenthesis(body, pair):
         "예: `print(사용자)` 호출",
         "```python\nprint(사용자)\n```",
         "```mermaid\nflowchart LR\n  A[클라이언트] --> API(서버)\n```",
+        # 2차 적대적 리뷰 지적: 목록 안 코드 블록, 닫히지 않은 블록, 4중 백틱, 수치.
+        "- 예시\n  ```python\n  print(사용자)\n  ```",
+        "```python\nprint(사용자)",
+        "````\n```\nprint(사용자)\n```\n````",
+        "지연 시간(100ms)과 블록 크기(4KB), 전송 속도(10 Gbps)",
     ],
 )
 def test_extract_skips_remarks_link_targets_and_code(body):
@@ -219,6 +234,9 @@ def test_only_direct_partners_are_added_never_a_chain(tmp_path):
     assert na.expand("시스템 호출 비용", aliases)[1] == ["system call"]
     # 적대적 리뷰 지적: 질문이 한 낱말을 그 짝과 함께 이미 밝히면 다른 쌍으로 넓히지 않는다.
     assert na.expand("인터넷 프로토콜(IP)이란?", aliases)[1] == []
+    # 이미 밝힌 낱말 판정도 쌍 중복 판정과 같은 기준이다(영문 "-"·"_"·공백은 같다).
+    hyphen = load(tmp_path, pairs=[{"ko": "문맥 교환", "en": "Context Switch"}, {"ko": "전환", "en": "Context-Switch"}])
+    assert na.expand("문맥 교환(Context Switch) 비용", hyphen)[1] == []
 
 
 def test_hangul_terms_match_only_with_particles_after_them(tmp_path):
@@ -232,6 +250,11 @@ def test_hangul_terms_match_only_with_particles_after_them(tmp_path):
     assert na.expand("인증을 거친 뒤", aliases)[1] == ["Authentication"]
     assert na.expand("서버들이 느리다", aliases)[1] == ["Server"]
     assert na.expand("인증된 사용자", aliases)[1] == ["Authentication"]
+    # 2차 적대적 리뷰 지적: 흔한 질문형과 이어 붙은 조사(최대 3개)도 찾는다.
+    for question in ("인증인가요?", "인증이에요?", "인증합니다", "인증하려면", "인증되지 않은"):
+        assert na.expand(question, aliases)[1] == ["Authentication"], question
+    for question in ("서버마다 다르다", "서버간 통신", "서버별 설정", "서버들에서는"):
+        assert na.expand(question, aliases)[1] == ["Server"], question
     # 띄어쓰기는 양쪽으로 무시한다(별칭 "문맥교환"이 질문 "문맥 교환"을 찾는다).
     assert na.expand("문맥 교환 비용", aliases)[1] == ["Context Switch"]
     # 영문의 "-"·"_"는 공백과 같다.

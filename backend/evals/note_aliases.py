@@ -51,26 +51,45 @@ _PAREN = re.compile(r"\([ \t]*([^\n(),]{1,80}?)[ \t]*[,)]")
 # Only endings that nouns and term modifiers rarely have. 이·가·의·도·로·과·한·할·만 end nouns (차이, 평가, 정의, 속도,
 # 회로, 결과, 권한, 역할) and 된·하는 start terms ("정렬된 배열"); leftover phrases are dropped in review.
 _PARTICLE_END = re.compile(r"(?:은|는|을|를|에|에서|에게|으로|와|및|이란|라는)$")
+# ...except "없는", which flips the meaning and belongs to the term ("상태 없는 프로토콜" is not "프로토콜"). Other modifiers
+# (하는·되는·있는·같은) mostly start a phrase in notes ("관리하는 커널 공간"); a term they belong to is fixed in review.
+_MODIFIER_END = re.compile(r"없는$")
 _LIST_NUMBER = re.compile(r"\d{1,3}[.)]")
+_LIST_PREFIX = re.compile(r"^\d{1,3}[.)](?=[가-힣A-Za-z])")
+# A measurement such as "100ms", "4KB" or "10 Gbps" is a value, not a name ("2PC" stays).
+_MEASURE = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:ns|us|ms|s|sec|min|h|hz|khz|mhz|ghz|b|kb|mb|gb|tb|pb|kib|mib|gib|tib|bps|kbps|mbps|gbps|"
+    r"tbps|bit|bits|byte|bytes|px|ops|qps|rps|tps|x|v|w)",
+    re.IGNORECASE,
+)
 _EN_STOP = {"the", "a", "an", "of", "to", "in", "for", "and", "or", "with", "using", "by", "on", "at", "is", "are"}
 # A file name such as VMBUS.sys or Disk.sys names a file, not a concept.
 _FILE_NAME = re.compile(r"\.[A-Za-z]{2,4}$")
-# Emphasis marks hide word starts ("**시스템 콜**(System Call)"). "_" stays: it is part of names such as TIME_WAIT.
-_EMPHASIS = re.compile(r"\*+|~~")
+# Emphasis marks hide word starts ("**시스템 콜**(System Call)", "_문맥 교환_(Context Switch)"). An underscore inside a
+# name (TIME_WAIT) stays: only underscores at a word edge are emphasis.
+_EMPHASIS = re.compile(r"\*+|~~|(?<![A-Za-z0-9])_{1,2}(?=\S)|(?<=\S)_{1,2}(?![A-Za-z0-9])")
 _OPENERS = re.compile(r"[\[\]\"'“”‘’<>|]")
-# Code is not prose: "print(사용자)" or a Mermaid node "API(서버)" is not an alias.
-_FENCE = re.compile(r"^[ \t]*(```|~~~).*?^[ \t]*\1[^\n]*$", re.DOTALL | re.MULTILINE)
-_INLINE_CODE = re.compile(r"`([^`\n]*)`")
-# Notes also use inline code to highlight a term ("` 비순차 실행(Out-of-Order Execution) `"). Only a call shape such as
-# "print(사용자)" is code.
-_CALL = re.compile(r"[A-Za-z_][\w.]*\(")
+# Notes use inline code to highlight a term ("` 비순차 실행(Out-of-Order Execution) `", "`ALU(산술 논리 장치)`"). Only a
+# call shape is code: a lower-case or dotted/underscored name right before "(" ("print(사용자)", "os.path(경로)").
+_CALL = re.compile(r"(?<![A-Za-z0-9_.])(?:[a-z_]\w*|[A-Za-z]\w*[._]\w+)\(")
 _SPACES = re.compile(r"\s+")
-# Endings that may follow a Hangul term in a question ("인증을", "서버들", "캐시된"). Anything else after the term means
-# a longer word ("인증서", "서버리스", "포트폴리오") and is not a match.
-_JOSA = (
-    "이|가|은|는|을|를|의|에|에서|에게|와|과|도|로|으로|만|란|이란|라는|부터|까지|처럼|보다|하고|이나|나|랑|이랑|"
-    "야|이야|요|이다|입니다|인|이면|면|들|하는|하다|한|할|해|했|함|하면|되는|되다|된|될|돼|됐|됨|되면"
-)
+# Not a space and not part of any word: stops _ko_before/_en_before from reading across it.
+_BOUNDARY = "⁣"
+# Endings that may follow a Hangul term in a question, up to three in a row ("인증을", "서버들에서는", "인증인가요",
+# "인증하려면"). Anything else after the term means a longer word ("인증서", "서버리스", "포트폴리오") and is not a match.
+_JOSA = "|".join(sorted({
+    # particles
+    "이", "가", "은", "는", "을", "를", "의", "에", "에서", "에게", "께", "께서", "와", "과", "도", "로", "으로", "만",
+    "란", "이란", "라는", "이라는", "부터", "까지", "처럼", "보다", "하고", "이나", "나", "랑", "이랑", "마다", "별",
+    "간", "들", "로서", "으로서", "로써", "으로써", "조차", "마저", "밖에", "뿐",
+    # copula and question endings
+    "이다", "입니다", "이에요", "예요", "이야", "야", "요", "인가요", "인가", "인지", "인데", "이면", "면", "이고",
+    "고", "이죠", "죠", "인", "일", "임",
+    # 하다 / 되다
+    "하는", "하다", "한", "할", "해", "했", "함", "하면", "하려면", "하려고", "하지", "하게", "해서", "합니다",
+    "하나요", "할까", "했던", "하던", "되는", "되다", "된", "될", "돼", "됐", "됨", "되면", "되지", "되어", "돼서",
+    "됩니다", "되나요", "되던",
+}, key=lambda ending: (-len(ending), ending)))
 
 
 def _clean(text: str) -> str:
@@ -82,9 +101,15 @@ def _fold(text: str) -> str:
     return _SPACES.sub(" ", unicodedata.normalize("NFKC", text)).strip().lower()
 
 
+def _term_key(term: str) -> str:
+    """One side of a pair as _pair_key compares it: Hangul without spaces, English with space/"-"/"_" alike."""
+    folded = _fold(term)
+    return folded.replace(" ", "") if _HANGUL.search(folded) else re.sub(r"[\s_-]+", " ", folded)
+
+
 def _pair_key(ko: str, en: str) -> tuple[str, str]:
     """Pairs that differ only in case, spacing or "-"/"_" between English words are one pair."""
-    return _fold(ko).replace(" ", ""), re.sub(r"[\s_-]+", " ", _fold(en))
+    return _term_key(ko), _term_key(en)
 
 
 def snapshot_sha256(snapshot: dict[str, Any]) -> str:
@@ -98,8 +123,36 @@ def snapshot_sha256(snapshot: dict[str, Any]) -> str:
 
 
 def _without_code(body: str) -> str:
-    body = _FENCE.sub(lambda m: "\n" * m.group(0).count("\n"), body)
-    return _INLINE_CODE.sub(lambda m: " " if _CALL.search(m.group(1)) else f" {m.group(1)} ", body)
+    """Code blocks become blank (line breaks kept) and inline code keeps its text unless it is a call shape.
+
+    Code positions come from the app's own masks (app.glossary_spans), which follow the note importer's format: fences
+    inside list items and quotes, unclosed fences, backtick runs of any length.
+    """
+    from app.glossary_spans import code_mask, fenced_mask
+
+    fenced, code = fenced_mask(body), code_mask(body)
+    chars = list(body)
+    index = 0
+    while index < len(body):
+        if fenced[index]:
+            if chars[index] != "\n":
+                chars[index] = " "
+            index += 1
+        elif code[index]:
+            end = index
+            while end < len(body) and code[end] and not fenced[end]:
+                end += 1
+            inner = body[index:end].strip("`")
+            for position in range(index, end):
+                if _CALL.search(inner) and chars[position] != "\n":
+                    chars[position] = " "
+                elif chars[position] == "`":
+                    # The backticks mark where the highlighted term starts and ends; a term does not cross them.
+                    chars[position] = f" {_BOUNDARY} "
+            index = end
+        else:
+            index += 1
+    return "".join(chars)
 
 
 def _ko_before(before: str) -> str | None:
@@ -110,12 +163,16 @@ def _ko_before(before: str) -> str | None:
         if len(taken) == MAX_WORDS or not _KO_TOKEN.fullmatch(word):
             break
         taken.insert(0, word)
-    # The term starts after the last word that ends in a particle ("분산된 환경에서 확장성" → "확장성").
+    # The term starts after the last word that ends in a particle ("분산된 환경에서 확장성" → "확장성"), but a modifier
+    # such as "없는" is part of the term ("상태 없는 프로토콜").
     for index in range(len(taken) - 2, -1, -1):
-        if _HANGUL.search(taken[index]) and _PARTICLE_END.search(taken[index]):
+        word = taken[index]
+        if _HANGUL.search(word) and _PARTICLE_END.search(word) and not _MODIFIER_END.search(word):
             taken = taken[index + 1:]
             break
-    if not taken or not _HANGUL.search(taken[-1]):
+    if taken:
+        taken[0] = _LIST_PREFIX.sub("", taken[0])  # "1.캐시" → "캐시"
+    if not taken or not taken[0] or not _HANGUL.search(taken[-1]):
         return None
     return " ".join(taken)
 
@@ -145,7 +202,7 @@ def _is_en_term(text: str) -> bool:
     words = text.split(" ")
     return (len(words) <= MAX_WORDS and all(_EN_TOKEN.fullmatch(w) for w in words) and not _HANGUL.search(text)
             and not _LIST_NUMBER.fullmatch(words[0]) and sum(ch.isalpha() for ch in text) >= 2
-            and not _FILE_NAME.search(text))
+            and not _FILE_NAME.search(text) and not _MEASURE.fullmatch(text))
 
 
 def extract(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
@@ -283,7 +340,7 @@ def _pattern(term: str) -> re.Pattern[str]:
         # Hangul (or Hangul with Latin, "IP 주소"): spaces are optional anywhere ("문맥교환" = "문맥 교환"). It starts at a
         # word start ("리포트" does not contain "포트") and only particles may follow ("인증을" yes, "인증서" no).
         chars = [re.escape(ch) for ch in folded.replace(" ", "")]
-        return re.compile(r"(?<![가-힣a-z0-9])" + r"\s*".join(chars) + rf"(?=(?:{_JOSA}){{0,2}}(?![가-힣a-z0-9]))")
+        return re.compile(r"(?<![가-힣a-z0-9])" + r"\s*".join(chars) + rf"(?=(?:{_JOSA}){{0,3}}(?![가-힣a-z0-9]))")
     # Latin: whole word (SHIP does not contain IP; C does not match c++ or c#). Spaces, "-" and "_" between words are
     # the same ("context-switch" = "Context Switch").
     body = r"[\s_-]+".join(re.escape(part) for part in re.split(r"[\s_-]+", folded))
@@ -301,15 +358,15 @@ def expand(question: str, aliases: dict[str, Any]) -> tuple[str, list[str]]:
     found = [(ko, ko_pattern.search(text) is not None, en, en_pattern.search(text) is not None)
              for ko, ko_pattern, en, en_pattern in _compiled(canonical_pairs(aliases))]
     # A term the question already pairs with its partner is settled: "인터넷 프로토콜(IP)" does not gain IP=지식재산.
-    settled = {_fold(term) for ko, has_ko, en, has_en in found if has_ko and has_en for term in (ko, en)}
+    settled = {_term_key(term) for ko, has_ko, en, has_en in found if has_ko and has_en for term in (ko, en)}
     added: list[str] = []
     seen: set[str] = set()
     for ko, has_ko, en, has_en in found:
         if has_ko == has_en:
             continue
         named, term = (ko, en) if has_ko else (en, ko)
-        key = _fold(term)
-        if _fold(named) in settled or key in seen:
+        key = _term_key(term)
+        if _term_key(named) in settled or key in seen:
             continue
         seen.add(key)
         added.append(term)
@@ -328,6 +385,8 @@ def alias_identity(aliases: dict[str, Any], snapshot: dict[str, Any]) -> dict[st
         "provenance": aliases["provenance"], "review_status": aliases["review_status"],
         "source_snapshot_sha256": aliases["source_snapshot_sha256"], "pairs": len(aliases["pairs"]),
         # Pairs the extractor did not produce from the snapshot: the approver sees how much was written by hand.
+        # How many pairs the extractor found in the snapshot, against how many the file keeps.
+        "extracted_pairs": len(extract(snapshot)),
         "manual_pairs": manual_pairs(aliases, snapshot),
         "aliases_sha256": sha256(canonical(list(canonical_pairs(aliases)))),
     }
