@@ -25,7 +25,7 @@ from .runner import private_path
 from .schema import DatasetError
 
 ALIAS_FORMAT = "nrag-aliases-v1"
-EXTRACT_RULE = "paren-ko-en-v3"
+EXTRACT_RULE = "paren-ko-en-v4"
 EXPAND_RULE = "direct-partner-v2"
 PROVENANCES = ("synthetic", "curated")
 # draft: raw extract output. A run needs reviewed pairs: ai_reviewed (AI review, a human checks a sample) or approved.
@@ -59,7 +59,7 @@ _LIST_PREFIX = re.compile(r"^\d{1,3}[.)](?=[가-힣A-Za-z])")
 # A measurement such as "100ms", "4KB" or "10 Gbps" is a value, not a name ("2PC" stays).
 _MEASURE = re.compile(
     r"\d+(?:\.\d+)?\s*(?:ns|us|ms|s|sec|min|h|hz|khz|mhz|ghz|b|kb|mb|gb|tb|pb|kib|mib|gib|tib|bps|kbps|mbps|gbps|"
-    r"tbps|bit|bits|byte|bytes|px|ops|qps|rps|tps|x|v|w)",
+    r"tbps|bit|bits|byte|bytes|px|fps|ops|qps|rps|tps|x|v|w)(?:/s)?",
     re.IGNORECASE,
 )
 _EN_STOP = {"the", "a", "an", "of", "to", "in", "for", "and", "or", "with", "using", "by", "on", "at", "is", "are"}
@@ -67,7 +67,7 @@ _EN_STOP = {"the", "a", "an", "of", "to", "in", "for", "and", "or", "with", "usi
 _FILE_NAME = re.compile(r"\.[A-Za-z]{2,4}$")
 # Emphasis marks hide word starts ("**시스템 콜**(System Call)", "_문맥 교환_(Context Switch)"). An underscore inside a
 # name (TIME_WAIT) stays: only underscores at a word edge are emphasis.
-_EMPHASIS = re.compile(r"\*+|~~|(?<![A-Za-z0-9])_{1,2}(?=\S)|(?<=\S)_{1,2}(?![A-Za-z0-9])")
+_EMPHASIS = re.compile(r"\*+|~~|(?<![A-Za-z0-9가-힣])_{1,2}(?=\S)|(?<=\S)_{1,2}(?![A-Za-z0-9가-힣])")
 _OPENERS = re.compile(r"[\[\]\"'“”‘’<>|]")
 # Notes use inline code to highlight a term ("` 비순차 실행(Out-of-Order Execution) `", "`ALU(산술 논리 장치)`"). Only a
 # call shape is code: a lower-case or dotted/underscored name right before "(" ("print(사용자)", "os.path(경로)").
@@ -217,10 +217,13 @@ def extract(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         for match in _PAREN.finditer(body):
             if match.start() > 0 and body[match.start() - 1] == "]":
                 continue  # a markdown link target "[label](slug)", not a term in parentheses
-            inner = _clean(match.group(1))
+            # Backticks right at or inside the parenthesis only highlight the term: "`캐시`(Cache)", "캐시(`Cache`)".
+            inner = _clean(match.group(1).replace(_BOUNDARY, " "))
             line_start = body.rfind("\n", 0, match.start()) + 1
             # Link brackets and quotes ("\xa0[인공 지능(AI)") and any space kind separate words like a plain space.
-            before = _SPACES.sub(" ", _OPENERS.sub(" ", body[line_start:match.start()]))
+            before = _SPACES.sub(" ", _OPENERS.sub(" ", body[line_start:match.start()])).rstrip()
+            if before.endswith(_BOUNDARY):
+                before = before[:-1].rstrip()
             if _is_en_term(inner):
                 ko, en = _ko_before(before), inner
             elif _is_ko_term(inner):

@@ -138,6 +138,12 @@ def test_extract_takes_hangul_english_pairs_from_notes_only():
         ("_문맥 교환_(Context Switch)", ("문맥 교환", "Context Switch")),
         ("__시스템 콜__(System Call)", ("시스템 콜", "System Call")),
         ("1.캐시(Cache)", ("캐시", "Cache")),
+        # 3차 적대적 리뷰 지적: 한쪽만 백틱으로 강조한 병기, 한글에 붙은 밑줄 이름.
+        ("`캐시`(Cache)", ("캐시", "Cache")),
+        ("**`시스템 콜`**(System Call)", ("시스템 콜", "System Call")),
+        ("캐시(`Cache`)", ("캐시", "Cache")),
+        ("`Cache`(캐시)", ("캐시", "Cache")),
+        ("사용자_ID(User_ID) 열", ("사용자_ID", "User_ID")),
     ],
 )
 def test_extract_keeps_only_the_term_next_to_the_parenthesis(body, pair):
@@ -157,7 +163,7 @@ def test_extract_keeps_only_the_term_next_to_the_parenthesis(body, pair):
         "- 예시\n  ```python\n  print(사용자)\n  ```",
         "```python\nprint(사용자)",
         "````\n```\nprint(사용자)\n```\n````",
-        "지연 시간(100ms)과 블록 크기(4KB), 전송 속도(10 Gbps)",
+        "지연 시간(100ms)과 블록 크기(4KB), 전송 속도(10 Gbps), 화면(60fps), 대역폭(10MB/s)",
     ],
 )
 def test_extract_skips_remarks_link_targets_and_code(body):
