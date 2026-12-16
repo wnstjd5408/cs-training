@@ -44,10 +44,18 @@ def cases():
     return [case for _, case in nr.load_cases(CASES)]
 
 
+FIXTURE_SHA = na.snapshot_sha256(nr.load_snapshot(SNAPSHOT))
+
+
+def one_note(body: str) -> dict:
+    return {"format": nr.SNAPSHOT_FORMAT, "provenance": "synthetic",
+            "notes": [{"id": 1, "revision": 1, "title": "t", "body_markdown": body}]}
+
+
 def alias_file(pairs=None, **overrides):
     data = {
         "format": na.ALIAS_FORMAT, "provenance": "synthetic", "extract_rule": na.EXTRACT_RULE,
-        "review_status": "ai_reviewed", "reviewer": "independent-ai-reviewer",
+        "source_snapshot_sha256": FIXTURE_SHA, "review_status": "ai_reviewed", "reviewer": "independent-ai-reviewer",
         "pairs": pairs if pairs is not None else [
             {"ko": "IP 주소 범위", "en": "CIDR"},
             {"ko": "유효 시간", "en": "TTL"},
@@ -59,7 +67,10 @@ def alias_file(pairs=None, **overrides):
 
 
 def load(tmp_path: Path, **kwargs):
-    return na.load_aliases(write_json(tmp_path / "aliases.json", alias_file(**kwargs)))
+    # ASCII escapes so that a lone surrogate ("\ud800") can be written and the loader has to reject it.
+    path = tmp_path / "aliases.json"
+    path.write_text(json.dumps(alias_file(**kwargs), ensure_ascii=True), encoding="utf-8")
+    return na.load_aliases(path)
 
 
 # --- 추출 ---
@@ -105,12 +116,22 @@ def test_extract_takes_hangul_english_pairs_from_notes_only():
         ("회로 차단기(Circuit Breaker)", ("회로 차단기", "Circuit Breaker")),
         # 목록 번호는 떼고 쌍은 살린다.
         ("1. ALU(산술 논리 장치)", ("산술 논리 장치", "ALU")),
+        # 적대적 리뷰 지적: `_`·`/`·`-`·숫자로 시작하는 낱말과 관형어가 든 용어를 자르거나 바꾸지 않는다.
+        ("대기 상태(TIME_WAIT)가 쌓인다", ("대기 상태", "TIME_WAIT")),
+        ("TCP/IP 모델(TCP/IP Model)", ("TCP/IP 모델", "TCP/IP Model")),
+        ("읽기/쓰기 잠금(Read/Write Lock)", ("읽기/쓰기 잠금", "Read/Write Lock")),
+        ("정렬된 배열(Sorted Array)", ("정렬된 배열", "Sorted Array")),
+        ("3-Way Handshake(3방향 핸드셰이크)", ("3방향 핸드셰이크", "3-Way Handshake")),
+        ("3방향 핸드셰이크(3-Way Handshake)", ("3방향 핸드셰이크", "3-Way Handshake")),
+        ("2단계 커밋(2PC)", ("2단계 커밋", "2PC")),
+        # 가운데 낱말이 조사로 끝나도 그 뒤부터가 용어다.
+        ("분산된 환경에서 확장성(scalability)", ("확장성", "scalability")),
+        # 노트는 강조하려고 인라인 코드를 쓴다. 호출 모양이 아니면 산문으로 읽는다.
+        ("먼저 실행하는 ` 비순차 실행(Out-of-Order Execution) ` 활용", ("비순차 실행", "Out-of-Order Execution")),
     ],
 )
 def test_extract_keeps_only_the_term_next_to_the_parenthesis(body, pair):
-    snapshot = {"format": nr.SNAPSHOT_FORMAT, "provenance": "synthetic",
-                "notes": [{"id": 1, "revision": 1, "title": "t", "body_markdown": body}]}
-    assert [(p["ko"], p["en"]) for p in na.extract(snapshot)] == [pair]
+    assert [(p["ko"], p["en"]) for p in na.extract(one_note(body))] == [pair]
 
 
 @pytest.mark.parametrize(
@@ -118,12 +139,14 @@ def test_extract_keeps_only_the_term_next_to_the_parenthesis(body, pair):
     [
         "Kernel(즉, 핵심 부분)을 본다",  # 한 글자 한글은 용어가 아니다
         "[문맥 교환](context-switch) 문서",  # 링크 주소는 괄호 속 용어가 아니다
+        # 적대적 리뷰 지적: 코드는 산문이 아니다(인라인 코드, 코드 블록, Mermaid).
+        "예: `print(사용자)` 호출",
+        "```python\nprint(사용자)\n```",
+        "```mermaid\nflowchart LR\n  A[클라이언트] --> API(서버)\n```",
     ],
 )
-def test_extract_skips_remarks_and_link_targets(body):
-    snapshot = {"format": nr.SNAPSHOT_FORMAT, "provenance": "synthetic",
-                "notes": [{"id": 1, "revision": 1, "title": "t", "body_markdown": body}]}
-    assert na.extract(snapshot) == []
+def test_extract_skips_remarks_link_targets_and_code(body):
+    assert na.extract(one_note(body)) == []
 
 
 def test_extract_folds_pairs_that_differ_only_in_case_or_spacing():
@@ -166,6 +189,8 @@ def test_extract_cli_writes_a_draft_outside_git(tmp_path, capsys):
         ({"pairs": [{"ko": " 캐시", "en": "Cache"}]}, "aliases: invalid_pairs"),  # 앞뒤 공백
         ({"pairs": [{"ko": "캐시", "en": "Cache", "count": 1}]}, "aliases: invalid_pairs"),
         ({"pairs": [{"ko": "캐시", "en": "Cache"}, {"ko": "캐시", "en": "cache"}]}, "aliases: duplicate_pair"),
+        ({"pairs": [{"ko": "캐\ud800시", "en": "Cache"}]}, "aliases: invalid_pairs"),  # 짝 없는 서로게이트
+        ({"source_snapshot_sha256": "x"}, "aliases: invalid_source_snapshot"),
     ],
 )
 def test_the_alias_file_is_checked(tmp_path, overrides, code):
@@ -192,6 +217,25 @@ def test_only_direct_partners_are_added_never_a_chain(tmp_path):
     # 영문 쪽을 물으면 그 영문과 직접 짝지어진 한글을 모두 덧붙인다(대소문자만 다른 영문은 한 낱말).
     assert na.expand("System Call 비용", aliases)[1] == ["시스템 콜", "시스템 호출"]
     assert na.expand("시스템 호출 비용", aliases)[1] == ["system call"]
+    # 적대적 리뷰 지적: 질문이 한 낱말을 그 짝과 함께 이미 밝히면 다른 쌍으로 넓히지 않는다.
+    assert na.expand("인터넷 프로토콜(IP)이란?", aliases)[1] == []
+
+
+def test_hangul_terms_match_only_with_particles_after_them(tmp_path):
+    aliases = load(tmp_path, pairs=[{"ko": "인증", "en": "Authentication"}, {"ko": "포트", "en": "Port"},
+                                    {"ko": "서버", "en": "Server"}, {"ko": "문맥교환", "en": "Context Switch"}])
+    # 적대적 리뷰 지적: 더 긴 낱말의 앞부분은 용어가 아니다.
+    assert na.expand("인증서 만료", aliases)[1] == []
+    assert na.expand("포트폴리오 정리", aliases)[1] == []
+    assert na.expand("서버리스 함수", aliases)[1] == []
+    # 조사·어미는 붙어도 된다.
+    assert na.expand("인증을 거친 뒤", aliases)[1] == ["Authentication"]
+    assert na.expand("서버들이 느리다", aliases)[1] == ["Server"]
+    assert na.expand("인증된 사용자", aliases)[1] == ["Authentication"]
+    # 띄어쓰기는 양쪽으로 무시한다(별칭 "문맥교환"이 질문 "문맥 교환"을 찾는다).
+    assert na.expand("문맥 교환 비용", aliases)[1] == ["Context Switch"]
+    # 영문의 "-"·"_"는 공백과 같다.
+    assert na.expand("context-switch 비용", aliases)[1] == ["문맥교환"]
 
 
 def test_expand_matches_hangul_with_particles_and_latin_as_whole_words(tmp_path):
@@ -250,6 +294,19 @@ def test_the_identity_binds_the_alias_pairs(tmp_path, snapshot, cases):
     assert "aliases" not in nr.run_identity(snapshot, cases, query_format="question-only-v1")
 
 
+def test_aliases_are_bound_to_their_source_snapshot_and_hand_written_pairs_are_counted(tmp_path, snapshot, cases):
+    # 적대적 리뷰 지적: "노트에서만 뽑는다"를 실행 때 확인한다. 다른 스냅숏에서 뽑은 별칭은 거부한다.
+    other = load(tmp_path, source_snapshot_sha256="0" * 64)
+    with pytest.raises(DatasetError, match="aliases: snapshot_mismatch"):
+        nr.run_identity(snapshot, cases, query_format=ALIAS, aliases=other)
+    # 합성 스냅숏에는 병기가 없으므로 기본 별칭 3쌍은 모두 손으로 쓴 쌍이다. 승인자는 그 수를 본다.
+    assert nr.run_identity(snapshot, cases, query_format=ALIAS, aliases=load(tmp_path))["aliases"]["manual_pairs"] == 3
+    note = one_note("캐시(Cache)를 쓴다. 유효 시간(TTL)도 있다.")
+    extracted = load(tmp_path, pairs=[{"ko": "캐시", "en": "Cache"}, {"ko": "유효 시간", "en": "TTL"},
+                                      {"ko": "만료", "en": "Expiry"}], source_snapshot_sha256=na.snapshot_sha256(note))
+    assert na.manual_pairs(extracted, note) == 1
+
+
 def test_only_expanded_questions_need_new_vectors(tmp_path, snapshot, cases):
     aliases = load(tmp_path)
     store = tmp_path / "store"
@@ -291,6 +348,8 @@ def test_an_alias_run_embeds_measures_and_keeps_no_text(tmp_path, snapshot, case
     assert overall["keyword"]["prototype_ranks"] == {"NRAG-DEV-003": 1}
     rows = {row["case_id"]: row for row in result["results"][0]["cases"]}
     assert rows["NRAG-DEV-003"]["alias_terms_added"] == 1 and rows["NRAG-DEV-004"]["alias_terms_added"] == 0
+    # 덧붙인 표기 중 앱 키워드 낱말로 실제 남은 수를 따로 센다(적대적 리뷰 지적).
+    assert rows["NRAG-DEV-003"]["keyword_words_added"] == 1 and rows["NRAG-DEV-004"]["keyword_words_added"] == 0
     assert result["identity"]["aliases"]["aliases_sha256"]
     dumped = json.dumps(result, ensure_ascii=False)
     for case in cases:
@@ -321,5 +380,15 @@ def test_the_cli_dry_run_shows_the_alias_identity_and_refuses_curated_aliases_in
         write_json(inside, alias_file(provenance="curated"))
         assert nr.main(["embed", *base, "--dry-run", "--query-format", ALIAS, "--aliases", str(inside)]) == 1
         assert "aliases: curated_inside_git" in capsys.readouterr().err
+        # 적대적 리뷰 지적: check와 extract도 작업 폴더 안의 실제 노트 자료를 거부한다.
+        assert na.main(["check", "--aliases", str(inside)]) == 1
+        assert "aliases: curated_inside_git" in capsys.readouterr().err
     finally:
         inside.unlink(missing_ok=True)
+    inside_snapshot = Path(__file__).parent / "fixtures" / "nrag_dev" / "curated-snapshot-test.json"
+    try:
+        write_json(inside_snapshot, dict(one_note("캐시(Cache)"), provenance="curated"))
+        assert na.main(["extract", "--snapshot", str(inside_snapshot), "--output", str(tmp_path / "d.json")]) == 1
+        assert "snapshot: curated_inside_git" in capsys.readouterr().err
+    finally:
+        inside_snapshot.unlink(missing_ok=True)

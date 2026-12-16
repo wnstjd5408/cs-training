@@ -387,7 +387,7 @@ def run_identity(snapshot: dict[str, Any], cases: list[dict[str, Any]], *,
     }
     if aliases is not None:
         # The keyword line also searches with the expanded question, which no vector key covers: bind the pairs.
-        identity["aliases"] = note_aliases.alias_identity(aliases)
+        identity["aliases"] = note_aliases.alias_identity(aliases, snapshot)
     return {**identity, "identity_sha256": sha256(canonical(identity))}
 
 
@@ -806,9 +806,15 @@ def evaluate(snapshot: dict[str, Any], cases: list[dict[str, Any]], vectors: dic
 
     keyword = {case["case_id"]: rank_keyword(snapshot, case, by_id, question_text(case, query_format, aliases))
                for case in cases}
-    # Under the alias format: how many alias terms each case gained (0 = searched exactly like question-only-v1).
-    expanded = ({case["case_id"]: len(note_aliases.expand(case["text"], aliases)[1]) for case in cases}
-                if aliases is not None else None)
+    # Under the alias format: how many alias terms each case gained (0 = searched exactly like question-only-v1), and
+    # how many new words the app's keyword tokenizer actually kept (it drops some, such as "I/O" or "C").
+    expanded = None
+    if aliases is not None:
+        expanded = {}
+        for case in cases:
+            text, added = note_aliases.expand(case["text"], aliases)
+            new_words = set(keywords(text)) - set(keywords(case["text"]))
+            expanded[case["case_id"]] = (len(added), len(new_words))
     by_threshold = []
     for threshold in thresholds:
         rows = []
@@ -820,7 +826,7 @@ def evaluate(snapshot: dict[str, Any], cases: list[dict[str, Any]], vectors: dic
             row: dict[str, Any] = {"case_id": case["case_id"], "type": case["type"], "split": case["split"],
                                    "review_status": case["review_status"]}
             if expanded is not None:
-                row["alias_terms_added"] = expanded[case["case_id"]]
+                row["alias_terms_added"], row["keyword_words_added"] = expanded[case["case_id"]]
             for line, ranked in (("keyword", keyword[case["case_id"]]), ("semantic", semantic), ("hybrid", hybrid)):
                 top = ranked[:K]
                 row[line] = {
