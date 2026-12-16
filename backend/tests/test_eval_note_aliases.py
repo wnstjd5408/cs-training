@@ -75,9 +75,11 @@ def test_extract_takes_hangul_english_pairs_from_notes_only():
     ]}
     pairs = na.extract(snapshot)
     found = {(p["ko"], p["en"]): p["count"] for p in pairs}
-    # "이때 필요한 문맥 교환": 앞 낱말은 관형 어미로 끝나 떼어 내고 용어만 남는다. 파일 이름(VMBUS.sys)과 한 글자(A, B)는 뺀다.
-    assert found == {("문맥 교환", "Context Switch"): 3, ("시스템 콜", "System Call"): 1, ("하이퍼바이저", "Hypervisor"): 1}
-    assert pairs[0] == {"ko": "문맥 교환", "en": "Context Switch", "count": 3}  # 많이 나온 쌍이 먼저
+    # "이때 필요한 문맥 교환": '한'은 명사(권한·제한)도 끝나는 글자라 떼지 않는다. 이런 앞말은 검수에서 거른다.
+    # 파일 이름(VMBUS.sys)과 한 글자(A, B)는 뺀다.
+    assert found == {("문맥 교환", "Context Switch"): 2, ("필요한 문맥 교환", "Context Switch"): 1,
+                     ("시스템 콜", "System Call"): 1, ("하이퍼바이저", "Hypervisor"): 1}
+    assert pairs[0] == {"ko": "문맥 교환", "en": "Context Switch", "count": 2}  # 많이 나온 쌍이 먼저
     assert na.extract(copy.deepcopy(snapshot)) == pairs  # 같은 스냅숏이면 같은 결과
 
 
@@ -87,7 +89,7 @@ def test_extract_takes_hangul_english_pairs_from_notes_only():
         # 앞 낱말이 조사로 끝나면 떼어 낸다(리뷰 지적: 운영체제는 문맥 교환).
         ("운영체제는 문맥 교환(Context Switch)을 한다", ("문맥 교환", "Context Switch")),
         # 괄호 바로 앞 3낱말까지만 본다. 앞 문장이 길어도 쌍을 잃지 않는다.
-        ("프로세스가 바뀔 때 문맥 교환(Context Switch)", ("문맥 교환", "Context Switch")),
+        ("커널이 프로세스를 바꾸는 문맥 교환(Context Switch)", ("문맥 교환", "Context Switch")),
         # 한영이 섞인 용어는 통째로 잡는다(리뷰 지적: IP 주소 → 주소).
         ("목적지 IP 주소(IP Address)를 본다", ("IP 주소", "IP Address")),
         # 영문이 앞이면 앞의 불용어를 뗀다(리뷰 지적: using the Context Switch).
@@ -97,12 +99,31 @@ def test_extract_takes_hangul_english_pairs_from_notes_only():
         ("핵심은 **운영체제(OS)**다", ("운영체제", "OS")),
         # 링크 괄호와 줄바꿈 없는 공백(NBSP)도 낱말 경계다(\xa0[인공 지능(AI) → 인공 지능, 지능이 아니다).
         ("다음은\xa0[인공 지능(AI)](https://example.com) 이야기", ("인공 지능", "AI")),
+        # 명사도 흔히 끝나는 글자(도·한·로·의)는 조사로 보지 않는다(2차 리뷰 지적: 속도 제한 → 제한).
+        ("API에 속도 제한(Rate Limiting)", ("속도 제한", "Rate Limiting")),
+        ("권한 부여(Authorization) 단계", ("권한 부여", "Authorization")),
+        ("회로 차단기(Circuit Breaker)", ("회로 차단기", "Circuit Breaker")),
+        # 목록 번호는 떼고 쌍은 살린다.
+        ("1. ALU(산술 논리 장치)", ("산술 논리 장치", "ALU")),
     ],
 )
 def test_extract_keeps_only_the_term_next_to_the_parenthesis(body, pair):
     snapshot = {"format": nr.SNAPSHOT_FORMAT, "provenance": "synthetic",
                 "notes": [{"id": 1, "revision": 1, "title": "t", "body_markdown": body}]}
     assert [(p["ko"], p["en"]) for p in na.extract(snapshot)] == [pair]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Kernel(즉, 핵심 부분)을 본다",  # 한 글자 한글은 용어가 아니다
+        "[문맥 교환](context-switch) 문서",  # 링크 주소는 괄호 속 용어가 아니다
+    ],
+)
+def test_extract_skips_remarks_and_link_targets(body):
+    snapshot = {"format": nr.SNAPSHOT_FORMAT, "provenance": "synthetic",
+                "notes": [{"id": 1, "revision": 1, "title": "t", "body_markdown": body}]}
+    assert na.extract(snapshot) == []
 
 
 def test_extract_folds_pairs_that_differ_only_in_case_or_spacing():
@@ -136,7 +157,7 @@ def test_extract_cli_writes_a_draft_outside_git(tmp_path, capsys):
     [
         ({"extra": 1}, "aliases: invalid_shape"),
         ({"format": "x"}, "aliases: invalid_shape"),
-        ({"extract_rule": "other"}, "aliases: invalid_shape"),
+        ({"extract_rule": "paren-ko-en-v1"}, "aliases: old_extract_rule"),
         ({"review_status": "checked"}, "aliases: invalid_review"),
         ({"reviewer": " "}, "aliases: reviewed_without_reviewer"),
         ({"pairs": []}, "aliases: invalid_pairs"),

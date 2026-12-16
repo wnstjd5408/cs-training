@@ -43,7 +43,10 @@ _EN_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+#/-]*")
 # "(" with its content up to "," or ")" on the same line.
 _PAREN = re.compile(r"\([ \t]*([^\n(),]{1,80}?)[ \t]*[,)]")
 # A Hangul word ending in one of these is a phrase before the term, not part of it ("운영체제는 문맥 교환").
-_PARTICLE_END = re.compile(r"(?:은|는|이|가|을|를|의|에|와|과|도|로|으로|에서|에게|만|및|란|이란|라는|하는|되는|한|된|할|될|때)$")
+# Only endings that nouns rarely have: 이·가·의·도·로·과·한·할·만 are left out because 차이, 평가, 정의, 속도, 회로,
+# 결과, 권한, 역할, 고객 만 ... are nouns ("속도 제한" must stay whole). Leftover phrases are dropped in review.
+_PARTICLE_END = re.compile(r"(?:은|는|을|를|에|에서|에게|으로|와|및|이란|라는|하는|되는|된|될)$")
+MIN_KO_CHARS = 2
 _EN_STOP = {"the", "a", "an", "of", "to", "in", "for", "and", "or", "with", "using", "by", "on", "at", "is", "are"}
 # A file name such as VMBUS.sys or Disk.sys names a file, not a concept.
 _FILE_NAME = re.compile(r"\.[A-Za-z]{2,4}$")
@@ -89,14 +92,17 @@ def _en_before(before: str) -> str | None:
         if len(taken) == MAX_WORDS or not _EN_TOKEN.fullmatch(word):
             break
         taken.insert(0, word)
-    while taken and taken[0].lower() in _EN_STOP:
+    # Leading stop words and list numbers ("1. ALU", "Step 2 TCP") are not part of the term.
+    while taken and (taken[0].lower() in _EN_STOP or not taken[0][:1].isalpha()):
         taken.pop(0)
     return " ".join(taken) or None
 
 
 def _is_ko_term(text: str) -> bool:
     words = text.split(" ")
-    return len(words) <= MAX_WORDS and all(_KO_TOKEN.fullmatch(w) for w in words) and bool(_HANGUL.search(text))
+    # At least two characters: "(즉, ...)" or "(예, ...)" is a remark, not a term.
+    return (len(words) <= MAX_WORDS and len(text) >= MIN_KO_CHARS and all(_KO_TOKEN.fullmatch(w) for w in words)
+            and bool(_HANGUL.search(text)))
 
 
 def _is_en_term(text: str) -> bool:
@@ -117,6 +123,8 @@ def extract(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         # Emphasis marks hide word starts ("**시스템 콜**(System Call)"); they are not part of a term.
         body = _EMPHASIS.sub("", unicodedata.normalize("NFC", note["body_markdown"]))
         for match in _PAREN.finditer(body):
+            if match.start() > 0 and body[match.start() - 1] == "]":
+                continue  # a markdown link target "[label](slug)", not a term in parentheses
             inner = _clean(match.group(1))
             line_start = body.rfind("\n", 0, match.start()) + 1
             # Link brackets and quotes ("\xa0[인공 지능(AI)") and any space kind separate words like a plain space.
@@ -185,8 +193,11 @@ def load_aliases(path: Path) -> dict[str, Any]:
     fields = {"format", "provenance", "extract_rule", "review_status", "reviewer", "pairs"}
     if not isinstance(data, dict) or set(data) != fields or data["format"] != ALIAS_FORMAT:
         raise DatasetError("aliases: invalid_shape")
-    if data["provenance"] not in PROVENANCES or data["extract_rule"] != EXTRACT_RULE:
+    if data["provenance"] not in PROVENANCES:
         raise DatasetError("aliases: invalid_shape")
+    if data["extract_rule"] != EXTRACT_RULE:
+        # Pairs from an older rule were extracted (and reviewed) differently: extract and review again.
+        raise DatasetError("aliases: old_extract_rule")
     if data["review_status"] not in REVIEW_STATUSES or not isinstance(data["reviewer"], str):
         raise DatasetError("aliases: invalid_review")
     if data["review_status"] != "draft" and not data["reviewer"].strip():
