@@ -59,7 +59,7 @@ _FILE_NAME = re.compile(r"\.[A-Za-z]{2,4}$")
 _EMPHASIS = re.compile(r"\*+|~~")
 _OPENERS = re.compile(r"[\[\]\"'“”‘’<>|]")
 # Code is not prose: "print(사용자)" or a Mermaid node "API(서버)" is not an alias.
-_FENCE = re.compile(r"^[ \t]*(```|~~~).*?^[ \t]*\1[^\n]*$", re.S | re.M)
+_FENCE = re.compile(r"^[ \t]*(```|~~~).*?^[ \t]*\1[^\n]*$", re.DOTALL | re.MULTILINE)
 _INLINE_CODE = re.compile(r"`([^`\n]*)`")
 # Notes also use inline code to highlight a term ("` 비순차 실행(Out-of-Order Execution) `"). Only a call shape such as
 # "print(사용자)" is code.
