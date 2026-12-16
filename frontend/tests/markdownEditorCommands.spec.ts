@@ -447,6 +447,8 @@ test('MEG-335 리뷰 반영: 문단에 바로 이어진 목록은 1로 시작하
   // 2024.는 목록이 아니라 본문이다
   expect(indentLines(at('1. a\n   본문\n   2024. 출시\n2. b|'), 1).value).toBe('1. a\n   본문\n   2024. 출시\n   1. b')
   expect(continueList(at('1. a\n   본문\n   2024. 출시|'))!.value).toContain('   2024. 출시\n')
+  // 문단 글자로 읽히는 번호 줄에서는 전처럼 다음 번호를 넣는다
+  expect(continueList(at('안내\n2. b\n3. c|\n4. d'))!.value).toBe('안내\n2. b\n3. c\n4. \n4. d')
 })
 
 test('MEG-335 리뷰 반영: 기호 뒤를 넓게 띄운 항목도 종류 바꾸기와 내어쓰기에서 하위 단계를 지킨다', () => {
@@ -464,6 +466,9 @@ test('MEG-335 리뷰 반영: 여러 줄 선택의 끝과 맨 바깥 항목을 �
   expect(sel(next)).toBe('1. b\n')
   // 맨 바깥 항목은 그대로, 하위 항목은 내어 쓴다
   expect(indentLines(at('[- a\n  - b\n  - c]'), -1).value).toBe('- a\n- b\n- c')
+  // 움직이지 않는 항목 안의 코드와 본문은 빠져나오지 않는다
+  const still = '1. a\n   ```\n   c\n   ```\n\n   본문\n2. b'
+  expect(indentLines({ value: still, start: 0, end: still.length }, -1).value).toBe(still)
 })
 
 test('MEG-335 리뷰 반영: 이어진 글이 있거나 첫 항목을 지워도 번호가 1로 돌아가지 않는다', () => {

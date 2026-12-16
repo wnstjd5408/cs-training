@@ -237,15 +237,18 @@ export function indentMoves(lines: readonly string[], scan: ListScan, first: num
   const plain = new Set<number>()
   const selected = (item: ListItem) => item.line >= first && item.line <= last
   // 상위 항목을 함께 골랐으면 그 항목을 따라 움직인다. 맨 바깥이라 더 내어 쓸 수 없는 상위 항목이면 하위 항목만 내어 쓴다.
-  const follows = (owner: ListItem | null) => {
-    for (let item = owner; item; item = item.parent) if (selected(item) && (direction > 0 || moves.has(item.line))) return true
+  const inside = (owner: ListItem | null, test: (item: ListItem) => boolean) => {
+    for (let item = owner; item; item = item.parent) if (test(item)) return true
     return false
   }
+  const follows = (owner: ListItem | null) => inside(owner, (item) => selected(item) && (direction > 0 || moves.has(item.line)))
   for (let index = first; index <= last; index += 1) {
     const item = scan.items[index]
     if (follows(scan.owners[index])) {
       moves.delete(index)
     } else if (!item) {
+      // 고른 항목 안의 본문·코드는 항목이 움직이지 않으면 함께 그대로 둔다(따로 내어 쓰면 항목에서 빠져나온다).
+      if (inside(scan.owners[index], selected)) continue
       moves.delete(index)
       plain.add(index)
     } else if (direction > 0) {

@@ -323,9 +323,13 @@ export function continueList(state: TextState): TextState | null {
     return { value: ended.join('\n'), start: caret, end: caret }
   }
   // 새 항목은 지금 항목과 같은 번호로 넣고, 뒤 항목까지 renumber가 이어서 센다(9 → 10처럼 폭이 바뀌면 하위 줄도 옮긴다).
-  // 목록으로 읽히지 않는 줄(깊게 들여 쓴 줄 등)이면 전처럼 다음 번호를 넣는다.
-  const mark = number === undefined ? marker : scan.items[at] ? `${number}.` : `${Number(number) + 1}.`
-  const added = before.toSpliced(at + 1, 0, `${indent}${mark} ${task ? '[ ] ' : ''}`)
+  const rest = task ? ' [ ] ' : ' '
+  if (!scan.items[at]) {
+    // 목록으로 읽히지 않는 줄(문단에 이어진 `2. `, 깊게 들여 쓴 줄 등)이면 전처럼 다음 번호만 넣는다.
+    const next = `\n${indent}${number === undefined ? marker : `${Number(number) + 1}.`}${rest}`
+    return replace(state, start, end, next, start + next.length, start + next.length)
+  }
+  const added = before.toSpliced(at + 1, 0, `${indent}${marker}${rest}`)
   const lines = renumber(added, scan, (line) => (line <= at ? line : line === at + 1 ? null : line - 1))
   const caret = offsetOfLine(lines, at + 1) + lines[at + 1].length
   return { value: lines.join('\n'), start: caret, end: caret }
