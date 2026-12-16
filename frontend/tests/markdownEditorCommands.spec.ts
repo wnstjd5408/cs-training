@@ -430,6 +430,50 @@ test('MEG-335 AC-4 손대지 않은 목록과 코드 블록은 글자 그대로 
     .toBe('1. a\n   1. b\n      ```\n      5. 코드\n        9. 코드\n      ```\n2. c')
 })
 
+test('MEG-335 리뷰 반영: 항목 안 코드의 탭은 컨테이너 들여쓰기만 바뀌고 그대로 남는다', () => {
+  const doc = '1. a\n2. b|\n   ```\n   x:\n   \ty\n   ```'
+  const next = indentLines(at(doc), 1)
+  expect(next.value).toBe('1. a\n   1. b\n      ```\n      x:\n      \ty\n      ```')
+  expect(indentLines(next, -1)).toEqual(at(doc))
+  // 목록 밖 코드 줄의 Tab·Shift+Tab은 전처럼 공백 2칸만 넣고 뺀다
+  expect(indentLines(at('```\n\tgcc|\n```'), 1).value).toBe('```\n  \tgcc\n```')
+  expect(indentLines(at('```\n\tgcc|\n```'), -1).value).toBe('```\n\tgcc\n```')
+})
+
+test('MEG-335 리뷰 반영: 문단에 바로 이어진 목록은 1로 시작하고, 숫자로 시작하는 본문은 건드리지 않는다', () => {
+  expect(indentLines(at('- a\n2. b|'), 1).value).toBe('- a\n  1. b')
+  expect(indentLines(at('- a\n[2. b\n3. c]'), 1).value).toBe('- a\n  1. b\n  2. c')
+  expect(unformatLine(at('1. |a\n2. b\n3. c'))!.value).toBe('a\n1. b\n2. c')
+  // 2024.는 목록이 아니라 본문이다
+  expect(indentLines(at('1. a\n   본문\n   2024. 출시\n2. b|'), 1).value).toBe('1. a\n   본문\n   2024. 출시\n   1. b')
+  expect(continueList(at('1. a\n   본문\n   2024. 출시|'))!.value).toContain('   2024. 출시\n')
+})
+
+test('MEG-335 리뷰 반영: 기호 뒤를 넓게 띄운 항목도 종류 바꾸기와 내어쓰기에서 하위 단계를 지킨다', () => {
+  expect(setLineType(at('1.  a|\n    - x\n2.  b'), 'bullet').value).toBe('- a\n  - x\n1.  b')
+  expect(setLineType(at('-   a|\n    - x'), 'ordered').value).toBe('1. a\n   - x')
+  expect(setLineType(at('1) a|'), 'ordered').value).toBe('1. a')
+  expect(learnerOutline(indentLines(at('1.    a\n      - b|\n      - c'), -1).value)).toEqual(['1. a', '- b', '  - c'])
+  expect(learnerOutline(indentLines(at('1. a\n      - b|\n      - c'), -1).value)).toEqual(['1. a', '- b', '  - c'])
+})
+
+test('MEG-335 리뷰 반영: 여러 줄 선택의 끝과 맨 바깥 항목을 함께 고른 내어쓰기', () => {
+  // 줄바꿈까지 고르면 다음 줄은 고르지 않은 채로 남는다
+  const next = indentLines(at('1. a\n[2. b\n]   - x\n3. c'), 1)
+  expect(next.value).toBe('1. a\n   1. b\n      - x\n2. c')
+  expect(sel(next)).toBe('1. b\n')
+  // 맨 바깥 항목은 그대로, 하위 항목은 내어 쓴다
+  expect(indentLines(at('[- a\n  - b\n  - c]'), -1).value).toBe('- a\n- b\n- c')
+})
+
+test('MEG-335 리뷰 반영: 이어진 글이 있거나 첫 항목을 지워도 번호가 1로 돌아가지 않는다', () => {
+  expect(continueList(at('1. a|\n이어진 글\n2. b\n3. c'))!.value).toBe('1. a\n2. \n이어진 글\n3. b\n4. c')
+  expect(continueList(at('5. |\n6. b\n7. c'))!.value).toBe('\n5. b\n6. c')
+  // HTML 주석 안의 번호는 세지 않는다
+  expect(continueList(at('<!--\n1. a\n1. b\n-->\n1. c|'))!.value).toBe('<!--\n1. a\n1. b\n-->\n1. c\n2. ')
+  expect(continueList(at('<!-- 메모 -->\n\n1. c|\n2. d'))!.value).toBe('<!-- 메모 -->\n\n1. c\n2. \n3. d')
+})
+
 test('MEG-335 무작위 목록: 편집기에서 보이는 단계·번호가 학습자 화면과 같다', () => {
   // 고정한 씨앗으로 만든 목록에 명령을 이어서 적용하고, 매번 편집기 글자에서 읽은 모양과 학습자 화면을 견준다.
   let seed = 335
@@ -440,29 +484,77 @@ test('MEG-335 무작위 목록: 편집기에서 보이는 단계·번호가 학�
   const editorOutline = (value: string) => {
     const depth = (item: ListItem): number => (item.parent ? depth(item.parent) + 1 : 0)
     return scanLists(value.split('\n')).items.flatMap((item, line) =>
-      item ? [`${'  '.repeat(depth(item))}${item.number === null ? '-' : `${item.number}.`} ${value.split('\n')[line].trim().replace(/^\S+ /, '')}`] : [])
+      item ? [`${'  '.repeat(depth(item))}${item.number === null ? '-' : `${item.number}.`} ${value.split('\n')[line].trim().replace(/^\S+ +/, '')}`] : [])
   }
-  for (let round = 0; round < 300; round += 1) {
-    const size = 2 + random(12)
-    let state: TextState = { value: Array.from({ length: size }, (_, i) => `${i + 1}. 글${i}`).join('\n'), start: 0, end: 0 }
+  // 글자와 코드는 들여쓰기·기호 말고는 바뀌지 않아야 한다. 새로 넣은 항목(새N)은 빼고 견준다.
+  const textOf = (value: string) => value.split('\n').map((line) => line.trim().replace(/^([-*+]|\d+[.)])\s+/, '')).filter((line) => line && !/^새\d+$/.test(line))
+  const codeOf = (value: string) => {
+    const out: string[] = []
+    const visit = (node: Nodes) => {
+      if (node.type === 'code') out.push(node.value)
+      if ('children' in node) node.children.forEach((child) => visit(child as Nodes))
+    }
+    visit(fromMarkdown(value))
+    return out
+  }
+  const numbered = (round: number) => Array.from({ length: 2 + random(12) }, (_, i) => `${i + 1 + (round % 3) * 4}. 글${i}`)
+  // 글머리·번호·넓은 기호·하위 항목·이어진 글·탭이 든 코드를 섞는다.
+  const mixed = () => {
+    const out: string[] = []
+    let base = 0
+    for (let i = 0; i < 3 + random(8); i += 1) {
+      const mark = ['- ', '* ', '1. ', `${i + 1}. `, '10. ', '-  ', '1.   '][random(7)]
+      out.push(`${' '.repeat(base)}${mark}글${i}`)
+      const inner = ' '.repeat(base + mark.length)
+      const extra = random(6)
+      if (extra === 0) out.push('', `${inner}이어진 글${i}`)
+      if (extra === 1) out.push(`${inner}\`\`\``, `${inner}\t1. 코드${i}`, `${inner}\`\`\``)
+      base = extra === 2 || extra === 3 ? base + mark.length : random(3) === 0 ? 0 : base
+    }
+    return out
+  }
+  const compared = { numbered: 0, mixed: 0 }
+  for (let round = 0; round < 900; round += 1) {
+    const source = (round % 4 === 0 ? numbered(round) : mixed()).join('\n')
+    // 만든 원본의 번호가 처음부터 어긋나 있으면(`1. 1. 7.`) 손대지 않은 목록이 남아 견줄 수 없으므로 건너뛴다.
+    if (learnerOutline(source).join('\n') !== editorOutline(source).join('\n')) continue
+    let state: TextState = { value: source, start: 0, end: 0 }
     let added = 0
     for (let step = 0; step < 12; step += 1) {
       const all = state.value.split('\n')
       const line = random(all.length)
       const last = Math.min(all.length - 1, line + (random(3) === 0 ? random(4) : 0))
+      const items = scanLists(all).items.slice(line, last + 1)
+      // 종류 바꾸기는 목록 줄에만 한다(화면에서도 코드 블록이 든 선택에는 서식 메뉴가 뜨지 않는다).
+      const onlyItems = items.every((item) => item !== null)
       const offset = (n: number) => all.slice(0, n).reduce((sum, text) => sum + text.length + 1, 0)
       const end = offset(last) + all[last].length
       const picked: TextState = { value: state.value, start: line === last ? end : offset(line), end }
       const before = state.value
       const action = random(5)
+      if (action >= 3 ? action === 4 && !onlyItems : items[0] === null) continue
       if (action === 0) {
-        const next = continueList({ value: state.value, start: end, end })!
+        const caretPos = offset(line) + all[line].length
+        const next = continueList({ value: state.value, start: caretPos, end: caretPos })
+        if (!next) continue
         state = { ...next, value: `${next.value.slice(0, next.start)}새${added}${next.value.slice(next.start)}` }
         added += 1
       } else if (action <= 2) state = indentLines(picked, 1)
       else if (action === 3) state = indentLines(picked, -1)
       else state = setLineType(picked, random(2) === 0 ? 'ordered' : 'bullet')
-      expect(learnerOutline(state.value), `${round}-${step} 동작 ${action} 줄 ${line}-${last}\n${before}\n→\n${state.value}`).toEqual(editorOutline(state.value))
+      const where = `${round}-${step} 동작 ${action} 줄 ${line}-${last}\n${before}\n→\n${state.value}`
+      // 목록이 아닌 줄(이어진 글·코드)만 따로 옮긴 경우는 목록을 벗어날 수 있어 단계 비교에서 뺀다.
+      if (!onlyItems && action !== 0) {
+        state = { value: before, start: 0, end: 0 }
+        continue
+      }
+      expect(learnerOutline(state.value), where).toEqual(editorOutline(state.value))
+      expect(textOf(state.value), where).toEqual(textOf(before))
+      expect(codeOf(state.value), where).toEqual(codeOf(before))
+      compared[round % 4 === 0 ? 'numbered' : 'mixed'] += 1
     }
   }
+  // 비교하지 않고 지나가기만 하는 시험이 되지 않게 한다.
+  expect(compared.numbered).toBeGreaterThan(2000)
+  expect(compared.mixed).toBeGreaterThan(1000)
 })

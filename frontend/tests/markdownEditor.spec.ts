@@ -282,6 +282,22 @@ test('MEG-335 번호 목록: Enter·Tab·Shift+Tab·종류 바꾸기가 학습�
   expect(await docOf(body(page))).toBe(bullets)
 })
 
+test('MEG-335 AC-4 번호를 다시 매긴 Enter·Shift+Tab·Backspace도 Ctrl+Z 한 번에 되돌아간다', async ({ page }) => {
+  await openNewNote(page)
+  for (const { doc, caret, key, next } of [
+    { doc: '1. 가\n2. 나\n3. 다', caret: '1. 가', key: 'Enter', next: '1. 가\n2. \n3. 나\n4. 다' },
+    { doc: '1. 가\n   1. 나\n2. 다', caret: '1. 가\n   1. 나', key: 'Shift+Tab', next: '1. 가\n2. 나\n3. 다' },
+    { doc: '1. 가\n2. 나\n3. 다', caret: '1. 가\n2. ', key: 'Backspace', next: '1. 가\n나\n2. 다' },
+  ]) {
+    await setDoc(body(page), doc)
+    await caretAt(body(page), caret.length)
+    await page.keyboard.press(key)
+    expect(await docOf(body(page)), key).toBe(next)
+    await page.keyboard.press(`${MOD}+z`)
+    expect(await docOf(body(page)), `${key} 되돌리기`).toBe(doc)
+  }
+})
+
 test('AC-4 점검 10 메뉴·단축키·기호 치기로 바꾼 서식을 Ctrl+Z로 하나씩 되돌린다', async ({ page }) => {
   await openNewNote(page)
   await body(page).click()
