@@ -60,9 +60,41 @@ uv run pytest tests/test_eval_note_retrieval.py -q
 | 모델 | `amazon.titan-embed-text-v2:0`, 리전 `ap-northeast-2`(서울) |
 | 요청 본문 | `{"inputText", "dimensions": 1024, "normalize": true}`. 필드 이름은 AWS 문서 "Amazon Titan Embeddings" 요청 형식(2026-11-30 확인) |
 | 문단 입력 | `제목\n절 이름\n\n문단 원문`(PRD 5.2, KB 파일 본문과 같은 모양) |
-| 질의 입력 | 기본 `question-topic-v1`: `질문\n주제 이름`(PRD 5.4). `--query-format question-only-v1`이면 의미 검색 질의에 질문만 쓴다(기술 검토 T6 ①). 키워드 검색은 형식과 관계없이 주제를 문맥으로 쓴다. 형식은 identity에 들어가 승인과 묶인다. 선택 문맥은 어느 형식에도 넣지 않는다 |
+| 질의 입력 | 기본 `question-topic-v1`: `질문\n주제 이름`(PRD 5.4). `--query-format question-only-v1`이면 의미 검색 질의에 질문만 쓴다(기술 검토 T6 ①). `--query-format question-alias-v1`이면 아래 "별칭 확장 실험"처럼 넓힌 질문을 쓴다. 키워드 검색은 형식과 관계없이 주제를 문맥으로 쓴다. 형식은 identity에 들어가 승인과 묶인다. 선택 문맥은 어느 형식에도 넣지 않는다 |
 | 단가 | 서울 USD 0.0000246/1K 입력 토큰(MEG-306 Price List API 조회, 2026-11-27). 바뀌면 `PRICE_VERSION`을 올린다 |
 | 캐시 | `store/vectors.jsonl`. 키는 모델 설정과 입력 글의 SHA-256이다. 입력 글은 저장하지 않는다 |
+
+## 별칭 확장 실험 (`question-alias-v1`, MEG-306 후보 A′, 2026-12-16)
+
+노트는 용어를 `문맥 교환(Context Switch)`처럼 한글과 영문으로 함께 적는 일이 많다. 이 실험은 그런 병기에서 별칭 쌍을 뽑고, 질문이 한쪽 표기만 쓰면 다른 표기를 덧붙여 검색한다. 측정 도구에서만 쓰는 실험이고 앱 검색은 바꾸지 않는다.
+
+```powershell
+uv run python -m evals.note_aliases extract --snapshot C:/private/nrag/snapshot.json --output C:/private/nrag-qx/aliases-draft.json
+uv run python -m evals.note_aliases check --aliases C:/private/nrag-qx/aliases-reviewed.json
+uv run python -m evals.note_retrieval embed --snapshot ... --cases ... --store ... --dry-run --query-format question-alias-v1 --aliases C:/private/nrag-qx/aliases-reviewed.json
+```
+
+- **추출(`extract`)**: 스냅숏 노트 본문에서 `한글(English)`·`English(한글)` 병기를 뽑아 초안(`review_status: draft`)을 쓴다. 규칙 이름은 `paren-ko-en-v5`다. **질문은 보지 않는다.** 그래야 별칭이 측정 사례에 맞춰지지 않는다.
+  - 괄호 바로 앞(또는 괄호 안)의 3낱말까지만 용어로 본다. 앞 문장이 길어도 쌍을 잃지 않는다.
+  - 낱말 안의 `/`·`-`·`.`·`+`·`#`·`_`는 용어의 일부다(`TCP/IP 모델`, `3-Way Handshake`, `TIME_WAIT`). 낱말은 글자나 숫자로 끝나야 한다(`비싸다.`는 앞 문장의 끝이다).
+  - 한글 쪽은 조사(은·는·을·를·에·에서·에게·으로·와·및·이란·라는)로 끝나는 마지막 낱말 뒤부터 용어로 본다(`운영체제는 문맥 교환` → `문맥 교환`, `분산된 환경에서 확장성` → `확장성`). 이·가·의·도·로·과·한·할·만은 명사가 흔히 끝나는 글자이고(`속도 제한`, `권한 부여`), 뜻을 뒤집는 `없는`과 `된`은 용어의 일부라(`상태 없는 프로토콜`, `정렬된 배열`) 떼지 않는다. 하는·되는·있는 같은 꾸밈말은 노트에서 대개 앞말이라(`관리하는 커널 공간`) 떼며, 그런 꾸밈말이 든 용어(`공유하는 메모리`)는 검수에서 고친다.
+  - 한글 쪽에 영문 쪽 첫 낱말이 있으면 거기서 시작한다(`목적지 IP 주소(IP Address)` → `IP 주소`). 영문 쪽 앞의 불용어(the, using 등)와 목록 번호(`1.`)도 뗀다. `3-Way`·`2PC`처럼 숫자로 시작하는 용어는 남긴다.
+  - 코드 블록(Mermaid 포함)은 보지 않는다. 코드 위치는 앱의 `glossary_spans.fenced_mask`·`code_mask`로 정한다(목록·인용 안의 블록, 닫히지 않은 블록, 긴 백틱 묶음). 노트는 용어를 강조하려고 인라인 코드를 쓰므로 인라인 코드는 산문으로 읽되, 소문자나 점·밑줄이 든 이름 바로 뒤의 `(`(`print(사용자)`)는 코드로 보고 건너뛴다. 인라인 코드의 백틱은 용어의 시작과 끝이라 그 너머까지 읽지 않는다. 괄호에 맞닿은 백틱(`` `캐시`(Cache) ``, `` 캐시(`Cache`) ``)은 강조로만 본다.
+  - 강조 기호(`*`, `~~`, 낱말 가장자리의 `_`), 링크 괄호, 줄바꿈 없는 공백은 낱말 경계로 본다. 링크 주소(`[글](주소)`)는 괄호 속 용어로 보지 않는다. 붙은 목록 번호(`1.캐시`)는 뗀다.
+  - 한 글자 한글(`(즉, …)`), 파일 이름(`.sys` 등), 수치(`100ms`, `4KB`, `10 Gbps`, `60fps`, `10MB/s`), 영문 글자 2개 미만은 뺀다. 대소문자·띄어쓰기·영문 `-`/`_`만 다른 쌍은 하나로 센다.
+  - 남는 잘못(`필요한 문맥 교환` 같은 앞말, `데이터베이스(MySQL, Redis)` 같은 예시 목록, 뜻이 다른 쌍)은 검수에서 거른다. 추출 규칙이 바뀌면 이전 규칙의 파일은 `aliases: old_extract_rule`로 거부되므로 다시 뽑고 다시 검수한다.
+- **검수**: 초안 그대로는 쓸 수 없다. 사람이 고르면 `approved`, AI가 고르고 사람이 표본만 확인하면 `ai_reviewed`로 바꾸고 `reviewer`를 적는다. 검수는 쌍만 보고 질문은 보지 않는다.
+- **별칭 파일 `nrag-aliases-v1`**: `{"format", "provenance", "extract_rule", "source_snapshot_sha256", "review_status", "reviewer", "pairs": [{"ko", "en"}]}`. 한글 쪽에는 한글 2글자 이상이, 영문 쪽에는 영문이 있어야 하고 앞뒤 공백·중복 쌍·깨진 유니코드는 실패한다.
+  - `source_snapshot_sha256`은 `extract`가 적는 원본 스냅숏 해시다. 실행에 쓰는 스냅숏과 다르면 `aliases: snapshot_mismatch`로 멈춘다.
+  - 실제 노트에서 뽑은 파일(`curated`)은 Git 작업 폴더 밖에 둔다. `embed`·`run`·`check`가 모두 확인하고, `extract`는 작업 폴더 안의 `curated` 스냅숏을 거부한다. 스냅숏이 `curated`면 별칭 파일도 `curated`여야 한다(`aliases: provenance_mismatch`).
+- **확장 규칙 `direct-partner-v2`**: 쌍의 한쪽만 질문에 있으면 다른 쪽을 `질문\n표기1, 표기2`로 덧붙인다. 주제 이름은 붙이지 않는다(`question-only-v1`과 같은 바탕).
+  - 직접 짝지어진 표기만 덧붙이고 이어서 퍼뜨리지 않는다(IP=인터넷 프로토콜과 IP=지식재산이 있어도 인터넷 프로토콜 질문에는 IP만 붙는다).
+  - 질문이 한 낱말을 그 짝과 함께 이미 밝히면 그 낱말로는 넓히지 않는다(`인터넷 프로토콜(IP)이란?`에 지식재산이 붙지 않는다). 그래서 `시스템 콜(System Call)`에 `시스템 호출`도 붙지 않는다. 비교 기준은 쌍 중복 판정과 같다.
+  - 한글 표기: 낱말 시작에서 찾고, 뒤에는 조사·어미가 3개까지만 올 수 있다(`인증을`·`인증인가요`·`인증하려면`·`서버마다`·`서버들에서는`은 맞고, `인증서`·`서버리스`·`포트폴리오`·`리포트`는 아니다). 조사·어미 목록에 없는 말투는 놓친다. `인`이 어미로 들어 있어 `로그` 같은 짧은 용어는 `로그인`에도 맞는다. 띄어쓰기는 어느 쪽이든 무시한다(`문맥교환` = `문맥 교환`).
+  - 영문 표기: 대소문자를 무시하고 낱말 단위로만 찾는다(SHIP 속 IP, c++ 속 C는 아니다). 낱말 사이의 공백·`-`·`_`는 같다(`context-switch`). 전각 문자는 NFKC로 맞춘다.
+- **두 줄 모두 확장**: 의미 검색 질의와 키워드 검색 질문이 모두 넓힌 질문을 쓴다. 키워드 줄의 `search_notes` 대조도 넓힌 질문으로 한다. 이 대조는 순위 복제본의 차이만 잡으며, 확장이 옳다는 근거는 아니다.
+- **identity**: 별칭 쌍 전체의 해시(`aliases.aliases_sha256`), 검수 상태, 원본 스냅숏 해시, 추출기가 이 스냅숏에서 뽑은 쌍 수(`extracted_pairs`), 손으로 쓴 쌍 수(`manual_pairs`: 추출기가 만들지 않은 쌍, 검수에서 고친 쌍 포함)가 identity에 들어간다. dry-run이 이 값을 보여 주므로 승인자는 손으로 쓴 쌍이 몇 개인지 본다. 다른 형식의 identity는 바뀌지 않는다(R1·R2 승인 해시 유지).
+- **결과**: 사례마다 덧붙인 표기 개수(`alias_terms_added`)와 그중 앱 키워드 낱말로 실제 남은 수(`keyword_words_added`)를 남긴다. 앱 키워드 추출은 `I/O`, `C` 같은 낱말을 버리므로 표기를 덧붙여도 키워드 줄은 그대로일 수 있다. 0이면 `question-only-v1`과 똑같이 검색한 사례다. 별칭·질문 원문은 남기지 않는다.
 
 ## 스냅숏 `nrag-snapshot-v1`
 
