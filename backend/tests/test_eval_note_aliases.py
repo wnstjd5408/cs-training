@@ -75,9 +75,41 @@ def test_extract_takes_hangul_english_pairs_from_notes_only():
     ]}
     pairs = na.extract(snapshot)
     found = {(p["ko"], p["en"]): p["count"] for p in pairs}
-    assert found == {("문맥 교환", "Context Switch"): 2, ("시스템 콜", "System Call"): 1, ("하이퍼바이저", "Hypervisor"): 1}
-    assert pairs[0] == {"ko": "문맥 교환", "en": "Context Switch", "count": 2}  # 많이 나온 쌍이 먼저
+    # "이때 필요한 문맥 교환": 앞 낱말은 관형 어미로 끝나 떼어 내고 용어만 남는다. 파일 이름(VMBUS.sys)과 한 글자(A, B)는 뺀다.
+    assert found == {("문맥 교환", "Context Switch"): 3, ("시스템 콜", "System Call"): 1, ("하이퍼바이저", "Hypervisor"): 1}
+    assert pairs[0] == {"ko": "문맥 교환", "en": "Context Switch", "count": 3}  # 많이 나온 쌍이 먼저
     assert na.extract(copy.deepcopy(snapshot)) == pairs  # 같은 스냅숏이면 같은 결과
+
+
+@pytest.mark.parametrize(
+    ("body", "pair"),
+    [
+        # 앞 낱말이 조사로 끝나면 떼어 낸다(리뷰 지적: 운영체제는 문맥 교환).
+        ("운영체제는 문맥 교환(Context Switch)을 한다", ("문맥 교환", "Context Switch")),
+        # 괄호 바로 앞 3낱말까지만 본다. 앞 문장이 길어도 쌍을 잃지 않는다.
+        ("프로세스가 바뀔 때 문맥 교환(Context Switch)", ("문맥 교환", "Context Switch")),
+        # 한영이 섞인 용어는 통째로 잡는다(리뷰 지적: IP 주소 → 주소).
+        ("목적지 IP 주소(IP Address)를 본다", ("IP 주소", "IP Address")),
+        # 영문이 앞이면 앞의 불용어를 뗀다(리뷰 지적: using the Context Switch).
+        ("using the Context Switch(문맥 교환) here", ("문맥 교환", "Context Switch")),
+        # 굵게 표시가 낱말 앞에 붙어도 낱말이다(**시스템 콜**(System Call) → 시스템 콜, 콜이 아니다).
+        ("커널에 **시스템 콜**(System Call)을 보낸다", ("시스템 콜", "System Call")),
+        ("핵심은 **운영체제(OS)**다", ("운영체제", "OS")),
+        # 링크 괄호와 줄바꿈 없는 공백(NBSP)도 낱말 경계다(\xa0[인공 지능(AI) → 인공 지능, 지능이 아니다).
+        ("다음은\xa0[인공 지능(AI)](https://example.com) 이야기", ("인공 지능", "AI")),
+    ],
+)
+def test_extract_keeps_only_the_term_next_to_the_parenthesis(body, pair):
+    snapshot = {"format": nr.SNAPSHOT_FORMAT, "provenance": "synthetic",
+                "notes": [{"id": 1, "revision": 1, "title": "t", "body_markdown": body}]}
+    assert [(p["ko"], p["en"]) for p in na.extract(snapshot)] == [pair]
+
+
+def test_extract_folds_pairs_that_differ_only_in_case_or_spacing():
+    snapshot = {"format": nr.SNAPSHOT_FORMAT, "provenance": "synthetic", "notes": [
+        {"id": 1, "revision": 1, "title": "t",
+         "body_markdown": "문맥 교환(Context Switch)\n문맥교환(Context switch)\n문맥 교환(context switch)"}]}
+    assert na.extract(snapshot) == [{"ko": "문맥 교환", "en": "Context Switch", "count": 3}]
 
 
 def test_extract_cli_writes_a_draft_outside_git(tmp_path, capsys):
@@ -129,14 +161,16 @@ def test_a_draft_loads_but_is_not_usable_for_a_run(tmp_path, snapshot, cases):
 # --- 확장 ---
 
 
-def test_groups_join_pairs_that_share_a_member(tmp_path):
+def test_only_direct_partners_are_added_never_a_chain(tmp_path):
     aliases = load(tmp_path, pairs=[
+        {"ko": "인터넷 프로토콜", "en": "IP"}, {"ko": "지식재산", "en": "IP"},
         {"ko": "시스템 콜", "en": "System Call"}, {"ko": "시스템 호출", "en": "system call"},
-        {"ko": "캐시", "en": "Cache"},
     ])
-    # 대소문자만 다른 영문("System Call"·"system call")은 한 낱말이다. 먼저 나온 표기를 쓴다.
-    assert na.groups(aliases) == [["Cache", "캐시"], ["System Call", "시스템 콜", "시스템 호출"]]
-    assert na.expand("시스템 호출 비용", aliases)[1] == ["System Call", "시스템 콜"]
+    # 리뷰 지적: 같은 영문을 공유한다고 다른 뜻(지식재산)을 이어 붙이지 않는다.
+    assert na.expand("인터넷 프로토콜 헤더", aliases)[1] == ["IP"]
+    # 영문 쪽을 물으면 그 영문과 직접 짝지어진 한글을 모두 덧붙인다(대소문자만 다른 영문은 한 낱말).
+    assert na.expand("System Call 비용", aliases)[1] == ["시스템 콜", "시스템 호출"]
+    assert na.expand("시스템 호출 비용", aliases)[1] == ["system call"]
 
 
 def test_expand_matches_hangul_with_particles_and_latin_as_whole_words(tmp_path):
@@ -145,8 +179,27 @@ def test_expand_matches_hangul_with_particles_and_latin_as_whole_words(tmp_path)
     assert na.expand("context  switch 비용", aliases)[1] == ["문맥 교환"]
     assert na.expand("SHIP 일정", aliases) == ("SHIP 일정", [])  # SHIP 속 IP는 낱말이 아니다
     assert na.expand("IP는?", aliases)[1] == ["아이피"]
+    assert na.expand("ＩＰ는?", aliases)[1] == ["아이피"]  # 전각 문자도 같은 글자다(NFKC)
     # 두 쪽이 다 있으면 덧붙일 것이 없다.
     assert na.expand("문맥 교환(Context Switch)", aliases) == ("문맥 교환(Context Switch)", [])
+
+
+def test_hangul_terms_do_not_match_inside_another_word(tmp_path):
+    aliases = load(tmp_path, pairs=[{"ko": "포트", "en": "Port"}, {"ko": "IP 주소", "en": "IP Address"},
+                                    {"ko": "스택", "en": "Stack"}])
+    # 리뷰 지적: 리포트 속 포트, 풀스택 속 스택, SHIP 주소 속 IP 주소는 용어가 아니다.
+    assert na.expand("리포트 작성법", aliases)[1] == []
+    assert na.expand("풀스택 개발자", aliases)[1] == []
+    assert na.expand("SHIP 주소", aliases)[1] == []
+    # 조사는 뒤에 붙어도 된다.
+    assert na.expand("포트가 열려 있나?", aliases)[1] == ["Port"]
+    assert na.expand("IP 주소를 바꾸려면", aliases)[1] == ["IP Address"]
+
+
+def test_a_one_letter_latin_term_does_not_fire_inside_c_plus_plus(tmp_path):
+    aliases = load(tmp_path, pairs=[{"ko": "씨 언어", "en": "C"}])
+    assert na.expand("c++ 공부", aliases)[1] == [] and na.expand("C# 문법", aliases)[1] == []
+    assert na.expand("C 포인터", aliases)[1] == ["씨 언어"]
 
 
 # --- 측정 도구 연결 ---
@@ -236,6 +289,12 @@ def test_the_cli_dry_run_shows_the_alias_identity_and_refuses_curated_aliases_in
     assert "aliases: required_for_alias_format" in capsys.readouterr().err
     assert nr.main(["embed", *base, "--dry-run", "--aliases", str(aliases_path)]) == 1
     assert "aliases: only_with_alias_format" in capsys.readouterr().err
+    # 실제 노트 스냅숏에는 실제 노트에서 뽑은(curated) 별칭만 쓴다. 파일의 라벨만 바꿔 저장소 안에 두는 것을 막는다.
+    curated_snapshot = write_json(tmp_path / "curated-snapshot.json",
+                                  dict(json.loads(SNAPSHOT.read_text(encoding="utf-8")), provenance="curated"))
+    curated_base = ["--snapshot", str(curated_snapshot), "--cases", str(CASES), "--store", str(tmp_path / "store")]
+    assert nr.main(["embed", *curated_base, "--dry-run", "--query-format", ALIAS, "--aliases", str(aliases_path)]) == 1
+    assert "aliases: provenance_mismatch" in capsys.readouterr().err
     inside = Path(__file__).parent / "fixtures" / "nrag_dev" / "curated-aliases-test.json"
     try:
         write_json(inside, alias_file(provenance="curated"))

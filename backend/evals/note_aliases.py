@@ -3,13 +3,15 @@
 Public notes often write a term in Hangul and English side by side, for example "문맥 교환(Context Switch)". This module
   - extracts such pairs from a note snapshot (`extract`), never from questions, so the dictionary is not tuned on cases,
   - loads a reviewed alias file (`nrag-aliases-v1`) and
-  - expands a question: when a question names one member of a synonym group, the other members are appended.
+  - expands a question: when a question names one side of a pair and not the other, the other side is appended.
+    Only direct partners are added. Pairs are not chained (IP=인터넷 프로토콜 and IP=지식재산 stay separate).
 
 The expansion is an experiment of the measurement tool only (query format `question-alias-v1` in note_retrieval). The
 app does not use it. Errors and output carry fixed codes and counts, never note or question text.
 """
 
 import argparse
+import functools
 import json
 import re
 import sys
@@ -22,7 +24,8 @@ from .runner import private_path
 from .schema import DatasetError
 
 ALIAS_FORMAT = "nrag-aliases-v1"
-EXTRACT_RULE = "paren-ko-en-v1"
+EXTRACT_RULE = "paren-ko-en-v2"
+EXPAND_RULE = "direct-partner-v1"
 PROVENANCES = ("synthetic", "curated")
 # draft: raw extract output. A run needs reviewed pairs: ai_reviewed (AI review, a human checks a sample) or approved.
 REVIEW_STATUSES = ("draft", "ai_reviewed", "approved")
@@ -31,59 +34,116 @@ USABLE_STATUSES = ("ai_reviewed", "approved")
 MAX_PAIRS = 2000
 MAX_KO_CHARS = 30
 MAX_EN_CHARS = 60
-# Extraction filters (deterministic). A Hangul side with more than this many words is usually a sentence fragment
-# ("이때 필요한 문맥 교환"), not a term.
-MAX_KO_WORDS = 3
-MAX_EN_WORDS = 5
+# Extraction looks at most this many words right before or inside the parenthesis. A longer run is a sentence.
+MAX_WORDS = 3
 
 _HANGUL = re.compile(r"[가-힣]")
-_HANGUL_TERM = r"[가-힣](?:[가-힣 ]{0,28}[가-힣])?"
-_LATIN_TERM = r"[A-Za-z][A-Za-z0-9 .+/-]{0,58}[A-Za-z0-9]"
-# 한글(English) / 한글 (English, ...) and English(한글) / English (한글, ...)
-_KO_EN = re.compile(rf"({_HANGUL_TERM})[ \t]?\([ \t]*({_LATIN_TERM})[ \t]*[,)]")
-_EN_KO = re.compile(rf"({_LATIN_TERM})[ \t]?\([ \t]*({_HANGUL_TERM})[ \t]*[,)]")
+_KO_TOKEN = re.compile(r"[가-힣A-Za-z0-9]+")
+_EN_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+#/-]*")
+# "(" with its content up to "," or ")" on the same line.
+_PAREN = re.compile(r"\([ \t]*([^\n(),]{1,80}?)[ \t]*[,)]")
+# A Hangul word ending in one of these is a phrase before the term, not part of it ("운영체제는 문맥 교환").
+_PARTICLE_END = re.compile(r"(?:은|는|이|가|을|를|의|에|와|과|도|로|으로|에서|에게|만|및|란|이란|라는|하는|되는|한|된|할|될|때)$")
+_EN_STOP = {"the", "a", "an", "of", "to", "in", "for", "and", "or", "with", "using", "by", "on", "at", "is", "are"}
 # A file name such as VMBUS.sys or Disk.sys names a file, not a concept.
 _FILE_NAME = re.compile(r"\.[A-Za-z]{2,4}$")
-_ASCII_TERM = re.compile(r"[A-Za-z][A-Za-z0-9 .+/-]*[A-Za-z0-9]|[A-Za-z]")
+_EMPHASIS = re.compile(r"[*_`~]")
+_OPENERS = re.compile(r"[\[\]\"'“”‘’<>|]")
+_ASCII_TERM = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .+#/-]*")
 _SPACES = re.compile(r"\s+")
 
 
-def _nfc(text: str) -> str:
-    return unicodedata.normalize("NFC", text)
-
-
 def _clean(text: str) -> str:
-    return _SPACES.sub(" ", _nfc(text)).strip()
+    return _SPACES.sub(" ", unicodedata.normalize("NFC", text)).strip()
 
 
 def _fold(text: str) -> str:
-    """Comparison key: NFC, single spaces, ASCII letters lowered (Hangul has no case)."""
-    return _clean(text).lower()
+    """Comparison key: NFKC (fullwidth ＩＰ = IP), single spaces, lower case."""
+    return _SPACES.sub(" ", unicodedata.normalize("NFKC", text)).strip().lower()
 
 
 # --- extract ---
 
 
-def _keep(ko: str, en: str) -> bool:
-    return (
-        2 <= len(ko) <= MAX_KO_CHARS and len(ko.split(" ")) <= MAX_KO_WORDS
-        and 2 <= len(en) <= MAX_EN_CHARS and len(en.split(" ")) <= MAX_EN_WORDS
-        and sum(ch.isalpha() for ch in en) >= 2 and not _FILE_NAME.search(en)
-    )
+def _ko_before(before: str) -> str | None:
+    """The Hangul-side term that ends right before "(": at most MAX_WORDS words, the last one with Hangul."""
+    words = before.rstrip().split(" ")
+    taken: list[str] = []
+    for word in reversed(words):
+        if len(taken) == MAX_WORDS or not _KO_TOKEN.fullmatch(word):
+            break
+        taken.insert(0, word)
+    # Drop leading words that end in a particle or modifier ending; a single remaining word is left to the review.
+    while len(taken) > 1 and _HANGUL.search(taken[0]) and _PARTICLE_END.search(taken[0]):
+        taken.pop(0)
+    if not taken or not _HANGUL.search(taken[-1]):
+        return None
+    return " ".join(taken)
+
+
+def _en_before(before: str) -> str | None:
+    """The English-side term that ends right before "(": at most MAX_WORDS words, leading stop words dropped."""
+    words = before.rstrip().split(" ")
+    taken: list[str] = []
+    for word in reversed(words):
+        if len(taken) == MAX_WORDS or not _EN_TOKEN.fullmatch(word):
+            break
+        taken.insert(0, word)
+    while taken and taken[0].lower() in _EN_STOP:
+        taken.pop(0)
+    return " ".join(taken) or None
+
+
+def _is_ko_term(text: str) -> bool:
+    words = text.split(" ")
+    return len(words) <= MAX_WORDS and all(_KO_TOKEN.fullmatch(w) for w in words) and bool(_HANGUL.search(text))
+
+
+def _is_en_term(text: str) -> bool:
+    words = text.split(" ")
+    # Starts with a letter: "1. ALU" is a list number, not part of the term.
+    return (len(words) <= MAX_WORDS and all(_EN_TOKEN.fullmatch(w) for w in words) and not _HANGUL.search(text)
+            and text[:1].isalpha() and sum(ch.isalpha() for ch in text) >= 2 and not _FILE_NAME.search(text))
 
 
 def extract(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
-    """Candidate pairs from note bodies, most frequent first. Same snapshot -> same list."""
+    """Candidate pairs from note bodies, most frequent first. Same snapshot -> same list.
+
+    Pairs that differ only in case or spacing are one pair; the first spelling seen is kept.
+    """
     counts: Counter[tuple[str, str]] = Counter()
+    shown: dict[tuple[str, str], tuple[str, str]] = {}
     for note in snapshot["notes"]:
-        body = _nfc(note["body_markdown"])
-        found = [(ko, en) for ko, en in _KO_EN.findall(body)] + [(ko, en) for en, ko in _EN_KO.findall(body)]
-        for ko, en in found:
-            ko, en = _clean(ko), _clean(en)
-            if _keep(ko, en):
-                counts[(ko, en)] += 1
-    ordered = sorted(counts.items(), key=lambda item: (-item[1], _fold(item[0][1]), item[0][0]))
-    return [{"ko": ko, "en": en, "count": count} for (ko, en), count in ordered]
+        # Emphasis marks hide word starts ("**시스템 콜**(System Call)"); they are not part of a term.
+        body = _EMPHASIS.sub("", unicodedata.normalize("NFC", note["body_markdown"]))
+        for match in _PAREN.finditer(body):
+            inner = _clean(match.group(1))
+            line_start = body.rfind("\n", 0, match.start()) + 1
+            # Link brackets and quotes ("\xa0[인공 지능(AI)") and any space kind separate words like a plain space.
+            before = _SPACES.sub(" ", _OPENERS.sub(" ", body[line_start:match.start()]))
+            if _is_en_term(inner):
+                ko, en = _ko_before(before), inner
+            elif _is_ko_term(inner):
+                ko, en = inner, _en_before(before)
+            else:
+                continue
+            if not ko or not en or not _is_ko_term(ko) or not _is_en_term(en):
+                continue
+            # When the Hangul side carries the English side's first word ("목적지 IP 주소(IP Address)"), the term
+            # starts there.
+            words = ko.split(" ")
+            first_en = en.split(" ")[0].lower()
+            for index, word in enumerate(words[:-1]):
+                if word.lower() == first_en:
+                    ko = " ".join(words[index:])
+                    break
+            if len(ko) > MAX_KO_CHARS or len(en) > MAX_EN_CHARS:
+                continue
+            key = (_fold(ko).replace(" ", ""), _fold(en))
+            shown.setdefault(key, (ko, en))
+            counts[key] += 1
+    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0][1], item[0][0]))
+    return [{"ko": shown[key][0], "en": shown[key][1], "count": count} for key, count in ordered]
 
 
 # --- load ---
@@ -134,7 +194,7 @@ def load_aliases(path: Path) -> dict[str, Any]:
     pairs = data["pairs"]
     if not isinstance(pairs, list) or not 1 <= len(pairs) <= MAX_PAIRS or not all(_pair_shape(p) for p in pairs):
         raise DatasetError("aliases: invalid_pairs")
-    if len({(_fold(p["ko"]), _fold(p["en"])) for p in pairs}) != len(pairs):
+    if len({(_fold(p["ko"]).replace(" ", ""), _fold(p["en"])) for p in pairs}) != len(pairs):
         raise DatasetError("aliases: duplicate_pair")
     return data
 
@@ -144,8 +204,8 @@ def require_usable(aliases: dict[str, Any]) -> None:
         raise DatasetError("aliases: not_reviewed")
 
 
-def canonical_pairs(aliases: dict[str, Any]) -> list[list[str]]:
-    return sorted([p["ko"], p["en"]] for p in aliases["pairs"])
+def canonical_pairs(aliases: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    return tuple(sorted((p["ko"], p["en"]) for p in aliases["pairs"]))
 
 
 # --- expand ---
@@ -154,47 +214,34 @@ def canonical_pairs(aliases: dict[str, Any]) -> list[list[str]]:
 def _pattern(term: str) -> re.Pattern[str]:
     folded = _fold(term)
     if _HANGUL.search(folded):
-        # Hangul: a substring (particles attach: "문맥 교환이"), spaces optional ("문맥교환").
-        parts = [re.escape(part) for part in folded.split(" ")]
-        return re.compile(r"\s*".join(parts))
-    # Latin: whole word, case-insensitive (SHIP does not contain IP), any run of spaces.
-    parts = [re.escape(part) for part in folded.split(" ")]
-    return re.compile(r"(?<![a-z0-9])" + r"\s+".join(parts) + r"(?![a-z0-9])")
+        # Hangul (or Hangul with Latin, "IP 주소"): starts at a word start, spaces optional ("문맥교환"), and particles
+        # may follow ("문맥 교환이"). The left boundary keeps "포트" out of "리포트" and "IP 주소" out of "SHIP 주소".
+        body = r"\s*".join(re.escape(part) for part in folded.split(" "))
+        return re.compile(r"(?<![가-힣a-z0-9])" + body)
+    # Latin: whole word (SHIP does not contain IP; C does not match c++ or c#), any run of spaces.
+    body = r"\s+".join(re.escape(part) for part in folded.split(" "))
+    return re.compile(r"(?<![a-z0-9])" + body + r"(?![a-z0-9+#])")
 
 
-def groups(aliases: dict[str, Any]) -> list[list[str]]:
-    """Synonym groups: pairs that share a member (case-insensitive) join one group. Deterministic order."""
-    parent: dict[str, str] = {}
-    shown: dict[str, str] = {}
-
-    def find(key: str) -> str:
-        while parent[key] != key:
-            parent[key] = parent[parent[key]]
-            key = parent[key]
-        return key
-
-    for ko, en in canonical_pairs(aliases):
-        for term in (ko, en):
-            key = _fold(term)
-            parent.setdefault(key, key)
-            shown.setdefault(key, term)
-        a, b = find(_fold(ko)), find(_fold(en))
-        if a != b:
-            parent[max(a, b)] = min(a, b)
-    members: dict[str, list[str]] = {}
-    for key in parent:
-        members.setdefault(find(key), []).append(key)
-    return sorted([sorted(shown[key] for key in keys) for keys in members.values()])
+@functools.lru_cache(maxsize=8)
+def _compiled(pairs: tuple[tuple[str, str], ...]) -> tuple[tuple[str, re.Pattern[str], str, re.Pattern[str]], ...]:
+    return tuple((ko, _pattern(ko), en, _pattern(en)) for ko, en in pairs)
 
 
 def expand(question: str, aliases: dict[str, Any]) -> tuple[str, list[str]]:
-    """(query text, added terms). Unchanged question when no group member is named or nothing is missing."""
+    """(query text, added terms). Unchanged question when no pair has exactly one side named."""
     text = _fold(question)
     added: list[str] = []
-    for group in groups(aliases):
-        named = [term for term in group if _pattern(term).search(text)]
-        if named:
-            added.extend(term for term in group if term not in named and term not in added)
+    seen: set[str] = set()
+    for ko, ko_pattern, en, en_pattern in _compiled(canonical_pairs(aliases)):
+        has_ko, has_en = ko_pattern.search(text) is not None, en_pattern.search(text) is not None
+        if has_ko == has_en:
+            continue
+        term = en if has_ko else ko
+        key = _fold(term)
+        if key not in seen:
+            seen.add(key)
+            added.append(term)
     if not added:
         return question, []
     return f"{question}\n{', '.join(added)}", added
@@ -204,9 +251,9 @@ def alias_identity(aliases: dict[str, Any]) -> dict[str, Any]:
     from .note_retrieval import canonical, sha256
 
     return {
-        "format": ALIAS_FORMAT, "extract_rule": EXTRACT_RULE, "provenance": aliases["provenance"],
-        "review_status": aliases["review_status"], "pairs": len(aliases["pairs"]),
-        "groups": len(groups(aliases)), "aliases_sha256": sha256(canonical(canonical_pairs(aliases))),
+        "format": ALIAS_FORMAT, "extract_rule": EXTRACT_RULE, "expand_rule": EXPAND_RULE,
+        "provenance": aliases["provenance"], "review_status": aliases["review_status"],
+        "pairs": len(aliases["pairs"]), "aliases_sha256": sha256(canonical(list(canonical_pairs(aliases)))),
     }
 
 
@@ -227,8 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "check":
             aliases = load_aliases(args.aliases)
-            print(f"OK: {len(aliases['pairs'])} pairs, {len(groups(aliases))} groups, "
-                  f"review_status={aliases['review_status']}; format only")
+            print(f"OK: {len(aliases['pairs'])} pairs, review_status={aliases['review_status']}; format only")
             return 0
         snapshot = load_snapshot(args.snapshot)
         output = private_path(args.output)

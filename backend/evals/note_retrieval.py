@@ -71,8 +71,8 @@ PASSAGE_FORMAT = "title-section-text-v1"  # PRD 5.2: "title\nsection\n\nparagrap
 QUERY_FORMAT = "question-topic-v1"  # PRD 5.4: question + topic name, never the selection text
 # question-only-v1: the question alone, no topic name (tech review T6 step 1, R2 2026-12-03). Opt-in via
 # --query-format; the default stays the PRD format. Part of the identity, so approvals bind to it.
-# question-alias-v1: the question plus the other members of note alias groups it names (MEG-306 candidate A',
-# 2026-12-16). Needs a reviewed alias file (--aliases); both the keyword and the semantic line use the expanded text.
+# question-alias-v1: the question plus the partner of each note alias pair whose other side it names (MEG-306
+# candidate A', 2026-12-16). Needs a reviewed alias file (--aliases); both the keyword and the semantic line use the expanded text.
 ALIAS_QUERY_FORMAT = "question-alias-v1"
 QUERY_FORMATS = (QUERY_FORMAT, "question-only-v1", ALIAS_QUERY_FORMAT)
 # Formats that need nothing but the case itself (validate checks their length up front).
@@ -931,6 +931,10 @@ def main(argv: list[str] | None = None, *, client_factory: Callable[[str | None]
             return 0
         store = private_path(args.store)
         aliases = _load_alias_file(args.aliases)
+        # Pairs come from the notes they are used with: real notes give curated pairs. The file's own label is not
+        # trusted to keep real note text out of a work tree.
+        if aliases is not None and snapshot["provenance"] == "curated" and aliases["provenance"] != "curated":
+            raise DatasetError("aliases: provenance_mismatch")
         _check_aliases(args.query_format, aliases)
         if args.command == "embed":
             if args.dry_run:
