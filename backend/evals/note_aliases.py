@@ -25,7 +25,7 @@ from .runner import private_path
 from .schema import DatasetError
 
 ALIAS_FORMAT = "nrag-aliases-v1"
-EXTRACT_RULE = "paren-ko-en-v4"
+EXTRACT_RULE = "paren-ko-en-v5"
 EXPAND_RULE = "direct-partner-v2"
 PROVENANCES = ("synthetic", "curated")
 # draft: raw extract output. A run needs reviewed pairs: ai_reviewed (AI review, a human checks a sample) or approved.
@@ -222,7 +222,7 @@ def extract(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             line_start = body.rfind("\n", 0, match.start()) + 1
             # Link brackets and quotes ("\xa0[인공 지능(AI)") and any space kind separate words like a plain space.
             before = _SPACES.sub(" ", _OPENERS.sub(" ", body[line_start:match.start()])).rstrip()
-            if before.endswith(_BOUNDARY):
+            while before.endswith(_BOUNDARY):  # one boundary per backtick: "``캐시``(Cache)" leaves two
                 before = before[:-1].rstrip()
             if _is_en_term(inner):
                 ko, en = _ko_before(before), inner

@@ -74,7 +74,7 @@ uv run python -m evals.note_aliases check --aliases C:/private/nrag-qx/aliases-r
 uv run python -m evals.note_retrieval embed --snapshot ... --cases ... --store ... --dry-run --query-format question-alias-v1 --aliases C:/private/nrag-qx/aliases-reviewed.json
 ```
 
-- **추출(`extract`)**: 스냅숏 노트 본문에서 `한글(English)`·`English(한글)` 병기를 뽑아 초안(`review_status: draft`)을 쓴다. 규칙 이름은 `paren-ko-en-v4`다. **질문은 보지 않는다.** 그래야 별칭이 측정 사례에 맞춰지지 않는다.
+- **추출(`extract`)**: 스냅숏 노트 본문에서 `한글(English)`·`English(한글)` 병기를 뽑아 초안(`review_status: draft`)을 쓴다. 규칙 이름은 `paren-ko-en-v5`다. **질문은 보지 않는다.** 그래야 별칭이 측정 사례에 맞춰지지 않는다.
   - 괄호 바로 앞(또는 괄호 안)의 3낱말까지만 용어로 본다. 앞 문장이 길어도 쌍을 잃지 않는다.
   - 낱말 안의 `/`·`-`·`.`·`+`·`#`·`_`는 용어의 일부다(`TCP/IP 모델`, `3-Way Handshake`, `TIME_WAIT`). 낱말은 글자나 숫자로 끝나야 한다(`비싸다.`는 앞 문장의 끝이다).
   - 한글 쪽은 조사(은·는·을·를·에·에서·에게·으로·와·및·이란·라는)로 끝나는 마지막 낱말 뒤부터 용어로 본다(`운영체제는 문맥 교환` → `문맥 교환`, `분산된 환경에서 확장성` → `확장성`). 이·가·의·도·로·과·한·할·만은 명사가 흔히 끝나는 글자이고(`속도 제한`, `권한 부여`), 뜻을 뒤집는 `없는`과 `된`은 용어의 일부라(`상태 없는 프로토콜`, `정렬된 배열`) 떼지 않는다. 하는·되는·있는 같은 꾸밈말은 노트에서 대개 앞말이라(`관리하는 커널 공간`) 떼며, 그런 꾸밈말이 든 용어(`공유하는 메모리`)는 검수에서 고친다.

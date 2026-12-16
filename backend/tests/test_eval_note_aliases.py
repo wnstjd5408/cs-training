@@ -143,6 +143,7 @@ def test_extract_takes_hangul_english_pairs_from_notes_only():
         ("**`시스템 콜`**(System Call)", ("시스템 콜", "System Call")),
         ("캐시(`Cache`)", ("캐시", "Cache")),
         ("`Cache`(캐시)", ("캐시", "Cache")),
+        ("``캐시``(Cache)", ("캐시", "Cache")),  # 4차 리뷰 지적: 이중 백틱
         ("사용자_ID(User_ID) 열", ("사용자_ID", "User_ID")),
     ],
 )
