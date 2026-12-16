@@ -245,6 +245,43 @@ test('AC-6 점검 9 Tab은 들여쓰고 Shift+Tab은 내어쓰며, Esc 다음 Ta
   await expect(page.getByText('Esc를 누른 뒤 Tab을 누르면 편집기에서 나가요.', { exact: false })).toBeVisible()
 })
 
+test('MEG-335 번호 목록: Enter·Tab·Shift+Tab·종류 바꾸기가 학습자 화면과 같은 번호와 단계를 만들고 한 번에 되돌아간다', async ({ page }) => {
+  await openNewNote(page)
+  await page.getByRole('button', { name: '학습자 화면으로 보기' }).first().click()
+  const learner = page.getByRole('region', { name: '학습자 화면' })
+  await setDoc(body(page), '1. 가\n2. 나\n3. 다')
+  // AC-1 가운데에서 Enter
+  await caretAt(body(page), '1. 가'.length)
+  await page.keyboard.press('Enter')
+  await typeText(page, '새')
+  expect(await docOf(body(page))).toBe('1. 가\n2. 새\n3. 나\n4. 다')
+  await expect(learner.locator('ol > li')).toHaveText(['가', '새', '나', '다'])
+  // AC-2 Tab은 하위 목록이 되고, 더 눌러도 그대로다
+  await page.keyboard.press('Tab')
+  const nested = '1. 가\n   1. 새\n2. 나\n3. 다'
+  expect(await docOf(body(page))).toBe(nested)
+  expect(await caretOf(body(page))).toBe('1. 가\n   1. 새'.length)
+  await expect(learner.locator('ol ol > li')).toHaveText(['새'])
+  await page.keyboard.press('Tab')
+  expect(await docOf(body(page))).toBe(nested)
+  // AC-4 되돌리기 한 번
+  await page.keyboard.press(`${MOD}+z`)
+  expect(await docOf(body(page))).toBe('1. 가\n2. 새\n3. 나\n4. 다')
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Shift+Tab')
+  expect(await docOf(body(page))).toBe('1. 가\n2. 새\n3. 나\n4. 다')
+  // AC-3 하위 항목이 있는 글머리 목록을 통째로 번호 목록으로
+  const bullets = '- 가\n  - 나\n  - 다\n- 라'
+  await setDoc(body(page), bullets)
+  await selectText(body(page), bullets)
+  await selectionMenu(page).getByRole('button', { name: /^글머리 목록/ }).click()
+  await selectionMenu(page).getByRole('menuitemradio', { name: /^번호 목록/ }).click()
+  expect(await docOf(body(page))).toBe('1. 가\n   1. 나\n   2. 다\n2. 라')
+  await expect(learner.locator('ol ol > li')).toHaveText(['나', '다'])
+  await page.keyboard.press(`${MOD}+z`)
+  expect(await docOf(body(page))).toBe(bullets)
+})
+
 test('AC-4 점검 10 메뉴·단축키·기호 치기로 바꾼 서식을 Ctrl+Z로 하나씩 되돌린다', async ({ page }) => {
   await openNewNote(page)
   await body(page).click()

@@ -1,0 +1,231 @@
+// 마크다운 목록의 단계와 번호(MEG-335). 편집 명령이 하위 목록의 들여쓰기와 번호를 정할 때 쓰는 순수 함수다.
+// 학습자 화면은 CommonMark로 읽으므로, 하위 항목은 상위 항목의 기호 폭(`- ` 2칸, `1. ` 3칸, `10. ` 4칸)만큼 들여 써야 한다.
+// 구문 트리(mdast) 대신 줄을 직접 읽는다. 편집 중의 빈 항목(`1. ` 아래 `   1. `)은 CommonMark에서 아직 목록이 아니라
+// 트리에 나오지 않기 때문이다. 인용(`>`) 안의 목록은 다루지 않는다.
+
+export type ListItem = {
+  line: number
+  // 기호가 시작하는 칸과 글자가 시작하는 칸(탭은 4칸 단위로 센다)
+  indent: number
+  content: number
+  // 번호 목록이면 번호, 아니면 null. kind가 같은 이웃 항목끼리 한 목록이다(`-`, `*`, `+`, `.`, `)`).
+  number: number | null
+  kind: string
+  parent: ListItem | null
+  // 같은 상위 항목 아래에서 바로 앞에 이어진 항목(사이에 본문이 끼면 null)
+  prev: ListItem | null
+  // 윗줄 문단에 바로 이어진 첫 항목인지. 이때 1이 아닌 번호는 목록이 아니라 문단 글자로 읽힌다.
+  afterParagraph: boolean
+  run: ListItem[]
+}
+
+export type ListScan = {
+  // 줄마다: 항목이 시작하는 줄이면 그 항목
+  items: Array<ListItem | null>
+  // 줄마다: 그 줄이 들어 있는 항목(항목 줄이면 상위 항목). 목록 밖이면 null이다.
+  owners: Array<ListItem | null>
+  runs: ListItem[][]
+}
+
+const ITEM = /^([ \t]*)([-*+]|(\d{1,9})([.)]))(?:([ \t]+)(.*))?$/
+const THEMATIC_BREAK = /^\s*([-*_])(\s*\1){2,}\s*$/
+const FENCE_OPEN = /^[ \t]*(`{3,}(?=[^`]*$)|~{3,})/
+// 빈 줄 없이도 윗줄 문단을 끝내는 줄(제목·인용)
+const BREAKS_PARAGRAPH = /^[ \t]*(#{1,6}([ \t]|$)|>)/
+
+function columnOf(text: string): number {
+  let column = 0
+  for (const char of text) column += char === '\t' ? 4 - (column % 4) : 1
+  return column
+}
+
+function leadingOf(text: string): string {
+  return /^[ \t]*/.exec(text)![0]
+}
+
+type Marker = { indent: number; content: number; number: number | null; kind: string; text: string }
+
+function markerOf(line: string): Marker | null {
+  if (THEMATIC_BREAK.test(line)) return null
+  const match = ITEM.exec(line)
+  if (!match) return null
+  const [, lead, mark, digits, delimiter, gap = '', text = ''] = match
+  const indent = columnOf(lead)
+  const afterMark = indent + mark.length
+  const gapWidth = columnOf(lead + mark + gap) - afterMark
+  // 글자가 없거나 5칸 이상 띄우면 기호 다음 한 칸까지만 기호로 본다(CommonMark).
+  const content = text.trim() === '' || gapWidth > 4 ? afterMark + 1 : afterMark + gapWidth
+  return { indent, content, number: digits === undefined ? null : Number(digits), kind: delimiter ?? mark, text }
+}
+
+// 기호와 뒤 띄어쓰기의 폭. 목록 줄이 아니면 null이다.
+export function markerWidth(line: string): number | null {
+  const marker = markerOf(line)
+  return marker && marker.content - marker.indent
+}
+
+type OpenFence = { char: string; size: number; container: ListItem | null }
+
+function fenceOf(text: string, container: ListItem | null): OpenFence | null {
+  const match = FENCE_OPEN.exec(text)
+  return match && { char: match[1][0], size: match[1].length, container }
+}
+
+export function scanLists(lines: readonly string[]): ListScan {
+  const items: ListScan['items'] = []
+  const owners: ListScan['owners'] = []
+  const runs: ListItem[][] = []
+  // 지금 열려 있는 항목(바깥부터)
+  let open: ListItem[] = []
+  let fence: OpenFence | null = null
+  let paragraphOpen = false
+
+  lines.forEach((line, index) => {
+    items[index] = null
+    const top = open.at(-1) ?? null
+    if (line.trim() === '') {
+      owners[index] = fence ? fence.container : top
+      paragraphOpen = false
+      return
+    }
+    const column = columnOf(leadingOf(line))
+    if (fence) {
+      if (column >= (fence.container?.content ?? 0)) {
+        owners[index] = fence.container
+        const close = FENCE_OPEN.exec(line)
+        if (close && close[1][0] === fence.char && close[1].length >= fence.size && line.trim() === close[1]) fence = null
+        return
+      }
+      // 항목보다 덜 들여 쓴 줄이 오면 항목과 함께 코드 블록도 끝난다.
+      fence = null
+    }
+    // 이 줄을 담을 수 있는 항목만 남긴다. closed의 첫 항목이 같은 단계의 앞 항목이다.
+    const kept = open.filter((item) => column >= item.content)
+    const closed = open.slice(kept.length)
+    const parent = kept.at(-1) ?? null
+    const indentedCode = column - (parent?.content ?? 0) >= 4
+
+    const marker = indentedCode ? null : markerOf(line)
+    if (marker) {
+      const prev = closed[0] ?? null
+      const joined = prev !== null && prev.kind === marker.kind
+      const item: ListItem = {
+        line: index, indent: marker.indent, content: marker.content, number: marker.number, kind: marker.kind,
+        parent, prev, afterParagraph: prev === null && paragraphOpen, run: joined ? prev.run : [],
+      }
+      if (!joined) runs.push(item.run)
+      item.run.push(item)
+      items[index] = item
+      owners[index] = parent
+      open = [...kept, item]
+      fence = fenceOf(marker.text, item)
+      paragraphOpen = fence === null && marker.text.trim() !== '' && !BREAKS_PARAGRAPH.test(marker.text)
+      return
+    }
+
+    const opened = indentedCode ? null : fenceOf(line, parent)
+    const breaks = !indentedCode && (opened !== null || BREAKS_PARAGRAPH.test(line) || THEMATIC_BREAK.test(line))
+    // 덜 들여 썼어도 문단에 바로 이어진 글자는 그 문단에 붙는다(CommonMark lazy continuation). 항목은 열린 채로 둔다.
+    if (closed.length > 0 && paragraphOpen && !breaks) {
+      owners[index] = null
+      return
+    }
+    owners[index] = parent
+    open = kept
+    fence = opened
+    paragraphOpen = !breaks && (paragraphOpen || !indentedCode)
+  })
+  return { items, owners, runs }
+}
+
+// 줄 앞 공백을 delta칸 늘리거나 줄인다. 빈 줄은 그대로 둔다.
+export function shiftLine(line: string, delta: number): string {
+  if (delta === 0 || line.trim() === '') return line
+  const lead = leadingOf(line)
+  if (delta > 0 && !lead.includes('\t')) return ' '.repeat(delta) + line
+  return ' '.repeat(Math.max(0, columnOf(lead) + delta)) + line.slice(lead.length)
+}
+
+// 항목을 옮기거나 기호 폭을 바꾸고, 안에 든 줄(하위 항목·이어진 본문·코드)을 같은 만큼 따라 옮긴다.
+// moves는 줄마다 스스로 옮길 칸, widths는 항목 줄마다 바뀐 기호 폭이다. lines는 기호를 이미 바꾼 줄이어도 된다.
+export function moveLines(lines: readonly string[], scan: ListScan, moves: ReadonlyMap<number, number>, widths: ReadonlyMap<number, number>): string[] {
+  if (moves.size === 0 && widths.size === 0) return [...lines]
+  const inner = new Map<ListItem | null, number>([[null, 0]])
+  return lines.map((line, index) => {
+    // 상위 항목은 늘 앞줄에 있어 이미 계산되어 있다.
+    const shift = inner.get(scan.owners[index])! + (moves.get(index) ?? 0)
+    const item = scan.items[index]
+    if (item) inner.set(item, shift + (widths.get(index) ?? 0))
+    return shiftLine(line, shift)
+  })
+}
+
+// 편집으로 구성이 바뀐 번호 목록만 다시 센다. 손대지 않은 목록은 번호가 어긋나 있어도 원문 그대로 둔다.
+// before는 편집 전 구조, originOf는 편집 뒤 줄이 편집 전 몇째 줄이었는지다(새 줄이면 null).
+export function renumber(lines: readonly string[], before: ListScan, originOf: (line: number) => number | null): string[] {
+  const scan = scanLists(lines)
+  const next = [...lines]
+  const widths = new Map<number, number>()
+  for (const run of scan.runs) {
+    const first = run[0]
+    if (first.number === null) continue
+    const origins = run.map((item) => {
+      const line = originOf(item.line)
+      return line === null ? null : before.items[line]
+    })
+    const oldRun = origins[0]?.run
+    if (oldRun && oldRun.length === run.length && oldRun[0].kind === first.kind && origins.every((item, index) => item === oldRun[index])) continue
+    // 원래 목록의 첫 항목이면 시작 번호를 지킨다. 새로 생긴 목록은 1부터 센다.
+    const origin = origins[0]
+    const keepsStart = origin !== null && origin.number !== null && origin.run[0] === origin && !(first.parent && first.afterParagraph)
+    const start = keepsStart ? first.number : 1
+    run.forEach((item, index) => {
+      const wanted = start + index
+      if (item.number === wanted) return
+      const line = next[item.line]
+      const lead = leadingOf(line)
+      const digits = /^\d+/.exec(line.slice(lead.length))![0]
+      next[item.line] = `${lead}${wanted}${line.slice(lead.length + digits.length)}`
+      const delta = String(wanted).length - digits.length
+      if (delta !== 0) widths.set(item.line, delta)
+    })
+  }
+  return moveLines(next, scan, new Map(), widths)
+}
+
+// Tab·Shift+Tab으로 [first, last] 줄을 한 단계 옮길 때 줄마다 움직일 칸 수.
+export function indentMoves(lines: readonly string[], scan: ListScan, first: number, last: number, direction: 1 | -1): Map<number, number> {
+  const moves = new Map<number, number>()
+  const selected = (item: ListItem) => item.line >= first && item.line <= last
+  // 상위 항목을 함께 골랐으면 그 항목을 따라 움직이므로 따로 옮기지 않는다.
+  const follows = (owner: ListItem | null) => {
+    for (let item = owner; item; item = item.parent) if (selected(item)) return true
+    return false
+  }
+  for (let index = first; index <= last; index += 1) {
+    if (follows(scan.owners[index])) continue
+    const item = scan.items[index]
+    const column = columnOf(leadingOf(lines[index]))
+    if (!item) {
+      moves.set(index, direction > 0 ? 2 : -Math.min(2, column))
+    } else if (direction > 0) {
+      let target = item.prev
+      while (target && selected(target)) target = target.prev
+      if (target) moves.set(index, target.content - item.indent)
+      // 앞 항목이 없으면 더 깊어질 수 없다. 맨 바깥 첫 항목은 전처럼 2칸까지 들여 쓴다(4칸부터는 코드로 읽힌다).
+      else if (!item.parent && item.indent + 2 < 4) moves.set(index, 2)
+    } else if (item.parent) {
+      moves.set(index, item.parent.indent - item.indent)
+      // 같은 상위 항목에 남는 뒤 줄은 내어 쓴 항목의 하위가 된다. 기호 폭이 더 넓으면 그만큼 더 들여 쓴다.
+      const extra = item.parent.indent + (item.content - item.indent) - item.parent.content
+      for (let after = index + 1; after < lines.length; after += 1) {
+        if (scan.owners[after] !== item.parent) continue
+        if (extra > 0) moves.set(after, extra)
+        else moves.delete(after)
+      }
+    } else {
+      moves.set(index, -Math.min(2, item.indent))
+    }
+  }
+  return moves
+}
