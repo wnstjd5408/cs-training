@@ -60,9 +60,27 @@ uv run pytest tests/test_eval_note_retrieval.py -q
 | 모델 | `amazon.titan-embed-text-v2:0`, 리전 `ap-northeast-2`(서울) |
 | 요청 본문 | `{"inputText", "dimensions": 1024, "normalize": true}`. 필드 이름은 AWS 문서 "Amazon Titan Embeddings" 요청 형식(2026-11-30 확인) |
 | 문단 입력 | `제목\n절 이름\n\n문단 원문`(PRD 5.2, KB 파일 본문과 같은 모양) |
-| 질의 입력 | 기본 `question-topic-v1`: `질문\n주제 이름`(PRD 5.4). `--query-format question-only-v1`이면 의미 검색 질의에 질문만 쓴다(기술 검토 T6 ①). 키워드 검색은 형식과 관계없이 주제를 문맥으로 쓴다. 형식은 identity에 들어가 승인과 묶인다. 선택 문맥은 어느 형식에도 넣지 않는다 |
+| 질의 입력 | 기본 `question-topic-v1`: `질문\n주제 이름`(PRD 5.4). `--query-format question-only-v1`이면 의미 검색 질의에 질문만 쓴다(기술 검토 T6 ①). `--query-format question-alias-v1`이면 아래 "별칭 확장 실험"처럼 넓힌 질문을 쓴다. 키워드 검색은 형식과 관계없이 주제를 문맥으로 쓴다. 형식은 identity에 들어가 승인과 묶인다. 선택 문맥은 어느 형식에도 넣지 않는다 |
 | 단가 | 서울 USD 0.0000246/1K 입력 토큰(MEG-306 Price List API 조회, 2026-11-27). 바뀌면 `PRICE_VERSION`을 올린다 |
 | 캐시 | `store/vectors.jsonl`. 키는 모델 설정과 입력 글의 SHA-256이다. 입력 글은 저장하지 않는다 |
+
+## 별칭 확장 실험 (`question-alias-v1`, MEG-306 후보 A′, 2026-12-16)
+
+노트는 용어를 `문맥 교환(Context Switch)`처럼 한글과 영문으로 함께 적는 일이 많다. 이 실험은 그런 병기에서 별칭 쌍을 뽑고, 질문이 한쪽 표기만 쓰면 다른 표기를 덧붙여 검색한다. 측정 도구에서만 쓰는 실험이고 앱 검색은 바꾸지 않는다.
+
+```powershell
+uv run python -m evals.note_aliases extract --snapshot C:/private/nrag/snapshot.json --output C:/private/nrag-qx/aliases-draft.json
+uv run python -m evals.note_aliases check --aliases C:/private/nrag-qx/aliases-reviewed.json
+uv run python -m evals.note_retrieval embed --snapshot ... --cases ... --store ... --dry-run --query-format question-alias-v1 --aliases C:/private/nrag-qx/aliases-reviewed.json
+```
+
+- **추출(`extract`)**: 스냅숏 노트 본문에서 `한글(English)`·`English(한글)` 병기를 뽑아 초안(`review_status: draft`)을 쓴다. 규칙 이름은 `paren-ko-en-v1`이다. 한글 쪽 4낱말 이상(문장 조각), 파일 이름(`.sys` 등), 영문 글자 2개 미만은 뺀다. **질문은 보지 않는다.** 그래야 별칭이 측정 사례에 맞춰지지 않는다.
+- **검수**: 초안 그대로는 쓸 수 없다. 사람이 고르면 `approved`, AI가 고르고 사람이 표본만 확인하면 `ai_reviewed`로 바꾸고 `reviewer`를 적는다. 검수는 쌍만 보고 질문은 보지 않는다.
+- **별칭 파일 `nrag-aliases-v1`**: `{"format", "provenance", "extract_rule", "review_status", "reviewer", "pairs": [{"ko", "en"}]}`. 한글 쪽에는 한글이, 영문 쪽에는 영문이 있어야 하고 앞뒤 공백·중복 쌍은 실패한다. 실제 노트에서 뽑은 파일(`curated`)은 Git 작업 폴더 밖에 둔다.
+- **확장 규칙**: 한 낱말을 공유하는 쌍은 한 묶음이다(시스템 콜·시스템 호출·System Call). 질문이 묶음의 한 표기를 쓰면 질문에 없는 나머지 표기를 `질문\n표기1, 표기2`로 덧붙인다. 한글 표기는 조사가 붙거나 띄어쓰기가 달라도 찾는다(`문맥교환이`). 영문 표기는 대소문자를 무시하고 낱말 단위로만 찾는다(SHIP 속 IP는 아니다). 주제 이름은 붙이지 않는다(`question-only-v1`과 같은 바탕).
+- **두 줄 모두 확장**: 의미 검색 질의와 키워드 검색 질문이 모두 넓힌 질문을 쓴다. 키워드 줄의 `search_notes` 대조도 넓힌 질문으로 한다.
+- **identity**: 별칭 쌍 전체의 해시(`aliases.aliases_sha256`)와 검수 상태가 identity에 들어간다. 키워드 줄은 벡터 키로 덮이지 않으므로 쌍 자체를 묶는다. 다른 형식의 identity는 바뀌지 않는다(R1·R2 승인 해시 유지).
+- **결과**: 사례마다 덧붙인 표기 개수(`alias_terms_added`)를 남긴다. 0이면 `question-only-v1`과 똑같이 검색한 사례다. 별칭·질문 원문은 남기지 않는다.
 
 ## 스냅숏 `nrag-snapshot-v1`
 
