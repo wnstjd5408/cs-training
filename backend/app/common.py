@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.config import allowed_origins
+from app.config import allowed_origins, check_required_settings
 from app.errors import (
     ApiError,
     handle_api_error,
@@ -42,7 +42,8 @@ async def _handle_supabase_config_error(request: Request, exc: SupabaseConfigErr
 
 def install_common_layer(app: FastAPI) -> None:
     _configure_logging()
-    # 설정 오류는 여기서 터져 잘못된 허용 출처로 뜨지 않게 한다.
+    # 설정 오류는 여기서 터져 잘못된 환경·허용 출처로 뜨지 않게 한다.
+    check_required_settings()
     app.state.allowed_origins = allowed_origins()
     app.add_exception_handler(ApiError, handle_api_error)
     app.add_exception_handler(RequestValidationError, handle_validation_error)

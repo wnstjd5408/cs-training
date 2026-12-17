@@ -1,0 +1,129 @@
+"""실행 환경 판단과 stg·prd의 필수 설정 검사 (MEG-338)."""
+
+import pytest
+from fastapi import FastAPI
+
+from app.bedrock import ai_allowed_in_environment
+from app.common import install_common_layer
+from app.config import REQUIRED_WHEN_DEPLOYED, ConfigError, allowed_origins, app_env
+
+SECRET = "do-not-leak-this-value"
+
+
+@pytest.fixture(autouse=True)
+def _not_on_vercel(monkeypatch):
+    for name in ("VERCEL", "VERCEL_ENV", "VERCEL_TARGET_ENV", "VERCEL_GIT_COMMIT_REF"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def deployed(monkeypatch):
+    """필수 설정이 모두 있는 상태. APP_ENV는 각 시험이 정한다."""
+    for name in REQUIRED_WHEN_DEPLOYED:
+        monkeypatch.setenv(name, SECRET)
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://app.example.com")
+
+
+def test_missing_variable_means_local():
+    assert app_env({}) == "local"
+
+
+@pytest.mark.parametrize("value", ["local", "stg", "prd"])
+def test_known_values(value):
+    assert app_env({"APP_ENV": value}) == value
+
+
+# AC-1
+@pytest.mark.parametrize("value", ["", " ", "prod", "production", "PRD", "stg "])
+def test_blank_or_unknown_value_stops_startup(monkeypatch, deployed, value):
+    monkeypatch.setenv("APP_ENV", value)
+
+    with pytest.raises(ConfigError, match="APP_ENV must be one of local, stg, prd"):
+        install_common_layer(FastAPI())
+
+
+# AC-2
+@pytest.mark.parametrize("env", ["stg", "prd"])
+@pytest.mark.parametrize("name", REQUIRED_WHEN_DEPLOYED)
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_each_missing_setting_stops_startup_and_is_named(monkeypatch, deployed, env, name, value):
+    monkeypatch.setenv("APP_ENV", env)
+    if value is None:
+        monkeypatch.delenv(name)
+    else:
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(ConfigError) as info:
+        install_common_layer(FastAPI())
+
+    assert str(info.value) == f"missing required settings: {name}"
+
+
+@pytest.mark.parametrize("env", ["stg", "prd"])
+def test_complete_settings_start(monkeypatch, deployed, env):
+    monkeypatch.setenv("APP_ENV", env)
+    app = FastAPI()
+
+    install_common_layer(app)
+
+    assert app.state.allowed_origins == frozenset({"https://app.example.com"})
+
+
+@pytest.mark.parametrize("value", ["http://localhost:5173", "https://app.example.com,http://app.example.com"])
+def test_deployed_environments_accept_https_origins_only(monkeypatch, deployed, value):
+    monkeypatch.setenv("APP_ENV", "prd")
+    monkeypatch.setenv("ALLOWED_ORIGINS", value)
+
+    with pytest.raises(ConfigError, match="must use https"):
+        install_common_layer(FastAPI())
+
+
+@pytest.mark.parametrize("env", ["stg", "prd"])
+def test_allowed_origins_alone_never_falls_back_to_localhost(monkeypatch, env):
+    monkeypatch.setenv("APP_ENV", env)
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
+
+    with pytest.raises(ConfigError):
+        allowed_origins()
+
+
+def test_local_needs_no_settings(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "local")
+    for name in REQUIRED_WHEN_DEPLOYED:
+        monkeypatch.delenv(name, raising=False)
+    app = FastAPI()
+
+    install_common_layer(app)
+
+    assert app.state.allowed_origins == frozenset({"http://localhost:5173"})
+
+
+# AC-4: Vercel 위에서는 APP_ENV가 무엇이든 보지 않는다.
+@pytest.mark.parametrize("value", ["", "prd", "local", "unknown"])
+@pytest.mark.parametrize("vercel", [{"VERCEL": "1"}, {"VERCEL_ENV": "preview"}, {"VERCEL": "1", "VERCEL_ENV": "preview"}])
+def test_vercel_ignores_app_env(monkeypatch, vercel, value):
+    for name in REQUIRED_WHEN_DEPLOYED:
+        monkeypatch.delenv(name, raising=False)
+    for name, item in {**vercel, "APP_ENV": value}.items():
+        monkeypatch.setenv(name, item)
+    app = FastAPI()
+
+    install_common_layer(app)
+
+    assert app_env() is None
+    assert app.state.allowed_origins == frozenset({"http://localhost:5173"})
+
+
+def test_vercel_production_still_requires_origins_when_app_env_is_local(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setenv("APP_ENV", "local")
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
+
+    with pytest.raises(ConfigError, match="production"):
+        install_common_layer(FastAPI())
+
+
+@pytest.mark.parametrize("env", ["stg", "prd"])
+def test_ai_stays_allowed_outside_vercel(env):
+    assert ai_allowed_in_environment({"APP_ENV": env}) is True

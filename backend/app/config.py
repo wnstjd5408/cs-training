@@ -2,6 +2,7 @@
 
 import os
 import re
+from collections.abc import Mapping
 
 # 세션 쿠키 두 개(Q-N10, 2026-10-29 사람 결정). 액세스 토큰과, 서명한 만료 시각을 붙인 리프레시 토큰이다.
 SESSION_COOKIE = "cs_session"
@@ -19,15 +20,74 @@ class ConfigError(Exception):
     """환경변수 값이 잘못됐다. 앱 시작 때 터져서 잘못된 설정으로 뜨지 않게 한다."""
 
 
+# 실행 환경(MEG-338). Vercel 밖(ECS·로컬)에서 쓴다. Vercel 위에서는 Vercel이 넣는 변수로 판단하고 이 값을 보지 않는다.
+APP_ENV = "APP_ENV"
+ENV_LOCAL = "local"
+ENV_STG = "stg"
+ENV_PRD = "prd"
+APP_ENVS = (ENV_LOCAL, ENV_STG, ENV_PRD)
+
+# stg·prd가 시작할 때 있어야 하는 값. 없으면 요청을 받은 뒤에야 500이 나는 것들이다.
+# DB·인증·이미지 저장소를 AWS로 옮기면(MEG-327·303·336) 그 이슈에서 이 목록을 함께 바꾼다.
+REQUIRED_WHEN_DEPLOYED = (
+    "ALLOWED_ORIGINS",
+    "SUPABASE_URL",
+    "SUPABASE_SECRET_KEY",
+    "NOTE_IMAGE_BUCKET",
+    "GLOSSARY_IMAGE_BUCKET",
+    "AI_DAILY_BUDGET_USD",
+    "AI_MONTHLY_BUDGET_USD",
+    "AI_INPUT_USD_PER_MTOK",
+    "AI_OUTPUT_USD_PER_MTOK",
+)
+
+
+def on_vercel(environ: Mapping[str, str] | None = None) -> bool:
+    env = os.environ if environ is None else environ
+    return bool(env.get("VERCEL") or env.get("VERCEL_ENV"))
+
+
+def app_env(environ: Mapping[str, str] | None = None) -> str | None:
+    """local·stg·prd 중 하나. Vercel 위에서는 None이다.
+
+    변수가 없으면 local이다. 빈 값은 다른 변수와 달리 '설정하지 않음'으로 보지 않고 오류로 낸다. 운영 이미지가
+    빈 값을 넣어 두므로(Dockerfile prod 단계), 배포할 때 환경을 빠뜨리면 로컬 설정으로 뜨지 않고 멈춘다.
+    """
+    env = os.environ if environ is None else environ
+    if on_vercel(env):
+        return None
+    value = env.get(APP_ENV, ENV_LOCAL)
+    if value not in APP_ENVS:
+        # 값 자체는 오류 문구에 넣지 않는다.
+        raise ConfigError(f"APP_ENV must be one of {', '.join(APP_ENVS)}")
+    return value
+
+
+def deployed_outside_vercel(environ: Mapping[str, str] | None = None) -> bool:
+    """Vercel 밖에 배포된 환경(stg·prd)인지."""
+    return app_env(environ) in (ENV_STG, ENV_PRD)
+
+
+def check_required_settings() -> None:
+    """stg·prd에서 빠진 설정이 있으면 시작을 막는다. 오류에는 변수 이름만 쓴다."""
+    if not deployed_outside_vercel():
+        return
+    missing = [name for name in REQUIRED_WHEN_DEPLOYED if not os.environ.get(name, "").strip()]
+    if missing:
+        raise ConfigError(f"missing required settings: {', '.join(missing)}")
+
+
 def allowed_origins() -> frozenset[str]:
     """상태를 바꾸는 요청을 받을 출처. 운영 주소는 ALLOWED_ORIGINS로 넣는다.
 
-    운영(VERCEL_ENV=production)에서 비어 있으면 로컬 주소를 대신 허용하지 않고 시작을 막는다.
+    Vercel 운영(VERCEL_ENV=production)과 stg·prd에서 비어 있으면 로컬 주소를 대신 허용하지 않고 시작을 막는다.
+    stg·prd는 https 출처만 받는다. 세션 쿠키가 Secure라 http 화면에서는 로그인할 수 없다.
     """
+    deployed = deployed_outside_vercel()
     raw = os.environ.get("ALLOWED_ORIGINS", "").strip()
     if not raw:
-        if os.environ.get("VERCEL_ENV") == "production":
-            raise ConfigError("ALLOWED_ORIGINS must be set in production")
+        if deployed or os.environ.get("VERCEL_ENV") == "production":
+            raise ConfigError("ALLOWED_ORIGINS must be set in stg, prd and production")
         raw = DEFAULT_ALLOWED_ORIGINS
     origins = set()
     for item in raw.split(","):
@@ -37,6 +97,8 @@ def allowed_origins() -> frozenset[str]:
         if not _ORIGIN_SHAPE.fullmatch(origin):
             # 값 자체는 오류 문구에 넣지 않는다.
             raise ConfigError("ALLOWED_ORIGINS has an invalid entry: expected scheme://host[:port]")
+        if deployed and not origin.startswith("https://"):
+            raise ConfigError("ALLOWED_ORIGINS must use https in stg and prd")
         origins.add(origin)
     if not origins:
         raise ConfigError("ALLOWED_ORIGINS has no usable entry")

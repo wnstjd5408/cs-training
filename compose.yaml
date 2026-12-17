@@ -39,6 +39,8 @@ services:
     environment:
       # 운영 이미지 검증 화면의 출처다. Origin 검사와 CORS가 이 값만 받는다.
       ALLOWED_ORIGINS: http://localhost:8080
+      # 운영 이미지는 환경을 정하지 않으면 시작하지 않는다(MEG-338).
+      APP_ENV: local
     networks: [default, supabase]
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
