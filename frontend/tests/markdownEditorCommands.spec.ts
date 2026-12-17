@@ -578,6 +578,12 @@ test('MEG-341 AC-1 줄 처음의 `1 `은 번호 목록이 되고, 이어진 목�
   ]) expect(numberShortcut(at(before)), before).toEqual(at(after))
 })
 
+test('MEG-341 리뷰 반영: 아래 줄이 1이 아닌 번호로 시작하면 그 번호를 바꾸지 않는다', () => {
+  for (const below of ['2026. 12. 17 회의', '\n2024. 출시\n2025. 종료', '5. 가\n6. 나', '2. 나\n3. 다']) {
+    expect(numberShortcut(at(`1 |\n${below}`)), below).toEqual(at(`1. |\n${below}`))
+  }
+})
+
 test('MEG-341 AC-3 다른 숫자, 뒤에 글자가 있는 줄, 코드 안, 고른 글자는 바꾸지 않는다', () => {
   for (const marked of [
     '2 |', '0 |', '10 |', '11 |', '01 |', '2026 |', '1|', '1  |', '1. |', '1) |', '글 1 |', '- 1 |', '> 1 |',
@@ -591,4 +597,7 @@ test('MEG-341 글 위의 첫 줄이 비어 있어도 `/` 메뉴의 줄 서식이
   for (const [id, after] of [['ordered', '1. '], ['bullet', '- '], ['todo', '- [ ] '], ['h1', '# ']] as const) {
     expect(applySlash(id, { value: '/\n가', start: 1, end: 1 }, 0), id).toEqual({ value: `${after}\n가`, start: after.length, end: after.length })
   }
+  // 첫 빈 줄에서 누른 할 일 체크와 Tab이 둘째 줄을 건드리지 않는다
+  expect(toggleTask(at('|\n- [ ] 가'))).toBeNull()
+  expect(indentLines(at('|\n- 가'), 1)).toEqual(at('  |\n- 가'))
 })

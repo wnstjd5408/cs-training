@@ -298,7 +298,7 @@ test('MEG-335 AC-4 번호를 다시 매긴 Enter·Shift+Tab·Backspace도 Ctrl+Z
   }
 })
 
-test('MEG-341 `1` + 띄어쓰기는 번호 목록이 되고 Ctrl+Z 한 번에 `1 `로 돌아간다', async ({ page }) => {
+test('MEG-341 `1` + 띄어쓰기는 번호 목록이 되고 Ctrl+Z 한 번에 `1 `로 돌아간다', async ({ page, browserName }) => {
   await openNewNote(page)
   await page.getByRole('button', { name: '학습자 화면으로 보기' }).first().click()
   const learner = page.getByRole('region', { name: '학습자 화면' })
@@ -339,6 +339,8 @@ test('MEG-341 `1` + 띄어쓰기는 번호 목록이 되고 Ctrl+Z 한 번에 `1
   await caretAt(body(page), 4)
   await press('1')
   expect(await docOf(body(page))).toBe('```\n1 \n```')
+  // Firefox는 시험이 만든 붙여넣기 이벤트에 글자를 싣지 않아 확인할 수 없다.
+  if (browserName === 'firefox') return
   await setDoc(body(page), '')
   await body(page).evaluate((element) => {
     const data = new DataTransfer()
@@ -465,6 +467,12 @@ test('AC-1 사전 설명에도 같은 편집기가 있고 학습자 화면 패�
   await selectText(description, 'abc')
   await page.keyboard.press(`${MOD}+b`)
   expect(await docOf(description)).toBe('**abc**')
+  // `1` + 띄어쓰기도 같다(MEG-341)
+  await setDoc(description, '')
+  await typeText(page, '1')
+  await page.keyboard.press('Space')
+  expect(await docOf(description)).toBe('1. ')
+  await setDoc(description, '**abc**')
   await page.getByRole('button', { name: '학습자 화면으로 보기' }).first().click()
   const panel = page.getByRole('region', { name: '학습자 화면' })
   await expect(panel.getByText('학습자 용어 시트와 같은 간결한 모양이에요.')).toBeVisible()
