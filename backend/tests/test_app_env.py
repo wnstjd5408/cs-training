@@ -1,9 +1,11 @@
 """실행 환경 판단과 stg·prd의 필수 설정 검사 (MEG-338)."""
 
+from pathlib import Path
+
 import pytest
 from fastapi import FastAPI
 
-from app.bedrock import ai_allowed_in_environment
+from app.bedrock import AiConfigError, ai_allowed_in_environment
 from app.common import install_common_layer
 from app.config import REQUIRED_WHEN_DEPLOYED, ConfigError, allowed_origins, app_env
 
@@ -20,8 +22,10 @@ def _not_on_vercel(monkeypatch):
 def deployed(monkeypatch):
     """필수 설정이 모두 있는 상태. APP_ENV는 각 시험이 정한다."""
     for name in REQUIRED_WHEN_DEPLOYED:
-        monkeypatch.setenv(name, SECRET)
+        monkeypatch.setenv(name, "1" if name.startswith("AI_") else SECRET)
     monkeypatch.setenv("ALLOWED_ORIGINS", "https://app.example.com")
+    monkeypatch.delenv("AI_AUTH_MODE", raising=False)
+    monkeypatch.setenv("AWS_ROLE_ARN", SECRET)
 
 
 def test_missing_variable_means_local():
@@ -98,20 +102,90 @@ def test_local_needs_no_settings(monkeypatch):
     assert app.state.allowed_origins == frozenset({"http://localhost:5173"})
 
 
-# AC-4: Vercel 위에서는 APP_ENV가 무엇이든 보지 않는다.
-@pytest.mark.parametrize("value", ["", "prd", "local", "unknown"])
-@pytest.mark.parametrize("vercel", [{"VERCEL": "1"}, {"VERCEL_ENV": "preview"}, {"VERCEL": "1", "VERCEL_ENV": "preview"}])
-def test_vercel_ignores_app_env(monkeypatch, vercel, value):
+@pytest.mark.parametrize("name", [name for name in REQUIRED_WHEN_DEPLOYED if name.startswith("AI_")])
+@pytest.mark.parametrize("value", ["abc-secret", "0", "-1"])
+def test_unusable_ai_budget_stops_startup_without_the_value(monkeypatch, deployed, name, value):
+    monkeypatch.setenv("APP_ENV", "prd")
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(AiConfigError) as info:
+        install_common_layer(FastAPI())
+
+    assert name in str(info.value)
+    assert "secret" not in str(info.value)
+
+
+@pytest.mark.parametrize(
+    ("settings", "named"),
+    [
+        ({"AWS_ROLE_ARN": ""}, "AWS_ROLE_ARN"),
+        ({"AI_AUTH_MODE": "api_key", "AWS_BEARER_TOKEN_BEDROCK": ""}, "AWS_BEARER_TOKEN_BEDROCK"),
+        ({"AI_AUTH_MODE": "unknown-secret"}, "AI_AUTH_MODE"),
+    ],
+)
+def test_incomplete_ai_auth_stops_startup(monkeypatch, deployed, settings, named):
+    monkeypatch.setenv("APP_ENV", "stg")
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+
+    with pytest.raises(AiConfigError) as info:
+        install_common_layer(FastAPI())
+
+    assert named in str(info.value)
+    assert "secret" not in str(info.value)
+
+
+def test_all_missing_settings_are_named_at_once(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "prd")
     for name in REQUIRED_WHEN_DEPLOYED:
         monkeypatch.delenv(name, raising=False)
-    for name, item in {**vercel, "APP_ENV": value}.items():
+
+    with pytest.raises(ConfigError) as info:
+        install_common_layer(FastAPI())
+
+    assert str(info.value) == "missing required settings: " + ", ".join(REQUIRED_WHEN_DEPLOYED)
+
+
+# AC-4: APP_ENV가 없으면(지금의 Vercel) 동작이 그대로다. .env.example을 따른 local도 같다.
+@pytest.mark.parametrize("value", [None, "local"])
+@pytest.mark.parametrize("vercel", [{"VERCEL": "1"}, {"VERCEL_ENV": "preview"}, {"VERCEL": "1", "VERCEL_ENV": "preview"}])
+def test_vercel_preview_is_unchanged(monkeypatch, vercel, value):
+    for name in REQUIRED_WHEN_DEPLOYED:
+        monkeypatch.delenv(name, raising=False)
+    for name, item in vercel.items():
         monkeypatch.setenv(name, item)
+    if value is not None:
+        monkeypatch.setenv("APP_ENV", value)
     app = FastAPI()
 
     install_common_layer(app)
 
     assert app_env() is None
     assert app.state.allowed_origins == frozenset({"http://localhost:5173"})
+
+
+def test_vercel_production_is_unchanged(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    for name in REQUIRED_WHEN_DEPLOYED:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ALLOWED_ORIGINS", "https://app.example.com")
+    app = FastAPI()
+
+    install_common_layer(app)
+
+    assert app.state.allowed_origins == frozenset({"https://app.example.com"})
+
+
+# Vercel 변수를 ECS로 통째로 옮긴 경우. 시작 검사와 운영 이미지의 빈 값을 건너뛰지 못한다.
+@pytest.mark.parametrize("value", ["", "stg", "prd", "unknown"])
+@pytest.mark.parametrize("vercel", [{"VERCEL": "1"}, {"VERCEL_ENV": "preview"}, {"VERCEL": "1", "VERCEL_ENV": "production"}])
+def test_vercel_variables_do_not_bypass_app_env(monkeypatch, deployed, vercel, value):
+    for name, item in {**vercel, "APP_ENV": value}.items():
+        monkeypatch.setenv(name, item)
+
+    with pytest.raises(ConfigError, match="must not be set together"):
+        install_common_layer(FastAPI())
 
 
 def test_vercel_production_still_requires_origins_when_app_env_is_local(monkeypatch):
@@ -127,3 +201,13 @@ def test_vercel_production_still_requires_origins_when_app_env_is_local(monkeypa
 @pytest.mark.parametrize("env", ["stg", "prd"])
 def test_ai_stays_allowed_outside_vercel(env):
     assert ai_allowed_in_environment({"APP_ENV": env}) is True
+
+
+# AC-3: 이 줄이 없으면 운영 이미지가 환경을 정하지 않아도 로컬 설정으로 뜬다.
+def test_production_image_requires_an_explicit_environment():
+    backend = Path(__file__).resolve().parents[1]
+    prod = (backend / "Dockerfile").read_text(encoding="utf-8").split(" AS prod\n")[1]
+    service = (backend.parent / "compose.yaml").read_text(encoding="utf-8").split("  backend-prod:\n")[1].split("  frontend-prod:\n")[0]
+
+    assert 'APP_ENV=""' in prod
+    assert "APP_ENV: local" in service

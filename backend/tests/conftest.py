@@ -5,17 +5,16 @@
 실행 환경(APP_ENV, MEG-338)도 개발자 셸의 값을 따르지 않고 없는 상태(local)에서 시작한다.
 """
 
+import os
+
 import pytest
 
-from app.agent_retrieval import WIKI_ENV
-from app.config import APP_ENV
+# 시험 파일이 app.main을 불러올 때는 fixture보다 먼저라서, 셸의 값은 여기서 지운다.
+os.environ.pop("APP_ENV", None)
+
+from app.agent_retrieval import WIKI_ENV  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
 def _wiki_flag_off(monkeypatch):
     monkeypatch.delenv(WIKI_ENV, raising=False)
-
-
-@pytest.fixture(autouse=True)
-def _app_env_unset(monkeypatch):
-    monkeypatch.delenv(APP_ENV, raising=False)

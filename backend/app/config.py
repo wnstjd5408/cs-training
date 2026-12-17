@@ -20,7 +20,7 @@ class ConfigError(Exception):
     """환경변수 값이 잘못됐다. 앱 시작 때 터져서 잘못된 설정으로 뜨지 않게 한다."""
 
 
-# 실행 환경(MEG-338). Vercel 밖(ECS·로컬)에서 쓴다. Vercel 위에서는 Vercel이 넣는 변수로 판단하고 이 값을 보지 않는다.
+# 실행 환경(MEG-338). Vercel 밖(ECS·로컬)에서 쓴다. Vercel 위에서는 Vercel이 넣는 변수로 판단하므로 넣지 않는다.
 APP_ENV = "APP_ENV"
 ENV_LOCAL = "local"
 ENV_STG = "stg"
@@ -52,11 +52,16 @@ def app_env(environ: Mapping[str, str] | None = None) -> str | None:
 
     변수가 없으면 local이다. 빈 값은 다른 변수와 달리 '설정하지 않음'으로 보지 않고 오류로 낸다. 운영 이미지가
     빈 값을 넣어 두므로(Dockerfile prod 단계), 배포할 때 환경을 빠뜨리면 로컬 설정으로 뜨지 않고 멈춘다.
+
+    Vercel 변수와 APP_ENV가 함께 있으면 오류다(local은 예외). Vercel 환경변수를 ECS에 통째로 옮기면 Vercel로 잘못
+    판단해 시작 검사를 건너뛰고, 위조할 수 있는 IP 헤더(net.py)까지 믿게 되기 때문이다.
     """
     env = os.environ if environ is None else environ
-    if on_vercel(env):
-        return None
     value = env.get(APP_ENV, ENV_LOCAL)
+    if on_vercel(env):
+        if value != ENV_LOCAL:
+            raise ConfigError("APP_ENV must not be set together with VERCEL or VERCEL_ENV")
+        return None
     if value not in APP_ENVS:
         # 값 자체는 오류 문구에 넣지 않는다.
         raise ConfigError(f"APP_ENV must be one of {', '.join(APP_ENVS)}")

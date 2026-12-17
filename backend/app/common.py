@@ -7,7 +7,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.config import allowed_origins, check_required_settings
+from app.ai_ledger import AiBudget
+from app.bedrock import BedrockSettings
+from app.config import allowed_origins, check_required_settings, deployed_outside_vercel
 from app.errors import (
     ApiError,
     handle_api_error,
@@ -44,6 +46,10 @@ def install_common_layer(app: FastAPI) -> None:
     _configure_logging()
     # 설정 오류는 여기서 터져 잘못된 환경·허용 출처로 뜨지 않게 한다.
     check_required_settings()
+    if deployed_outside_vercel():
+        # 값이 있어도 쓸 수 없으면 AI 요청마다 500이 난다. 오류에는 변수 이름만 나온다(AiConfigError).
+        AiBudget.from_env()
+        BedrockSettings.from_env()
     app.state.allowed_origins = allowed_origins()
     app.add_exception_handler(ApiError, handle_api_error)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
