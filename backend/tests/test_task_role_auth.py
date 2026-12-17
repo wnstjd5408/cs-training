@@ -27,6 +27,8 @@ from test_ai_ledger import BUDGET, USER, FakeStore
 from test_bedrock import FAKE_KEY, GOOD_RESPONSE, RawBody, sent_auth_scheme
 
 TASK_ROLE = BedrockSettings(auth_mode="task_role")
+# 아래 준비 코드가 SLEEP_TIME을 바꾸기 전의 값
+FIRST_RETRY_SECONDS = ContainerMetadataFetcher.TIMEOUT_SECONDS + ContainerMetadataFetcher.SLEEP_TIME
 ROLE_ARN = "arn:aws:iam::000000000000:role/secret-role"
 
 
@@ -220,6 +222,11 @@ def test_a_stuck_early_refresh_does_not_hold_the_other_requests(endpoint):
     endpoint.release.set()
     for thread in threads:
         thread.join(10)
+
+
+def test_waiting_requests_outlast_the_first_retry():
+    """첫 시도만 답이 없으면 두 번째 시도에 성공한다. 기다리던 요청이 그 직전에 포기하지 않게 한다."""
+    assert bedrock.LOOKUP_WAIT_SECONDS > FIRST_RETRY_SECONDS
 
 
 def test_fixed_keys_without_an_expiry_can_be_read_again(monkeypatch):
