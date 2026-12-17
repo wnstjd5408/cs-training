@@ -218,7 +218,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 
 ## 8. 외부 의존성 · 환경변수
 
-변수 이름과 용도만 적는다. 값(키·역할 ARN·프로젝트 주소)은 이 문서에도 저장소에도 두지 않는다. 로컬은 git이 무시하는 `backend/.env`, 배포는 Vercel 환경변수에 둔다. 이름 목록의 원본은 [`backend/.env.example`](../backend/.env.example)과 [`frontend/.env.example`](../frontend/.env.example)이다. 값이 빈 줄은 설정하지 않은 것으로 본다.
+변수 이름과 용도만 적는다. 값(키·역할 ARN·프로젝트 주소)은 이 문서에도 저장소에도 두지 않는다. 로컬은 git이 무시하는 `backend/.env`, 배포는 Vercel 환경변수에 둔다. 이름 목록의 원본은 [`backend/.env.example`](../backend/.env.example)과 [`frontend/.env.example`](../frontend/.env.example)이다. 값이 빈 줄은 설정하지 않은 것으로 본다(`APP_ENV`만 예외다).
 
 **외부 의존성**
 
@@ -246,7 +246,8 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 | `BEDROCK_MODEL_ID` | 호출할 모델 ID. 응답에 내보내지 않는다(5절) | 비우면 `global.openai.gpt-6-luna` | 백엔드(선택) |
 | `AI_DAILY_BUDGET_USD`·`AI_MONTHLY_BUDGET_USD` | AI 하루 전체·월 예산(USD). 한 사용자의 하루 몫은 하루 예산의 50%다 | AI를 부르는 요청에서 필수. 양의 숫자가 아니면 예약 전에 500이고 AI를 부르지 않는다. 금액은 공개 저장소에 쓰지 않는다(2026-11-02 결정, MEG-86) | 백엔드(Vercel·AI를 시험하는 로컬) |
 | `AI_INPUT_USD_PER_MTOK`·`AI_OUTPUT_USD_PER_MTOK` | 모델의 입력·출력 100만 토큰당 단가(USD). 예약액과 정산액 계산에 쓴다. 정산할 때 프롬프트 캐시 토큰도 입력에 넣어 센다. 캐시 읽기는 입력 단가, 캐시 쓰기는 입력 단가의 1.25배다. 예약액은 그대로 입력 추정 × 입력 단가다(MEG-275 4-A) | 위와 같다. 모델을 바꾸면 같이 바꾼다 | 백엔드(Vercel·AI를 시험하는 로컬) |
-| `ALLOWED_ORIGINS` | 상태를 바꾸는 요청(POST·PUT·PATCH·DELETE)의 `Origin`으로 받을 출처 목록(쉼표로 구분, `scheme://host[:port]`만). CORS 허용 출처도 같은 값이다 | 비우면 `http://localhost:5173`. `*`·경로가 든 값은 시작할 때 거부한다. 운영(`VERCEL_ENV=production`)에서 비우면 앱이 시작하지 않는다 | 백엔드(로컬·Vercel) |
+| `APP_ENV` | Vercel 밖에서 앱이 도는 환경. `local`·`stg`·`prd`(MEG-338). `stg`·`prd`는 `ALLOWED_ORIGINS`(https만), Supabase 주소·키, 이미지 버킷 두 개, AI 예산·단가(양수), AI 인증 설정이 모두 있어야 시작한다 | 변수가 없으면 `local`이다. 다른 변수와 달리 **빈 값도 오류**이고, 모르는 값이면 앱이 시작하지 않는다. 운영 이미지(`backend/Dockerfile` prod 단계)는 빈 값을 넣어 두므로 실행할 때 반드시 정한다. `VERCEL`·`VERCEL_ENV`와 함께 있으면 `local`만 되고, 그 밖의 값은 시작을 막는다. 그래서 Vercel에는 넣지 않고, ECS에는 Vercel 변수를 옮기지 않는다 | 백엔드(로컬·ECS 예정) |
+| `ALLOWED_ORIGINS` | 상태를 바꾸는 요청(POST·PUT·PATCH·DELETE)의 `Origin`으로 받을 출처 목록(쉼표로 구분, `scheme://host[:port]`만). CORS 허용 출처도 같은 값이다 | 비우면 `http://localhost:5173`. `*`·경로가 든 값은 시작할 때 거부한다. Vercel 운영(`VERCEL_ENV=production`)과 `APP_ENV`가 `stg`·`prd`인 곳에서 비우면 앱이 시작하지 않는다 | 백엔드(로컬·Vercel) |
 | `CS_AGENT_DISABLED` | CS Agent "AI에게 질문"의 노출 중단 플래그(spec Q11, MEG-236). 켜면 E27(새 대화)과 E29(질문)가 503 `service_unavailable`이다. E28·E30·E32 읽기와 E31 중단은 그대로 동작한다 | 비우거나 `0`·`false`·`no`·`off`(대소문자·앞뒤 공백 무시)면 꺼짐. 그 밖의 값은 모두 켜짐(잘못 쓴 값도 막는 쪽). 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-노출-중단-meg-236) | 백엔드(Vercel, 끌 때만) |
 | `CS_AGENT_WIKI_ENABLED` | CS Agent 위키 플래그(MEG-252). 켜면 E27 `origin: wiki`를 받고, 위키에서 연 대화를 열고, E29 근거 검색을 노트 임시 검색에서 위키(사전 항목) 검색으로 바꾼다. 꺼져 있으면 지금 동작(E27 `origin: wiki` 422, 노트 검색)이다. 켜는 것은 MEG-253에서 사람이 정한다 | `1`·`true`·`yes`·`on`(대소문자·앞뒤 공백 무시)일 때만 켜짐. 비우거나 그 밖의 값은 꺼짐(잘못 쓴 값이 위키 경로를 열지 않는 쪽). 켜기 전에 T4a 마이그레이션(MEG-249)이 그 환경 DB에 있어야 한다. 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-위키-플래그-meg-252) | 백엔드(Vercel, 켤 때만) |
 | `CS_AGENT_NOTE_HYBRID_ENABLED` | CS Agent 노트 의미 검색 플래그(MEG-306). 켜면 E29 노트 근거 검색을 키워드(`note-keyword-v1`)에서 하이브리드(`note-hybrid-v1`)로 바꾼다. 질문 원문만 서울 Titan V2로 임베딩하고, Aurora(Data API)에서 받은 의미 후보를 키워드 후보와 합친다. 의미 검색이 3초 안에 끝나지 않거나 실패하면 키워드 결과로 답하고 `note-hybrid-v1:fallback`을 기록한다. 응답 모양은 바뀌지 않는다 | `1`·`true`·`yes`·`on`(대소문자·앞뒤 공백 무시)일 때만 켜짐. 비우거나 그 밖의 값은 꺼짐. `CS_AGENT_WIKI_ENABLED`가 켜져 있으면 위키 검색이 이기고 이 플래그는 무시한다. `AI_AUTH_MODE`가 `oidc`일 때만 AWS를 부른다(`api_key`면 키워드로 대체). PR 미리보기 배포에서는 AWS를 부르지 않는다. 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-노트-의미-검색-플래그-meg-306) | 백엔드(Vercel, 켤 때만) |
