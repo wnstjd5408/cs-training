@@ -49,7 +49,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 
 1. 브라우저(React)는 FastAPI(`/api`)만 부른다. 브라우저에는 Supabase 키도 AI 키도 두지 않는다. (결정)
 2. FastAPI는 Supabase DB에 secret key(`service_role`)로 접근한다. 여러 문장을 한 트랜잭션으로 묶어야 하는 원자 작업(한도 예약, 퀴즈 선점, 노트·사전 무효화, 삭제 작업 기록)은 SQL 함수로 만들고 `service_role`에만 EXECUTE를 준다. 나머지 읽기·쓰기는 REST로 한다. (결정)
-3. AI는 FastAPI가 Amazon Bedrock(Converse API)으로 부른다. 인증은 `AI_AUTH_MODE`로 `oidc`(기본)와 `api_key`(대체)를 고른다. AI 자격증명도 FastAPI에만 있다. (결정, D-056)
+3. AI는 FastAPI가 Amazon Bedrock(Converse API)으로 부른다. 인증은 `AI_AUTH_MODE`로 `oidc`(기본)와 `api_key`(대체)를 고른다. AI 자격증명도 FastAPI에만 있다. (결정, D-056) AWS(ECS)에서 실행할 때는 `task_role`을 쓴다(MEG-340)
 4. 노트 이미지는 비공개 버킷에 두고 FastAPI가 읽기 권한을 확인한 뒤 서명 URL을 내준다. (결정) 사전 이미지 버킷은 공개 읽기이고, 사전 읽기(E06)가 공개 주소를 내준다. (결정, Q7, 2026-11-02) 앱이 도는 동안 두 버킷에 쓰는 것은 FastAPI뿐이다. 예외는 5번의 가져오기 스크립트로, 노트와 노트 이미지를 한 번 기록한다.
 5. Notion은 처음 한 번만 쓴다. 운영자가 로컬에서 가져오기 스크립트를 실행하고, 그 뒤로는 앱이 노트의 원본이다. 실시간 동기화는 하지 않는다. 가져오기가 끝나면 Notion 통합 공유를 해제하고 가져오기 전용 키를 폐기한다. (결정) 스크립트는 DB에 노트를, 노트 이미지 버킷에 이미지를 쓴다. 이때 쓰는 Supabase 자격증명은 가져오기 전용 secret key다. 운영자 로컬 환경변수에만 두고, 가져오기가 끝나면 폐기하며, 복구 모드로 다시 실행할 때 새로 발급한다. 별도 키를 발급할 수 있는지는 가져오기 구현 때 확인한다. (결정, D-070)
 
@@ -226,7 +226,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 | 의존성 | 용도 | 연결 방식 | 환경변수 |
 |---|---|---|---|
 | Supabase | DB(Postgres)와 이미지 버킷 | FastAPI가 secret key로 REST와 SQL 함수를 부른다(2절 2번) | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` |
-| Amazon Bedrock | AI 설명·퀴즈·꼬리 질문(Converse API) | `oidc`(기본)는 요청의 Vercel OIDC 토큰을 STS 임시 자격증명으로 바꿔 서명한다. `api_key`(대체)는 장기 API 키를 Bearer로 보낸다. 절차는 [ai-credentials.md](ai-credentials.md) | `AI_AUTH_MODE`, `AWS_ROLE_ARN`, `AWS_BEARER_TOKEN_BEDROCK`, `BEDROCK_REGION`, `BEDROCK_MODEL_ID` |
+| Amazon Bedrock | AI 설명·퀴즈·꼬리 질문(Converse API) | `oidc`(기본)는 요청의 Vercel OIDC 토큰을 STS 임시 자격증명으로 바꿔 서명한다. `api_key`(대체)는 장기 API 키를 Bearer로 보낸다. `task_role`(ECS 예정)은 태스크 역할의 자격증명으로 서명한다. 절차는 [ai-credentials.md](ai-credentials.md) | `AI_AUTH_MODE`, `AWS_ROLE_ARN`, `AWS_BEARER_TOKEN_BEDROCK`, `BEDROCK_REGION`, `BEDROCK_MODEL_ID` |
 | Notion | 노트 처음 한 번 가져오기. 앱이 도는 동안은 부르지 않는다(2절 5번) | 운영자 로컬의 가져오기 스크립트가 읽기 전용 통합 토큰으로 허용한 데이터베이스만 읽는다. 스크립트는 아직 없다(MEG-85) | `NOTION_TOKEN`, `NOTION_DATABASE_ID` |
 | Vercel | React 화면과 FastAPI 함수 호스팅, OIDC 토큰 발급, 환경변수 보관 | 배포 대상(7절). OIDC 토큰은 요청에 실려 오며 환경변수가 아니다 | 없음 |
 
@@ -240,7 +240,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 | `GLOSSARY_IMAGE_BUCKET` | 사전 이미지 공개 읽기 버킷 이름. 사전 읽기(E06)가 이 버킷의 공개 주소를 만든다(발급 요청 없음) | 이미지가 있는 용어를 읽을 때만 필요하다. 비어 있거나 영문·숫자·`.`·`_`·`-` 밖의 글자가 있으면 그 요청이 500이다. 버킷이 공개가 아니거나 이름이 틀리면 주소만 열리지 않는다(MEG-75) | 백엔드(로컬·Vercel) |
 | `NOTION_TOKEN` | 가져오기 전용 읽기 통합 토큰 | 가져오기 때만. 끝나면 폐기한다(2절 5번) | 운영자 로컬 |
 | `NOTION_DATABASE_ID` | 가져올 노트 데이터베이스 | 가져오기 때만 | 운영자 로컬 |
-| `AI_AUTH_MODE` | Bedrock 인증 방식 `oidc` 또는 `api_key` | 비우면 `oidc`. 다른 값은 오류 | 백엔드(로컬·Vercel) |
+| `AI_AUTH_MODE` | Bedrock 인증 방식 `oidc`·`api_key`·`task_role` | 비우면 `oidc`. 다른 값은 오류. `APP_ENV`가 `stg`·`prd`면 `oidc`로는 시작하지 않는다(MEG-340) | 백엔드(로컬·Vercel·ECS 예정) |
 | `AWS_ROLE_ARN` | `oidc` 모드가 맡을 IAM 역할 | `oidc`에서 필수 | 백엔드(Vercel) |
 | `AWS_BEARER_TOKEN_BEDROCK` | `api_key` 모드의 장기 API 키. 만료 30일 | `api_key`에서 필수. 평소에는 비워 둔다 | 백엔드(Vercel, 대체 경로를 쓰는 동안만) |
 | `BEDROCK_REGION` | Bedrock 호출 리전 | 비우면 `ap-northeast-1` | 백엔드(선택) |
@@ -251,7 +251,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 | `ALLOWED_ORIGINS` | 상태를 바꾸는 요청(POST·PUT·PATCH·DELETE)의 `Origin`으로 받을 출처 목록(쉼표로 구분, `scheme://host[:port]`만). CORS 허용 출처도 같은 값이다 | 비우면 `http://localhost:5173`. `*`·경로가 든 값은 시작할 때 거부한다. Vercel 운영(`VERCEL_ENV=production`)과 `APP_ENV`가 `stg`·`prd`인 곳에서 비우면 앱이 시작하지 않는다 | 백엔드(로컬·Vercel) |
 | `CS_AGENT_DISABLED` | CS Agent "AI에게 질문"의 노출 중단 플래그(spec Q11, MEG-236). 켜면 E27(새 대화)과 E29(질문)가 503 `service_unavailable`이다. E28·E30·E32 읽기와 E31 중단은 그대로 동작한다 | 비우거나 `0`·`false`·`no`·`off`(대소문자·앞뒤 공백 무시)면 꺼짐. 그 밖의 값은 모두 켜짐(잘못 쓴 값도 막는 쪽). 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-노출-중단-meg-236) | 백엔드(Vercel, 끌 때만) |
 | `CS_AGENT_WIKI_ENABLED` | CS Agent 위키 플래그(MEG-252). 켜면 E27 `origin: wiki`를 받고, 위키에서 연 대화를 열고, E29 근거 검색을 노트 임시 검색에서 위키(사전 항목) 검색으로 바꾼다. 꺼져 있으면 지금 동작(E27 `origin: wiki` 422, 노트 검색)이다. 켜는 것은 MEG-253에서 사람이 정한다 | `1`·`true`·`yes`·`on`(대소문자·앞뒤 공백 무시)일 때만 켜짐. 비우거나 그 밖의 값은 꺼짐(잘못 쓴 값이 위키 경로를 열지 않는 쪽). 켜기 전에 T4a 마이그레이션(MEG-249)이 그 환경 DB에 있어야 한다. 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-위키-플래그-meg-252) | 백엔드(Vercel, 켤 때만) |
-| `CS_AGENT_NOTE_HYBRID_ENABLED` | CS Agent 노트 의미 검색 플래그(MEG-306). 켜면 E29 노트 근거 검색을 키워드(`note-keyword-v1`)에서 하이브리드(`note-hybrid-v1`)로 바꾼다. 질문 원문만 서울 Titan V2로 임베딩하고, Aurora(Data API)에서 받은 의미 후보를 키워드 후보와 합친다. 의미 검색이 3초 안에 끝나지 않거나 실패하면 키워드 결과로 답하고 `note-hybrid-v1:fallback`을 기록한다. 응답 모양은 바뀌지 않는다 | `1`·`true`·`yes`·`on`(대소문자·앞뒤 공백 무시)일 때만 켜짐. 비우거나 그 밖의 값은 꺼짐. `CS_AGENT_WIKI_ENABLED`가 켜져 있으면 위키 검색이 이기고 이 플래그는 무시한다. `AI_AUTH_MODE`가 `oidc`일 때만 AWS를 부른다(`api_key`면 키워드로 대체). PR 미리보기 배포에서는 AWS를 부르지 않는다. 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-노트-의미-검색-플래그-meg-306) | 백엔드(Vercel, 켤 때만) |
+| `CS_AGENT_NOTE_HYBRID_ENABLED` | CS Agent 노트 의미 검색 플래그(MEG-306). 켜면 E29 노트 근거 검색을 키워드(`note-keyword-v1`)에서 하이브리드(`note-hybrid-v1`)로 바꾼다. 질문 원문만 서울 Titan V2로 임베딩하고, Aurora(Data API)에서 받은 의미 후보를 키워드 후보와 합친다. 의미 검색이 3초 안에 끝나지 않거나 실패하면 키워드 결과로 답하고 `note-hybrid-v1:fallback`을 기록한다. 응답 모양은 바뀌지 않는다 | `1`·`true`·`yes`·`on`(대소문자·앞뒤 공백 무시)일 때만 켜짐. 비우거나 그 밖의 값은 꺼짐. `CS_AGENT_WIKI_ENABLED`가 켜져 있으면 위키 검색이 이기고 이 플래그는 무시한다. `AI_AUTH_MODE`가 `oidc`·`task_role`일 때만 AWS를 부른다(`api_key`면 키워드로 대체). PR 미리보기 배포에서는 AWS를 부르지 않는다. 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-노트-의미-검색-플래그-meg-306) | 백엔드(Vercel, 켤 때만) |
 | `NRAG_CLUSTER_ARN`·`NRAG_SECRET_ARN`·`NRAG_DATABASE`·`NRAG_REGION` | 노트 의미 검색이 읽는 Aurora PostgreSQL(pgvector)의 클러스터 ARN, 그 환경 질의 시크릿(reader, SELECT만) ARN, DB 이름(`nrag_stg`·`nrag_prd`), 리전(`ap-northeast-2`). FastAPI가 RDS Data API로 질의하고, 같은 리전의 Titan V2로 질문을 임베딩한다(MEG-306) | 노트 의미 검색 플래그를 켠 환경에서 네 값이 모두 필요하다. 하나라도 비면 AWS를 부르지 않고 키워드로 대체한다. ARN에는 계정 ID가 들어 있어 저장소에 쓰지 않는다. 값을 구하는 법은 [인프라 가이드](../infra/README.md)의 "NRAG 앱·동기화 권한" 절 | 백엔드(Vercel) |
 | `VITE_API_MOCK` | 가짜 응답과 실제 API 전환 | `true`일 때만 가짜 응답. 나머지는 같은 출처의 `/api`로 요청한다. `VITE_` 값에는 비밀값을 넣지 않는다 | 프런트엔드(빌드 시) |
 | `VITE_CS_AGENT_DISABLED` | 화면이 아는 CS Agent 노출 중단 플래그(MEG-259, MEG-239 결정 1·2). 켜면 노트 선택 버튼이 기존 "AI 설명"(E09)이고 "AI에게 질문" 패널과 이름을 보이지 않는다. 꺼지면 "AI에게 질문"이다. 값과 관계없이 E27·E29가 503을 돌려주면 그 탭을 새로 고칠 때까지 새 질문 입구를 닫는다 | 값 규칙은 `CS_AGENT_DISABLED`와 같다. 환경마다 백엔드 `CS_AGENT_DISABLED`와 같은 값으로 둔다. 빌드할 때 들어가므로 바꾼 뒤 새 배포가 필요하다 | 프런트엔드(빌드 시, Vercel) |

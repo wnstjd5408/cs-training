@@ -65,7 +65,7 @@ http://localhost:8080/login 에서 dev와 같은 합성 계정으로 로그인�
 
 - 비밀값은 이미지에 없다. 백엔드는 실행할 때 환경변수로 받고(`.local-backend/compose-backend.env`), 프런트의 `VITE_*`는 빌드 인자로 받아 브라우저에 그대로 노출된다. 비밀값을 `VITE_*`에 넣지 않는다.
 - 프런트 플래그(`VITE_CS_AGENT_DISABLED`·`VITE_CS_AGENT_WIKI_ENABLED`·`VITE_GUIDES_ENABLED`)는 빌드 인자다. 값을 바꾸면 이미지를 다시 빌드한다.
-- Vercel 밖이라 생기는 차이: Bedrock 인증이 Vercel OIDC에 묶여 있어 AI 호출은 이 이미지만으로 확인하지 못한다. 백엔드는 nginx 뒤에 있어 요청 제한이 모든 사용자를 nginx 주소 하나로 센다. 실제 배포 전에 MEG-302에서 처리한다.
+- Vercel 밖이라 생기는 차이: 이 이미지에는 Vercel OIDC 토큰도 ECS 태스크 역할도 없어 AI 호출은 확인하지 못한다. 백엔드는 nginx 뒤에 있어 요청 제한이 모든 사용자를 nginx 주소 하나로 센다. 실제 배포 전에 MEG-302에서 처리한다.
 
 ## 설정과 문제 해결
 

@@ -380,6 +380,15 @@ def test_the_stream_sends_steps_in_order_and_saves_the_result_with_agent_finish_
     assert fake.touches == [("understand", None), ("retrieve", None), ("retrieve", 2), ("compose", None)]
 
 
+def test_task_role_mode_needs_no_request_token(client, fake, bedrock, monkeypatch):
+    monkeypatch.setitem(globals(), "SETTINGS", BedrockSettings(auth_mode="task_role"))
+
+    parsed = events(ask(client, fake.conversation(A)))
+
+    assert parsed[-1][1]["status"] == "completed"
+    assert bedrock.prompts
+
+
 def test_json_accept_waits_and_returns_the_e30_turn_object(client, fake):
     cid = fake.conversation(A)
     response = ask(client, cid, accept="application/json")

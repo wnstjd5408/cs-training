@@ -1,8 +1,9 @@
 """Bedrock Converse 호출 모듈 (MEG-44).
 
-인증 방식은 설정으로 고른다. 호출 코드와 결과 형식은 두 방식이 같다.
+인증 방식은 설정으로 고른다. 호출 코드와 결과 형식은 모든 방식이 같다.
 - oidc: 요청의 Vercel OIDC 토큰을 STS 임시 자격증명으로 바꿔 SigV4로 서명한다(기본).
 - api_key: 환경변수 AWS_BEARER_TOKEN_BEDROCK의 Bedrock 장기 API 키를 Bearer로 보낸다.
+- task_role: 실행 환경의 AWS 자격증명(ECS 태스크 역할)으로 서명한다. 요청 토큰이 없다(MEG-340).
 
 키·토큰·자격증명·역할 ARN은 예외 메시지와 로그에 쓰지 않는다. 실패는 단계와 오류 코드만 남긴다.
 
@@ -23,9 +24,12 @@ from botocore import UNSIGNED
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
+from app.config import deployed_outside_vercel
+
 AUTH_OIDC = "oidc"
 AUTH_API_KEY = "api_key"
-AUTH_MODES = (AUTH_OIDC, AUTH_API_KEY)
+AUTH_TASK_ROLE = "task_role"
+AUTH_MODES = (AUTH_OIDC, AUTH_API_KEY, AUTH_TASK_ROLE)
 
 API_KEY_ENV = "AWS_BEARER_TOKEN_BEDROCK"
 
@@ -97,7 +101,7 @@ class AiConfigError(ValueError):
 
 
 class AiCallError(Exception):
-    """AI 호출 실패. step은 environment·sts·bedrock·response, code는 AWS 오류 코드나 중단 사유.
+    """AI 호출 실패. step은 environment·sts·credentials·bedrock·response, code는 AWS 오류 코드나 중단 사유.
 
     불완전 응답에 usage가 있었으면 토큰 수를 담아 정산에 쓴다(5.4). 토큰 수의 뜻은 AiResult와 같다.
     """
@@ -121,7 +125,7 @@ class AiCallError(Exception):
     @property
     def settlement(self) -> str:
         """원장을 어떻게 끝낼지(API spec 1.4.4). 요청이 Bedrock에 닿지 않았거나 거절(권한·인증 포함)이 확실하면 예약을 푼다."""
-        if self.step in ("environment", "sts") or (self.step == "bedrock" and self.code in RELEASED_CODES):
+        if self.step in ("environment", "sts", "credentials") or (self.step == "bedrock" and self.code in RELEASED_CODES):
             return SETTLE_RELEASED
         if self.input_tokens is not None and self.output_tokens is not None:
             return SETTLE_USAGE
@@ -146,7 +150,10 @@ class BedrockSettings:
         # .env.example처럼 값이 빈 줄은 설정하지 않은 것으로 본다.
         mode = env.get("AI_AUTH_MODE") or AUTH_OIDC
         if mode not in AUTH_MODES:
-            raise AiConfigError(f"AI_AUTH_MODE는 {' 또는 '.join(AUTH_MODES)}여야 한다")
+            raise AiConfigError(f"AI_AUTH_MODE는 {', '.join(AUTH_MODES)} 중 하나여야 한다")
+        if mode == AUTH_OIDC and deployed_outside_vercel(env):
+            # 요청에 Vercel 토큰이 없어 시작은 되어도 모든 AI 호출이 실패한다.
+            raise AiConfigError("APP_ENV가 stg·prd면 AI_AUTH_MODE에 oidc(기본값)를 쓸 수 없다")
 
         role_arn = env.get("AWS_ROLE_ARN") or None
         if mode == AUTH_OIDC and not role_arn:
@@ -206,6 +213,29 @@ def _assume_role(settings: BedrockSettings, oidc_token: str) -> dict[str, str]:
         raise AiCallError("sts", _error_code(error)) from None
 
 
+# 태스크 역할의 자격증명. botocore가 만료 전에 새로 받으므로 프로세스에 하나만 둔다.
+_task_role_source = None
+
+
+def task_role_credentials() -> dict[str, str | None]:
+    """실행 환경의 AWS 자격증명을 지금 값으로 읽는다. ECS에서는 컨테이너 주소에서 받은 태스크 역할의 것이다.
+
+    Bedrock을 부르기 전에 따로 읽는다. 그래야 조회 실패가 모델 호출 실패와 섞이지 않고 AI 비용 예약이 풀린다.
+    처음 읽을 때 여러 스레드가 겹치면 각자 읽고 마지막 것을 남긴다. 잠그면 조회가 느릴 때 요청이 줄을 선다.
+    """
+    global _task_role_source
+    try:
+        source = _task_role_source
+        if source is None:
+            source = _task_role_source = boto3.session.Session().get_credentials()
+        if source is None:
+            raise AiCallError("credentials", "NoCredentialsError")
+        frozen = source.get_frozen_credentials()
+    except (ClientError, BotoCoreError) as error:
+        raise AiCallError("credentials", _error_code(error)) from None
+    return {"AccessKeyId": frozen.access_key, "SecretAccessKey": frozen.secret_key, "SessionToken": frozen.token}
+
+
 def is_staging_preview(environ: Mapping[str, str] | None = None) -> bool:
     """staging 브랜치의 Preview 배포인지. Vercel 시스템 환경변수로 판단한다.
 
@@ -250,13 +280,16 @@ def _runtime_config(**kwargs) -> Config:
 
 def make_client(settings: BedrockSettings, oidc_token: str | None = None):
     """설정에 맞는 bedrock-runtime 클라이언트를 만든다."""
-    # 두 인증 방식 모두 AWS에 요청하기 전에 막는다.
+    # 어느 인증 방식이든 AWS에 요청하기 전에 막는다.
     ensure_ready(settings, oidc_token)
     if settings.auth_mode == AUTH_API_KEY:
         # boto3가 환경변수의 키를 읽어 Bearer 인증을 고른다.
         return boto3.client("bedrock-runtime", region_name=settings.region, config=_runtime_config())
 
-    credentials = _assume_role(settings, oidc_token)
+    if settings.auth_mode == AUTH_TASK_ROLE:
+        credentials = task_role_credentials()
+    else:
+        credentials = _assume_role(settings, oidc_token)
     return boto3.client(
         "bedrock-runtime",
         region_name=settings.region,
@@ -264,7 +297,7 @@ def make_client(settings: BedrockSettings, oidc_token: str | None = None):
         aws_secret_access_key=credentials["SecretAccessKey"],
         aws_session_token=credentials["SessionToken"],
         # AWS_BEARER_TOKEN_BEDROCK이 환경에 남아 있으면 boto3가 Bearer를 우선한다.
-        # 서명 방식을 코드로 고정해 oidc 모드가 키에 끌려가지 않게 한다.
+        # 서명 방식을 코드로 고정해 oidc·task_role 모드가 키에 끌려가지 않게 한다.
         config=_runtime_config(signature_version="v4"),
     )
 

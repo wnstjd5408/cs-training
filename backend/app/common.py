@@ -29,6 +29,9 @@ def _configure_logging() -> None:
         handler = logging.StreamHandler()
         handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
         logger.addHandler(handler)
+    # botocore는 자격증명 갱신이 실패하면 컨테이너 주소의 응답 원문까지 경고로 남긴다. 원문에는 역할 ARN이 있을 수 있다.
+    # 실패는 앱이 단계와 오류 코드로 남긴다(bedrock.task_role_credentials).
+    logging.getLogger("botocore.credentials").setLevel(logging.CRITICAL)
 
 
 # 이 전역 처리기는 요청 처리 중 어디서든 난 Supabase 장애를 503으로 바꾼다.

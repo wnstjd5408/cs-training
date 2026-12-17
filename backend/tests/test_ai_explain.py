@@ -275,6 +275,13 @@ def test_member_gets_a_pending_shared_explanation_and_it_is_stored(client, fake,
     assert fake.term_views == {(MEMBER, 100, "2026-10-23")}
 
 
+def test_task_role_mode_needs_no_request_token(client, bedrock, monkeypatch):
+    monkeypatch.setitem(globals(), "SETTINGS", BedrockSettings(auth_mode="task_role"))
+
+    assert explain(client).json()["source"] == "ai"
+    assert bedrock.calls == 1
+
+
 def test_visitor_is_a_401_with_no_ai_call_no_ledger_row_and_no_db_read(client, fake, ledger, bedrock):
     response = explain(client, token=None)
 
