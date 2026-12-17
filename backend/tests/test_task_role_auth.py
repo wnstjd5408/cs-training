@@ -8,19 +8,23 @@ import datetime
 import json
 import logging
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from botocore.awsrequest import AWSResponse
 from botocore.utils import ContainerMetadataFetcher
 from fastapi import FastAPI
 
 from app import agent_hybrid_search as hybrid
 from app import ai_ledger, bedrock
+from app.agent_retrieval import NOTE_HYBRID_ENV, get_retriever
 from app.bedrock import AiCallError, AiConfigError, BedrockSettings, make_client
 from app.common import install_common_layer
-from test_agent_hybrid_search import CACHE, ENV, QUESTION, FakeAws, record, text_hash
+from test_agent_hybrid_search import CACHE, ENV, NOTES, QUESTION, FakeAws, FakeSupabase, context, record, text_hash
+from test_agent_hybrid_search import USER as USER_SESSION
 from test_ai_ledger import BUDGET, USER, FakeStore
-from test_bedrock import FAKE_KEY, sent_auth_scheme
+from test_bedrock import FAKE_KEY, GOOD_RESPONSE, RawBody, sent_auth_scheme
 
 TASK_ROLE = BedrockSettings(auth_mode="task_role")
 ROLE_ARN = "arn:aws:iam::000000000000:role/secret-role"
@@ -33,17 +37,25 @@ class Endpoint:
         self.requests = 0
         self.status = 200
         self.lifetime = datetime.timedelta(hours=6)
+        self.drop = None
+        self.release = None  # Event를 넣으면 set할 때까지 답하지 않는다
+
+    def expire_in(self, minutes: int) -> None:
+        """이미 읽은 자격증명의 남은 시간을 바꾼다."""
+        bedrock._task_role_source._expiry_time = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=minutes)
 
     def body(self) -> dict:
         if self.status != 200:
             return {"message": f"cannot assume {ROLE_ARN}"}
         expires = datetime.datetime.now(datetime.UTC) + self.lifetime
-        return {
+        answer = {
             "AccessKeyId": f"key-{self.requests}",
             "SecretAccessKey": f"secret-{self.requests}",
             "Token": f"session-{self.requests}",
             "Expiration": expires.strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
+        answer.pop(self.drop, None)
+        return answer
 
 
 @pytest.fixture(autouse=True)
@@ -57,6 +69,7 @@ def only_the_container_provider(monkeypatch, tmp_path):
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "none"))
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
     monkeypatch.setattr(bedrock, "_task_role_source", None)
+    monkeypatch.setattr(bedrock, "_task_role_retry_at", 0.0)
     monkeypatch.setattr(ContainerMetadataFetcher, "SLEEP_TIME", 0)
 
 
@@ -67,6 +80,8 @@ def endpoint(monkeypatch):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             state.requests += 1
+            if state.release is not None:
+                state.release.wait(5)
             body = json.dumps(state.body()).encode()
             self.send_response(state.status)
             self.send_header("Content-Length", str(len(body)))
@@ -113,7 +128,7 @@ def test_credentials_are_reused_until_they_are_about_to_expire(endpoint):
         make_client(TASK_ROLE)
     assert endpoint.requests == 1
 
-    bedrock._task_role_source._expiry_time = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=5)
+    endpoint.expire_in(5)
 
     assert bedrock.task_role_credentials()["AccessKeyId"] == "key-2"
     assert endpoint.requests == 2
@@ -144,16 +159,88 @@ def test_a_failed_lookup_releases_the_reservation_without_leaking_the_role(caplo
     assert "step=credentials code=CredentialRetrievalError" in caplog.text
     assert ROLE_ARN not in caplog.text + str(error.value)
 
-    # 실패를 기억하지 않는다. 주소가 돌아오면 다음 요청은 된다.
+
+
+def test_after_a_failure_lookups_pause_and_then_recover(monkeypatch, endpoint):
+    endpoint.status = 500
+    with pytest.raises(AiCallError):
+        make_client(TASK_ROLE)
+    tried = endpoint.requests
     endpoint.status = 200
+
+    with pytest.raises(AiCallError, match="LookupCooldown"):
+        make_client(TASK_ROLE)
+    assert endpoint.requests == tried
+
+    monkeypatch.setattr(bedrock, "_task_role_retry_at", time.monotonic())
     assert make_client(TASK_ROLE) is not None
+
+
+@pytest.mark.parametrize("loaded", [False, True])
+def test_a_stuck_lookup_does_not_queue_the_other_requests(monkeypatch, endpoint, loaded):
+    """조회 하나가 막혀도 나머지는 정한 시간만 기다리고 끝난다. 조회를 차례로 되풀이하지 않는다."""
+    monkeypatch.setattr(bedrock, "LOOKUP_WAIT_SECONDS", 0.2)
+    if loaded:
+        make_client(TASK_ROLE)
+        endpoint.expire_in(5)
+    before = endpoint.requests
+    endpoint.status = 500
+    endpoint.release = threading.Event()
+    codes = []
+
+    def call():
+        try:
+            bedrock.task_role_credentials()
+        except AiCallError as error:
+            codes.append(error.code)
+
+    threads = [threading.Thread(target=call) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + 5
+    while len(codes) < 5 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert codes == ["LookupBusy"] * 5  # 조회가 아직 막혀 있는데도 끝났다
+    endpoint.release.set()
+    for thread in threads:
+        thread.join(5)
+
+    assert codes[5:] == ["CredentialRetrievalError"]
+    assert endpoint.requests - before == 3  # 조회 한 번(botocore가 주소를 세 번 부른다)
+
+
+def test_an_early_refresh_failure_keeps_working_and_leaves_a_warning(caplog, endpoint):
+    """만료 10~15분 전에는 지금 자격증명으로 계속 부른다. 멈추기 전의 유일한 신호이므로 경고는 남긴다."""
+    install_common_layer(FastAPI())
+    make_client(TASK_ROLE)
+    endpoint.expire_in(12)
+    endpoint.status = 500
+
+    assert bedrock.task_role_credentials()["AccessKeyId"] == "key-1"
+    assert "Refreshing temporary credentials failed during advisory refresh period" in caplog.text
+    assert ROLE_ARN not in caplog.text
+
+
+@pytest.mark.parametrize(("broken", "code"), [("expired", "RuntimeError"), ("no_key", "KeyError")])
+def test_an_unusable_answer_is_a_credentials_failure(endpoint, broken, code):
+    if broken == "expired":
+        endpoint.lifetime = datetime.timedelta(minutes=-1)
+    else:
+        endpoint.drop = "AccessKeyId"
+    store = FakeStore()
+
+    with pytest.raises(AiCallError) as error:
+        run(store)
+
+    assert (error.value.step, error.value.code) == ("credentials", code)
+    assert store.settled == [(101, "released", {})]
 
 
 def test_a_failed_refresh_releases_the_reservation_without_leaking_the_role(caplog, endpoint):
     install_common_layer(FastAPI())  # botocore의 경고를 끄는 곳
     caplog.set_level(logging.INFO)
     make_client(TASK_ROLE)
-    bedrock._task_role_source._expiry_time = datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=5)
+    endpoint.expire_in(5)
     endpoint.status = 500
     store = FakeStore()
 
@@ -175,6 +262,21 @@ def test_no_credentials_at_all_releases_the_reservation():
     assert store.settled == [(101, "released", {})]
 
 
+def test_a_call_goes_from_the_credentials_to_the_settled_cost(endpoint):
+    store = FakeStore()
+
+    def factory(settings, token):
+        client = make_client(settings, token)
+        body = json.dumps(GOOD_RESPONSE).encode()
+        client.meta.events.register(
+            "before-send.bedrock-runtime.Converse", lambda request, **_: AWSResponse(request.url, 200, {}, RawBody(body))
+        )
+        return client
+
+    assert run(store, client_factory=factory).text == "pong"
+    assert [settled[:2] for settled in store.settled] == [(101, "usage")]
+
+
 # --- AC-2: 노트 의미 검색 ---
 
 NRAG_ENV = {**{name: value for name, value in ENV.items() if name != "AWS_ROLE_ARN"}, "AI_AUTH_MODE": "task_role"}
@@ -191,6 +293,19 @@ def test_semantic_search_uses_the_task_role_without_a_request_token(endpoint):
 
     assert [service for service, _ in aws.calls] == ["bedrock-runtime", "rds-data"]  # STS를 부르지 않는다
     assert [credentials["SessionToken"] for _, _, credentials, _ in aws.created] == ["session-1", "session-1"]
+
+
+def test_the_turn_is_recorded_as_hybrid_not_as_the_keyword_fallback(monkeypatch, endpoint):
+    aws = FakeAws(query={"records": [record(1, text_hash(CACHE), 0.6)]})
+    monkeypatch.setattr(hybrid, "_boto_client", aws.factory)
+    for name, value in {**NRAG_ENV, NOTE_HYBRID_ENV: "1"}.items():
+        monkeypatch.setenv(name, value)
+
+    retriever = get_retriever(FakeSupabase(NOTES), None)
+    found = retriever.retrieve(USER_SESSION, QUESTION, context())
+
+    assert retriever.version == hybrid.RETRIEVAL_VERSION
+    assert CACHE in {paragraph.text for paragraph in found}
 
 
 def test_semantic_search_falls_back_with_the_credential_error_code(endpoint):
