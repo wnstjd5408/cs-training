@@ -9,8 +9,9 @@ import time
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.errors import ApiError, build_error_response, internal_error_response, new_request_id
+from app.errors import ApiError, build_error_response, handle_api_error, internal_error_response, new_request_id
 from app.session import apply_session_cookies
 
 logger = logging.getLogger("app.access")
@@ -80,3 +81,65 @@ class CommonMiddleware(BaseHTTPMiddleware):
             getattr(state, "error_stage", None) or "-",
             (time.perf_counter() - started) * 1000,
         )
+
+
+# 요청 본문 전체의 상한(MEG-339). 사전 이미지 4 MiB(images.py)와 multipart 머리를 담는다. 운영 nginx 설정과 같은 값이다.
+# Vercel은 4.5MB에서 먼저 막지만 CloudFront와 로드밸런서는 막지 않는다.
+MAX_REQUEST_BYTES = 5 * 1024 * 1024
+
+
+class BodyLimitMiddleware:
+    """본문이 상한을 넘으면 앱에 넘기지 않고 413 payload_too_large로 끝낸다.
+
+    길이를 알면(Content-Length) 읽지 않고 판단한다. 길이를 모르면(chunked) 상한까지만 모아 본 뒤 앱에 그대로 다시 준다.
+    읽는 도중에 예외를 던지지 않는 것은 FastAPI가 본문을 읽다 난 예외를 400으로 바꾸기 때문이다. 본문을 다 준 뒤의
+    receive는 원래 것이라, SSE 응답의 연결 끊김 감지는 그대로다.
+    CommonMiddleware 안쪽에 두어 413에도 요청 id·Cache-Control·접근 로그가 붙는다.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int = MAX_REQUEST_BYTES) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Request(scope).headers
+        length = headers.get("content-length", "")
+        # 두 헤더가 함께 오면 서버는 chunked를 따를 수 있다. 그때는 적힌 길이를 믿지 않는다.
+        if "transfer-encoding" not in headers and length.isascii() and length.isdigit():
+            if int(length) > self.max_bytes:
+                await self._reject(scope, receive, send)
+            else:
+                await self.app(scope, receive, send)
+            return
+
+        messages: list[Message] = []
+        size = 0
+        while True:
+            message = await receive()
+            messages.append(message)
+            if message["type"] != "http.request":
+                break
+            size += len(message.get("body", b""))
+            if size > self.max_bytes:
+                await self._reject(scope, receive, send)
+                return
+            if not message.get("more_body", False):
+                break
+
+        pending = iter(messages)
+
+        async def replay() -> Message:
+            message = next(pending, None)
+            return message if message is not None else await receive()
+
+        await self.app(scope, replay, send)
+
+    @staticmethod
+    async def _reject(scope: Scope, receive: Receive, send: Send) -> None:
+        response = await handle_api_error(Request(scope), ApiError("payload_too_large", stage="validate"))
+        # 남은 본문을 끝까지 받지 않도록 연결을 닫는다.
+        response.headers["Connection"] = "close"
+        await response(scope, receive, send)

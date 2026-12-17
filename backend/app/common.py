@@ -17,7 +17,7 @@ from app.errors import (
     handle_validation_error,
     internal_error_response,
 )
-from app.middleware import CommonMiddleware
+from app.middleware import BodyLimitMiddleware, CommonMiddleware
 from app.supabase import SupabaseConfigError, SupabaseUnavailable
 
 
@@ -57,6 +57,8 @@ def install_common_layer(app: FastAPI) -> None:
     app.add_exception_handler(SupabaseUnavailable, _handle_supabase_unavailable)
     app.add_exception_handler(SupabaseConfigError, _handle_supabase_config_error)
 
+    # 나중에 더한 미들웨어가 바깥이다. 본문 상한은 공통 미들웨어 안쪽에 둔다.
+    app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(CommonMiddleware)
     # 허용 출처만 쿠키를 실어 부를 수 있다. 가장 바깥에 둬서 거부 응답에도 CORS 헤더가 붙는다.
     # CORS preflight(OPTIONS) 응답은 이 미들웨어가 직접 내므로 X-Request-Id·Cache-Control과 1.4 오류 형식이

@@ -28,4 +28,5 @@ COPY --from=base /app /app
 USER 10001
 EXPOSE 8000
 # 헬스체크는 /api/health다. 컨테이너 오케스트레이터(Compose·ECS 등)에서 이 경로를 쓴다.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]
+# uvicorn 접근 로그는 사용자 IP와 전체 주소를 남기므로 끈다. 접근 로그는 앱이 경로 틀로 남긴다(app/middleware.py).
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header", "--no-access-log"]
