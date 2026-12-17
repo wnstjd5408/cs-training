@@ -3,15 +3,19 @@
 import asyncio
 import json
 import logging
+import socket
+import threading
+import time
 from pathlib import Path
 
 import pytest
-from fastapi import Request
+import uvicorn
+from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
 from app.middleware import MAX_REQUEST_BYTES, BodyLimitMiddleware
 from app.net import client_ip
-from support import FakeSupabase, build_app
+from support import ALLOWED_ORIGIN, FakeSupabase, build_app
 from test_common_rate_limit import request_with
 
 HEADER = "CloudFront-Viewer-Address"
@@ -99,7 +103,8 @@ def test_different_viewers_use_different_rate_limit_buckets(monkeypatch):
     # 같은 주소는 포트가 달라도 한 제한을 쓰고, 다른 주소는 영향을 받지 않는다.
     assert [call(f"198.51.100.1:{port}") for port in (1, 2, 3)] == [200, 200, 429]
     assert call("198.51.100.2:1") == 200
-    assert call("2001:db8::1:443") == 200
+    assert [call(f"2001:db8:0:1::1:{port}") for port in (1, 2, 3)] == [200, 200, 429]
+    assert call("2001:db8:0:2::1:1") == 200
 
 
 # AC-3
@@ -123,7 +128,7 @@ def chunks(total, size=64 * 1024):
 def test_body_at_the_limit_reaches_the_app_whole(chunked):
     content = chunks(MAX_REQUEST_BYTES) if chunked else b"x" * MAX_REQUEST_BYTES
 
-    response = body_app().post("/api/body-size", content=content, headers={"Origin": "http://localhost:5173"})
+    response = body_app().post("/api/body-size", content=content, headers={"Origin": ALLOWED_ORIGIN})
 
     assert response.status_code == 200
     assert response.json() == {"size": MAX_REQUEST_BYTES}
@@ -133,7 +138,7 @@ def test_body_at_the_limit_reaches_the_app_whole(chunked):
 def test_body_over_the_limit_is_413_in_the_common_format(chunked):
     content = chunks(MAX_REQUEST_BYTES + 1) if chunked else b"x" * (MAX_REQUEST_BYTES + 1)
 
-    response = body_app().post("/api/body-size", content=content, headers={"Origin": "http://localhost:5173"})
+    response = body_app().post("/api/body-size", content=content, headers={"Origin": ALLOWED_ORIGIN})
 
     assert response.status_code == 413
     error = response.json()["error"]
@@ -143,12 +148,15 @@ def test_body_over_the_limit_is_413_in_the_common_format(chunked):
 
 
 def run_limit(headers, received, max_bytes=10):
-    """미들웨어만 ASGI로 부른다. (앱이 받은 메시지, 보낸 상태, 읽은 횟수)를 준다."""
+    """미들웨어만 ASGI로 부른다. (앱이 받은 메시지, 응답 상태, 읽은 횟수)를 준다."""
     seen, sent, reads = [], [], 0
 
     async def app(scope, receive, send):
-        for _ in received:
-            seen.append(await receive())
+        try:
+            for _ in received:
+                seen.append(await receive())
+        except HTTPException as exc:
+            sent.append({"type": "http.response.start", "status": exc.status_code})
 
     async def receive():
         nonlocal reads
@@ -168,16 +176,21 @@ def part(size, more):
     return {"type": "http.request", "body": b"x" * size, "more_body": more}
 
 
-def test_declared_length_over_the_limit_is_rejected_without_reading():
-    seen, status, reads = run_limit([(b"content-length", b"11")], [part(11, False)])
+@pytest.mark.parametrize("length", [b"11", b"0" * 5000 + b"11", b"9" * 5000])
+def test_declared_length_over_the_limit_is_rejected_without_reading(length):
+    assert run_limit([(b"content-length", length)], [part(11, False)]) == ([], 413, 0)
 
-    assert (seen, status, reads) == ([], 413, 0)
+
+def test_zero_padded_length_within_the_limit_is_accepted():
+    received = [part(5, False)]
+
+    assert run_limit([(b"content-length", b"0" * 5000 + b"5")], received) == (received, None, 1)
 
 
 def test_reading_stops_once_the_limit_is_passed():
-    seen, status, reads = run_limit([], [part(6, True), part(6, True), part(6, False)])
+    first = part(6, True)
 
-    assert (seen, status, reads) == ([], 413, 2)
+    assert run_limit([], [first, part(6, True), part(6, False)]) == ([first], 413, 2)
 
 
 def test_small_declared_length_does_not_hide_a_chunked_body():
@@ -186,17 +199,35 @@ def test_small_declared_length_does_not_hide_a_chunked_body():
     assert run_limit(headers, [part(11, False)])[1] == 413
 
 
-def test_disconnect_after_the_body_still_reaches_the_app():
-    # SSE(E29)는 본문 뒤의 http.disconnect로 연결 끊김을 안다.
-    received = [part(4, True), part(4, False), {"type": "http.disconnect"}]
-
+@pytest.mark.parametrize("received", [[part(4, False), {"type": "http.disconnect"}], [part(4, True), {"type": "http.disconnect"}]])
+def test_disconnect_reaches_the_app(received):
+    # SSE(E29)는 http.disconnect로 연결 끊김을 안다.
     assert run_limit([], received)[0] == received
 
 
-def test_disconnect_while_reading_reaches_the_app():
-    received = [part(4, True), {"type": "http.disconnect"}]
-
-    assert run_limit([], received)[0] == received
+@pytest.mark.parametrize("chunked", [False, True])
+def test_client_still_sending_gets_the_413_from_a_real_server(chunked):
+    # TestClient에는 소켓이 없다. 서버가 응답 직후 연결을 닫으면 보내는 쪽은 413 대신 연결 끊김을 받는다.
+    server = uvicorn.Server(uvicorn.Config(body_app().app, port=0, log_level="critical", lifespan="off"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not server.started and time.monotonic() < deadline:
+            time.sleep(0.01)
+        address = server.servers[0].sockets[0].getsockname()
+        total = MAX_REQUEST_BYTES * 2
+        framing = "Transfer-Encoding: chunked" if chunked else f"Content-Length: {total}"
+        with socket.create_connection(address, timeout=10) as client:
+            client.sendall(f"POST /api/body-size HTTP/1.1\r\nHost: x\r\nOrigin: {ALLOWED_ORIGIN}\r\n{framing}\r\n\r\n".encode())
+            for block in chunks(total):
+                client.sendall(f"{len(block):x}\r\n".encode() + block + b"\r\n" if chunked else block)
+            if chunked:
+                client.sendall(b"0\r\n\r\n")
+            assert client.recv(4096).startswith(b"HTTP/1.1 413 ")
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
 
 
 # AC-4
