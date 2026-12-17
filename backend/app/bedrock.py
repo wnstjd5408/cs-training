@@ -218,12 +218,12 @@ def _assume_role(settings: BedrockSettings, oidc_token: str) -> dict[str, str]:
 # 태스크 역할의 자격증명. botocore가 만료 전에 새로 받으므로 프로세스에 하나만 둔다.
 _task_role_source = None
 _task_role_lock = threading.Lock()
-_task_role_retry_at = 0.0  # 조회가 실패한 뒤 이 시각(time.monotonic)까지는 다시 조회하지 않는다.
+_task_role_failed_at = 0.0  # 마지막으로 조회가 실패한 시각(time.monotonic)
 # 남은 시간이 이보다 짧으면 botocore가 새로 받을 때까지 모든 요청을 세운다(botocore 기본값과 같다).
 MUST_REFRESH_SECONDS = 10 * 60
-# 조회 한 번은 실패할 때까지 최대 9초쯤 걸린다. 다른 요청은 이만큼만 기다린다.
-LOOKUP_WAIT_SECONDS = 3
-LOOKUP_COOLDOWN_SECONDS = 5
+# 주소가 답하지 않으면 조회 한 번이 실패할 때까지 보통 9초 걸린다(2초 대기와 1초 쉼을 세 번). 다른 요청은 이만큼만 기다린다.
+# 첫 시도만 답이 없으면 3초 남짓에 성공하므로 그보다 길게 둔다.
+LOOKUP_WAIT_SECONDS = 4
 
 
 def _must_look_up() -> bool:
@@ -252,19 +252,21 @@ def task_role_credentials() -> dict[str, str | None]:
 
     Bedrock을 부르기 전에 따로 읽는다. 그래야 조회 실패가 모델 호출 실패와 섞이지 않고 AI 비용 예약이 풀린다.
     조회가 막히면 요청이 한 줄로 서서 스레드를 다 쓸 수 있다. 그래서 한 번에 하나만 조회하고, 나머지는 잠깐만 기다린다.
+    기다리던 조회가 실패하면 그 실패를 함께 받는다. 그 뒤에 온 요청은 새로 조회하므로 주소가 돌아오면 바로 된다.
     """
-    global _task_role_retry_at
+    global _task_role_failed_at
     if not _must_look_up():
         return _read_task_role()
+    started = time.monotonic()
     if not _task_role_lock.acquire(timeout=LOOKUP_WAIT_SECONDS):
         raise AiCallError("credentials", "LookupBusy")
     try:
-        if time.monotonic() < _task_role_retry_at:
-            raise AiCallError("credentials", "LookupCooldown")
+        if _task_role_failed_at > started:
+            raise AiCallError("credentials", "LookupFailed")
         try:
             return _read_task_role()
         except AiCallError:
-            _task_role_retry_at = time.monotonic() + LOOKUP_COOLDOWN_SECONDS
+            _task_role_failed_at = time.monotonic()
             raise
     finally:
         _task_role_lock.release()

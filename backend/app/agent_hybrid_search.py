@@ -452,7 +452,7 @@ def _start(semantic: SemanticSearch, question: str, deadline: float) -> "Future[
 
     공용 스레드 풀을 쓰지 않는다. 동시에 온 요청이 풀 자리를 기다리면 그 시간이 3초 예산에서 빠진다. 데몬 스레드라 버려진
     호출이 프로세스 종료를 막지 않는다. 버려진 호출도 클라이언트 시간 초과 안에 끝난다
-    (태스크 역할 조회가 막히면 최대 9초쯤, bedrock.task_role_credentials).
+    (태스크 역할 조회가 막히면 보통 9초, 만료 10분 전 경계에서 앞선 갱신과 겹치면 18초쯤이다).
     """
     future: Future[Sequence[SemanticHit]] = Future()
 

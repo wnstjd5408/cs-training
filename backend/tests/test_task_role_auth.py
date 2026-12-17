@@ -69,7 +69,7 @@ def only_the_container_provider(monkeypatch, tmp_path):
     monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "none"))
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
     monkeypatch.setattr(bedrock, "_task_role_source", None)
-    monkeypatch.setattr(bedrock, "_task_role_retry_at", 0.0)
+    monkeypatch.setattr(bedrock, "_task_role_failed_at", 0.0)
     monkeypatch.setattr(ContainerMetadataFetcher, "SLEEP_TIME", 0)
 
 
@@ -161,19 +161,75 @@ def test_a_failed_lookup_releases_the_reservation_without_leaking_the_role(caplo
 
 
 
-def test_after_a_failure_lookups_pause_and_then_recover(monkeypatch, endpoint):
+def test_the_next_request_works_as_soon_as_the_endpoint_is_back(endpoint):
+    """실패 뒤에 쉬는 시간을 두지 않는다. 퀴즈는 하루 두 번만 시도하므로 회복된 뒤의 실패가 그날 퀴즈를 잃게 한다."""
     endpoint.status = 500
     with pytest.raises(AiCallError):
         make_client(TASK_ROLE)
-    tried = endpoint.requests
     endpoint.status = 200
 
-    with pytest.raises(AiCallError, match="LookupCooldown"):
-        make_client(TASK_ROLE)
-    assert endpoint.requests == tried
-
-    monkeypatch.setattr(bedrock, "_task_role_retry_at", time.monotonic())
     assert make_client(TASK_ROLE) is not None
+
+
+def call_in_threads(endpoint, count):
+    """count개를 동시에 부르고 끝난 순서대로 결과(키 ID 또는 오류 코드)를 모은다."""
+    results = []
+
+    def call():
+        try:
+            results.append(bedrock.task_role_credentials()["AccessKeyId"])
+        except AiCallError as error:
+            results.append(error.code)
+
+    threads = [threading.Thread(target=call) for _ in range(count)]
+    for thread in threads:
+        thread.start()
+    return results, threads
+
+
+def wait_for(condition):
+    deadline = time.monotonic() + 10
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert condition()
+
+
+def test_requests_that_waited_for_a_failed_lookup_share_the_failure(endpoint):
+    endpoint.status = 500
+    endpoint.release = threading.Event()
+    results, threads = call_in_threads(endpoint, 6)
+    wait_for(lambda: endpoint.requests == 1)
+    time.sleep(0.3)  # 나머지가 잠금 앞에 설 시간
+    endpoint.release.set()
+    for thread in threads:
+        thread.join(10)
+
+    assert sorted(results) == ["CredentialRetrievalError"] + ["LookupFailed"] * 5
+    assert endpoint.requests == 3  # 조회 한 번(botocore가 주소를 세 번 부른다)
+
+
+def test_a_stuck_early_refresh_does_not_hold_the_other_requests(endpoint):
+    """만료 10~15분 전에는 한 요청만 새로 받으러 가고 나머지는 지금 자격증명을 바로 쓴다."""
+    make_client(TASK_ROLE)
+    endpoint.expire_in(12)
+    endpoint.release = threading.Event()
+    results, threads = call_in_threads(endpoint, 6)
+
+    wait_for(lambda: len(results) == 5)
+    assert results == ["key-1"] * 5
+    endpoint.release.set()
+    for thread in threads:
+        thread.join(10)
+
+
+def test_fixed_keys_without_an_expiry_can_be_read_again(monkeypatch):
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "fixed-key")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "fixed-secret")
+
+    for _ in range(2):
+        assert bedrock.task_role_credentials() == {
+            "AccessKeyId": "fixed-key", "SecretAccessKey": "fixed-secret", "SessionToken": None
+        }
 
 
 @pytest.mark.parametrize("loaded", [False, True])
@@ -186,32 +242,22 @@ def test_a_stuck_lookup_does_not_queue_the_other_requests(monkeypatch, endpoint,
     before = endpoint.requests
     endpoint.status = 500
     endpoint.release = threading.Event()
-    codes = []
+    results, threads = call_in_threads(endpoint, 6)
 
-    def call():
-        try:
-            bedrock.task_role_credentials()
-        except AiCallError as error:
-            codes.append(error.code)
-
-    threads = [threading.Thread(target=call) for _ in range(6)]
-    for thread in threads:
-        thread.start()
-    deadline = time.monotonic() + 5
-    while len(codes) < 5 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert codes == ["LookupBusy"] * 5  # 조회가 아직 막혀 있는데도 끝났다
+    wait_for(lambda: len(results) == 5)
+    assert results == ["LookupBusy"] * 5  # 조회가 아직 막혀 있는데도 끝났다
     endpoint.release.set()
     for thread in threads:
-        thread.join(5)
+        thread.join(10)
 
-    assert codes[5:] == ["CredentialRetrievalError"]
-    assert endpoint.requests - before == 3  # 조회 한 번(botocore가 주소를 세 번 부른다)
+    assert results[5:] == ["CredentialRetrievalError"]
+    assert endpoint.requests - before == 3
 
 
 def test_an_early_refresh_failure_keeps_working_and_leaves_a_warning(caplog, endpoint):
     """만료 10~15분 전에는 지금 자격증명으로 계속 부른다. 멈추기 전의 유일한 신호이므로 경고는 남긴다."""
     install_common_layer(FastAPI())
+    caplog.set_level(logging.INFO)  # 앞선 시험이 로그를 통째로 꺼 두었어도(logging.disable) 다시 켠다
     make_client(TASK_ROLE)
     endpoint.expire_in(12)
     endpoint.status = 500
