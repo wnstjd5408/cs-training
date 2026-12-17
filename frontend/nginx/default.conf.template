@@ -15,6 +15,7 @@ server {
     client_max_body_size 5m;
 
     # Host는 포트까지 그대로 넘긴다($http_host). $host는 포트를 버려 FastAPI의 끝 슬래시 리다이렉트가 80 포트로 간다.
+    # X-Forwarded-For는 손대지 않고 그대로 넘긴다. AWS에서 백엔드는 로드밸런서가 맨 끝에 덧붙인 값을 사용자 IP로 쓴다(MEG-339).
     location /api/ {
         proxy_pass ${API_UPSTREAM};
         proxy_http_version 1.1;
