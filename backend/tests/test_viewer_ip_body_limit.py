@@ -65,11 +65,16 @@ def test_missing_forwarded_address_is_unknown_and_logged(caplog, on_aws):
     assert "x-forwarded-for is missing or invalid" in caplog.text
 
 
-def test_two_forwarded_headers_are_not_trusted(on_aws):
+def test_two_forwarded_headers_are_not_trusted(caplog, on_aws):
     request = request_with({HEADER: "198.51.100.1"})
     request.scope["headers"].append((HEADER.lower().encode(), b"198.51.100.2"))
 
-    assert client_ip(Request(request.scope)) == UNKNOWN_IP
+    with caplog.at_level(logging.WARNING, logger="app.net"):
+        assert client_ip(Request(request.scope)) == UNKNOWN_IP
+
+    # 사용자가 보낼 수 있는 모양이라 설정 오류(ERROR)로 남기지 않는다.
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert "198.51.100" not in caplog.text
 
 
 def test_vercel_header_is_not_trusted_on_aws(on_aws):

@@ -28,7 +28,7 @@ def _load_balancer_client_ip(request: Request) -> str | None:
 
 
 def client_ip(request: Request) -> str:
-    """클라이언트 IP. 소켓 주소를 쓰고, Vercel 위에서만 Vercel이 넣는 헤더를 믿는다.
+    """클라이언트 IP. Vercel은 Vercel이 넣는 헤더, stg·prd(AWS)는 로드밸런서가 덧붙인 값, 나머지는 소켓 주소를 쓴다.
 
     x-vercel-forwarded-for는 Vercel 밖에서 클라이언트가 위조할 수 있으므로 Vercel 환경(VERCEL 환경변수)에서만 믿는다.
 
@@ -40,8 +40,11 @@ def client_ip(request: Request) -> str:
     if deployed_outside_vercel():
         ip = _load_balancer_client_ip(request)
         if ip is None:
-            # 헤더 값과 주소는 남기지 않는다.
-            logger.error("stage=client_ip x-forwarded-for is missing or invalid")
+            # 헤더 값과 주소는 남기지 않는다. 두 줄은 사용자가 보낼 수 있으므로 설정 오류(ERROR)와 나눈다.
+            if len(request.headers.getlist("x-forwarded-for")) > 1:
+                logger.warning("stage=client_ip x-forwarded-for is repeated")
+            else:
+                logger.error("stage=client_ip x-forwarded-for is missing or invalid")
             return UNKNOWN_IP
         return ip
     candidates = []
