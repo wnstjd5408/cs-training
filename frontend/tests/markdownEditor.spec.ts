@@ -298,6 +298,56 @@ test('MEG-335 AC-4 번호를 다시 매긴 Enter·Shift+Tab·Backspace도 Ctrl+Z
   }
 })
 
+test('MEG-341 `1` + 띄어쓰기는 번호 목록이 되고 Ctrl+Z 한 번에 `1 `로 돌아간다', async ({ page }) => {
+  await openNewNote(page)
+  await page.getByRole('button', { name: '학습자 화면으로 보기' }).first().click()
+  const learner = page.getByRole('region', { name: '학습자 화면' })
+  const press = async (text: string) => {
+    await typeText(page, text)
+    await page.keyboard.press('Space')
+  }
+  // AC-1 목록이 되고 Enter로 이어진다
+  await setDoc(body(page), '')
+  await press('1')
+  expect(await docOf(body(page))).toBe('1. ')
+  await typeText(page, '가')
+  await page.keyboard.press('Enter')
+  await typeText(page, '나')
+  expect(await docOf(body(page))).toBe('1. 가\n2. 나')
+  await expect(learner.locator('ol > li')).toHaveText(['가', '나'])
+  // AC-2 되돌리면 띄어쓰기가 남고, 이어 쓴 글은 문장이다
+  await setDoc(body(page), '')
+  await press('1')
+  await page.keyboard.press(`${MOD}+z`)
+  expect(await docOf(body(page))).toBe('1 ')
+  expect(await caretOf(body(page))).toBe(2)
+  await typeText(page, '단계')
+  await page.keyboard.press('Space')
+  expect(await docOf(body(page))).toBe('1 단계 ')
+  await expect(learner.locator('ol')).toHaveCount(0)
+  // AC-3 다른 숫자, 뒤에 글자가 있는 줄, 코드 안, 붙여넣기
+  for (const digits of ['2', '10', '2026']) {
+    await setDoc(body(page), '')
+    await press(digits)
+    expect(await docOf(body(page))).toBe(`${digits} `)
+  }
+  await setDoc(body(page), '1단계')
+  await caretAt(body(page), 1)
+  await page.keyboard.press('Space')
+  expect(await docOf(body(page))).toBe('1 단계')
+  await setDoc(body(page), '```\n\n```')
+  await caretAt(body(page), 4)
+  await press('1')
+  expect(await docOf(body(page))).toBe('```\n1 \n```')
+  await setDoc(body(page), '')
+  await body(page).evaluate((element) => {
+    const data = new DataTransfer()
+    data.setData('text/plain', '1 ')
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  expect(await docOf(body(page))).toBe('1 ')
+})
+
 test('AC-4 점검 10 메뉴·단축키·기호 치기로 바꾼 서식을 Ctrl+Z로 하나씩 되돌린다', async ({ page }) => {
   await openNewNote(page)
   await body(page).click()

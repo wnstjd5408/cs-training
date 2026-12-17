@@ -3,7 +3,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { Nodes } from 'mdast'
 import { getNote } from '../src/operator/notes/notesApi.ts'
 import type { OperatorFetch } from '../src/operator/notes/notesApi.ts'
-import { COMMANDS, SLASH_COMMANDS, applySlash, codeBlockCommand, continueList, fenceAround, filterCommands, indentLines, runCommand, setFenceLanguage, setLineType, slashQuery, taskShortcut, toEdit, toggleTask, unformatLine } from '../src/operator/editor/textCommands.ts'
+import { COMMANDS, SLASH_COMMANDS, applySlash, codeBlockCommand, continueList, fenceAround, filterCommands, indentLines, numberShortcut, runCommand, setFenceLanguage, setLineType, slashQuery, taskShortcut, toEdit, toggleTask, unformatLine } from '../src/operator/editor/textCommands.ts'
 import type { TextState } from '../src/operator/editor/textCommands.ts'
 import { scanLists } from '../src/operator/editor/listStructure.ts'
 import type { ListItem } from '../src/operator/editor/listStructure.ts'
@@ -562,4 +562,33 @@ test('MEG-335 무작위 목록: 편집기에서 보이는 단계·번호가 학�
   // 비교하지 않고 지나가기만 하는 시험이 되지 않게 한다.
   expect(compared.numbered).toBeGreaterThan(2000)
   expect(compared.mixed).toBeGreaterThan(1000)
+})
+
+// ---- MEG-341 `1` + 띄어쓰기로 번호 목록 시작 ----
+
+test('MEG-341 AC-1 줄 처음의 `1 `은 번호 목록이 되고, 이어진 목록이 있으면 번호를 잇는다', () => {
+  for (const [before, after] of [
+    ['1 |', '1. |'],
+    ['본문\n1 |', '본문\n1. |'],
+    ['본문\n\n1 |\n\n뒤 글', '본문\n\n1. |\n\n뒤 글'],
+    ['1. 가\n2. 나\n1 |', '1. 가\n2. 나\n3. |'],
+    ['1 |\n1. 가\n2. 나', '1. |\n2. 가\n3. 나'],
+    ['- 가\n  1 |', '- 가\n  1. |'],
+    ['```\n코드\n```\n1 |', '```\n코드\n```\n1. |'],
+  ]) expect(numberShortcut(at(before)), before).toEqual(at(after))
+})
+
+test('MEG-341 AC-3 다른 숫자, 뒤에 글자가 있는 줄, 코드 안, 고른 글자는 바꾸지 않는다', () => {
+  for (const marked of [
+    '2 |', '0 |', '10 |', '11 |', '01 |', '2026 |', '1|', '1  |', '1. |', '1) |', '글 1 |', '- 1 |', '> 1 |',
+    '1 |단계', '1 | ',
+    '```\n1 |\n```', '```\n1 |', '~~~\n1 |', '- 가\n  ```\n  1 |\n  ```', '    1 |', '<!--\n1 |\n-->',
+  ]) expect(numberShortcut(at(marked)), marked).toBeNull()
+  expect(numberShortcut({ value: '1 ', start: 0, end: 2 })).toBeNull()
+})
+
+test('MEG-341 글 위의 첫 줄이 비어 있어도 `/` 메뉴의 줄 서식이 그 줄에 들어간다', () => {
+  for (const [id, after] of [['ordered', '1. '], ['bullet', '- '], ['todo', '- [ ] '], ['h1', '# ']] as const) {
+    expect(applySlash(id, { value: '/\n가', start: 1, end: 1 }, 0), id).toEqual({ value: `${after}\n가`, start: after.length, end: after.length })
+  }
 })
