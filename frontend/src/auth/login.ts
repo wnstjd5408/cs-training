@@ -25,12 +25,18 @@ export function landingPath(role: Role): string {
 // 화면이 고르는 실패 종류. 문구는 서버 message가 아니라 code로 고른다(API spec 1.4.6).
 //  - credentials: 계정 없음·비밀번호 오류·비활성 계정이 모두 401 invalid_credentials로 온다(구분하지 않는다)
 //  - rate_limited: 429. 짧은 시간에 너무 많이 시도했다
+//  - origin_blocked: 403 origin_not_allowed. 서버가 허용하지 않는 주소(예: PR 미리보기 배포)에서 보낸 요청이다. 다시 시도해도 같으므로 따로 알린다(MEG-330)
 //  - unavailable: 그 밖(네트워크 실패, 5xx, 형식이 다른 응답 등)
-export type LoginFailure = { kind: 'credentials' } | { kind: 'rate_limited'; retryAfterSeconds?: number } | { kind: 'unavailable' }
+export type LoginFailure =
+  | { kind: 'credentials' }
+  | { kind: 'rate_limited'; retryAfterSeconds?: number }
+  | { kind: 'origin_blocked' }
+  | { kind: 'unavailable' }
 
 export function classifyLoginFailure(error: unknown): LoginFailure {
   if (isApiError(error, 'invalid_credentials')) return { kind: 'credentials' }
   if (isApiError(error, 'rate_limited')) return { kind: 'rate_limited', retryAfterSeconds: error.retryAfterSeconds }
+  if (isApiError(error, 'origin_not_allowed')) return { kind: 'origin_blocked' }
   return { kind: 'unavailable' }
 }
 
