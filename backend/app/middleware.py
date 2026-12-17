@@ -85,7 +85,7 @@ class CommonMiddleware(BaseHTTPMiddleware):
 
 
 # 요청 본문 전체의 상한(MEG-339). 사전 이미지 4 MiB(images.py)와 multipart 머리를 담는다. 운영 nginx 설정과 같은 값이다.
-# Vercel은 4.5MB에서 먼저 막지만 CloudFront와 로드밸런서는 막지 않는다.
+# Vercel은 4.5MB에서 먼저 막지만 로드밸런서는 막지 않는다.
 MAX_REQUEST_BYTES = 5 * 1024 * 1024
 
 

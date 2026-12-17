@@ -1,4 +1,4 @@
-"""CloudFront 뒤의 사용자 IP, 요청 본문 상한, uvicorn 접근 로그 (MEG-339)."""
+"""로드밸런서 뒤의 사용자 IP, 요청 본문 상한, uvicorn 접근 로그 (MEG-339)."""
 
 import asyncio
 import json
@@ -14,11 +14,11 @@ from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
 from app.middleware import MAX_REQUEST_BYTES, BodyLimitMiddleware
-from app.net import client_ip
+from app.net import UNKNOWN_IP, client_ip
 from support import ALLOWED_ORIGIN, FakeSupabase, build_app
 from test_common_rate_limit import request_with
 
-HEADER = "CloudFront-Viewer-Address"
+HEADER = "X-Forwarded-For"
 SOCKET_IP = "203.0.113.50"
 
 
@@ -34,59 +34,60 @@ def on_aws(monkeypatch):
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ("198.51.100.10:46532", "198.51.100.10"),
-        ("2001:DB8:0:0:0:0:0:1:46532", "2001:db8::1"),
-        ("2001:db8::1:46532", "2001:db8::1"),
-        ("[2001:db8::1]:46532", "2001:db8::1"),
+        ("198.51.100.10", "198.51.100.10"),
+        ("2001:DB8:0:0:0:0:0:1", "2001:db8::1"),
+        # 앞쪽은 사용자가 보낸 값이다. 로드밸런서가 덧붙인 맨 끝만 쓴다.
+        ("203.0.113.99, 198.51.100.10", "198.51.100.10"),
+        ("127.0.0.1,junk, 198.51.100.10", "198.51.100.10"),
     ],
 )
-def test_viewer_address_is_used_on_aws(monkeypatch, on_aws, env, value, expected):
+def test_last_forwarded_address_is_used_on_aws(monkeypatch, on_aws, env, value, expected):
     monkeypatch.setenv("APP_ENV", env)
 
     assert client_ip(request_with({HEADER: value})) == expected
 
 
-@pytest.mark.parametrize("value", ["", "not-an-ip-secret", "198.51.100.10", "198.51.100.10:", "198.51.100.10:x", ":443"])
-def test_invalid_viewer_address_falls_back_and_logs_without_the_value(caplog, on_aws, value):
+@pytest.mark.parametrize("value", ["", "not-an-ip-secret", "198.51.100.10,", "198.51.100.10, junk", "198.51.100.10:443"])
+def test_invalid_forwarded_address_is_unknown_and_logged_without_the_value(caplog, on_aws, value):
     with caplog.at_level(logging.ERROR, logger="app.net"):
-        assert client_ip(request_with({HEADER: value})) == SOCKET_IP
+        assert client_ip(request_with({HEADER: value})) == UNKNOWN_IP
 
-    assert "viewer address header is missing or invalid" in caplog.text
+    assert "x-forwarded-for is missing or invalid" in caplog.text
     assert "198.51.100.10" not in caplog.text
     assert "secret" not in caplog.text
     assert SOCKET_IP not in caplog.text
 
 
-def test_missing_viewer_address_falls_back_and_logs(caplog, on_aws):
+def test_missing_forwarded_address_is_unknown_and_logged(caplog, on_aws):
     with caplog.at_level(logging.ERROR, logger="app.net"):
-        assert client_ip(request_with({})) == SOCKET_IP
+        assert client_ip(request_with({})) == UNKNOWN_IP
 
-    assert "viewer address header is missing or invalid" in caplog.text
+    assert "x-forwarded-for is missing or invalid" in caplog.text
 
 
-def test_repeated_viewer_address_is_not_trusted(on_aws):
-    request = request_with({HEADER: "198.51.100.1:1"})
-    request.scope["headers"].append((HEADER.lower().encode(), b"198.51.100.2:1"))
+def test_two_forwarded_headers_are_not_trusted(on_aws):
+    request = request_with({HEADER: "198.51.100.1"})
+    request.scope["headers"].append((HEADER.lower().encode(), b"198.51.100.2"))
 
-    assert client_ip(Request(request.scope)) == SOCKET_IP
+    assert client_ip(Request(request.scope)) == UNKNOWN_IP
 
 
 def test_vercel_header_is_not_trusted_on_aws(on_aws):
-    headers = {HEADER: "198.51.100.1:1", "x-vercel-forwarded-for": "198.51.100.99"}
+    headers = {HEADER: "198.51.100.1", "x-vercel-forwarded-for": "198.51.100.99"}
 
     assert client_ip(request_with(headers)) == "198.51.100.1"
 
 
 # AC-2
 @pytest.mark.parametrize("env", [{}, {"APP_ENV": "local"}, {"VERCEL": "1"}, {"VERCEL_ENV": "production"}])
-def test_viewer_address_is_ignored_outside_aws(monkeypatch, caplog, env):
+def test_forwarded_address_is_ignored_outside_aws(monkeypatch, caplog, env):
     monkeypatch.delenv("VERCEL", raising=False)
     monkeypatch.delenv("VERCEL_ENV", raising=False)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
 
     with caplog.at_level(logging.ERROR, logger="app.net"):
-        assert client_ip(request_with({HEADER: "198.51.100.10:46532"})) == SOCKET_IP
+        assert client_ip(request_with({HEADER: "198.51.100.10"})) == SOCKET_IP
 
     assert caplog.text == ""
 
@@ -95,16 +96,25 @@ def test_different_viewers_use_different_rate_limit_buckets(monkeypatch):
     client = TestClient(build_app(FakeSupabase()))
     monkeypatch.delenv("VERCEL", raising=False)
     monkeypatch.delenv("VERCEL_ENV", raising=False)
+    # 앱을 만든 뒤에 바꾼다. 시작할 때의 필수 설정 검사(MEG-338)는 여기서 보지 않는다.
     monkeypatch.setenv("APP_ENV", "prd")
 
     def call(value):
         return client.get("/api/limited", headers={HEADER: value}).status_code
 
-    # 같은 주소는 포트가 달라도 한 제한을 쓰고, 다른 주소는 영향을 받지 않는다.
-    assert [call(f"198.51.100.1:{port}") for port in (1, 2, 3)] == [200, 200, 429]
-    assert call("198.51.100.2:1") == 200
-    assert [call(f"2001:db8:0:1::1:{port}") for port in (1, 2, 3)] == [200, 200, 429]
-    assert call("2001:db8:0:2::1:1") == 200
+    # 사용자가 앞쪽 값을 바꿔 보내도 같은 제한을 쓰고, 다른 주소는 영향을 받지 않는다.
+    assert [call(f"203.0.113.{n}, 198.51.100.1") for n in (1, 2, 3)] == [200, 200, 429]
+    assert call("198.51.100.2") == 200
+    assert [call(f"203.0.113.{n}, 2001:db8:0:1::1") for n in (1, 2, 3)] == [200, 200, 429]
+    assert call("2001:db8:0:2::1") == 200
+
+
+def test_nginx_passes_the_forwarded_address_through():
+    # nginx가 자기가 본 주소를 덧붙이면 맨 끝 값이 로드밸런서 주소가 된다.
+    template = Path(__file__).resolve().parents[2] / "frontend/nginx/default.conf.template"
+    directives = [line for line in template.read_text(encoding="utf-8").splitlines() if not line.strip().startswith("#")]
+
+    assert "x-forwarded-for" not in "\n".join(directives).lower()
 
 
 # AC-3
