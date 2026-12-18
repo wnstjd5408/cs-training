@@ -651,7 +651,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 | `NRAG_DATABASE` | 변수 | `nrag_stg` | `nrag_prd` |
 | `NRAG_REGION` | 변수 | `ap-northeast-2` | `ap-northeast-2` |
 | `NRAG_NOTES_API_URL` | 변수 | staging 앱의 공개 노트 API 기준 주소 | 운영 앱의 공개 노트 API 기준 주소 |
-| `NRAG_NOTES_BYPASS_TOKEN` | 비밀값 | Vercel Protection Bypass for Automation 값 | 넣지 않는다 |
+| `NRAG_NOTES_BYPASS_TOKEN` | 비밀값 | Vercel Protection Bypass for Automation 값(AWS 전환 뒤에는 staging nginx의 `SITE_BYPASS_TOKEN`) | 넣지 않는다 |
 
 - ARN은 변수가 아니라 비밀값으로 넣는다. 공개 저장소의 Actions 로그는 누구나 볼 수 있는데, 변수 값은 로그에서 가려지지 않고 비밀값은 가려진다. ARN에는 계정 ID가 있다.
 - `NRAG_NOTES_API_URL`은 공개 노트 읽기 API(E04·E05, A7)의 기준 주소다(`scheme://host`). 경로는 동기화 코드가 붙인다.

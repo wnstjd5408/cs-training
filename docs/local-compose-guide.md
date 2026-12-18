@@ -63,6 +63,19 @@ http://localhost:8080/login 에서 dev와 같은 합성 계정으로 로그인�
 
 프런트 운영 이미지는 `API_UPSTREAM`을 `http://host[:port]` 형식으로만 받는다. https 업스트림은 인증서 검증을 붙이기 전까지 받지 않는다. 끝에 `/`나 경로가 있으면 nginx가 `/api/` 접두어를 잘라 내므로 컨테이너가 시작하지 않는다. nginx는 시작할 때 백엔드 주소를 한 번 찾으므로, Compose는 백엔드가 새로 만들어지면 프런트도 다시 시작한다.
 
+프런트 운영 이미지는 접근 방식 `SITE_ACCESS`를 반드시 정해야 시작한다(MEG-344). 기본값을 두지 않아, 빠뜨렸을 때 스테이징이 누구에게나 열리지 않는다.
+
+| `SITE_ACCESS` | 쓰는 곳 | 동작 |
+|---|---|---|
+| `public` | 운영, 로컬 Compose | 비밀번호를 묻지 않는다 |
+| `password` | 스테이징 | 화면과 `/api/*`에 공용 비밀번호를 묻는다(사용자 이름 `cs`). `/health`는 묻지 않는다(ALB 상태 확인) |
+
+- `password`에는 `SITE_PASSWORD`(16\~128자, 한 줄)와 `SITE_BYPASS_TOKEN`(영문·숫자·`_`·`-` 32\~128자)이 있어야 한다. 둘 다 비밀값이다. AWS에서는 Secrets Manager에서 넣는다(MEG-302 분할안 4번).
+- `X-Staging-Access` 헤더에 우회 값을 보낸 요청은 비밀번호 없이 통과한다. 노트 동기화가 쓴다. 비교는 대소문자를 가린다.
+- 비밀번호는 시작할 때 SHA-512 crypt로 바꿔 컨테이너 안 파일에만 둔다. 비밀번호·우회 값·`Authorization`은 백엔드로 넘기지 않는다.
+- 모든 응답에 보안 헤더(HSTS, `nosniff`, `frame-ancestors 'none'`·`X-Frame-Options`, Referrer·권한 정책)를 붙인다(`frontend/nginx/snippets/security-headers.conf`).
+- 시험: `backend/tests/test_nginx_prod.py`가 Dockerfile의 `nginx` 단계(화면 파일을 뺀 운영 nginx)를 빌드해 실제 컨테이너로 확인한다. Docker가 없으면 건너뛴다.
+
 - 비밀값은 이미지에 없다. 백엔드는 실행할 때 환경변수로 받고(`.local-backend/compose-backend.env`), 프런트의 `VITE_*`는 빌드 인자로 받아 브라우저에 그대로 노출된다. 비밀값을 `VITE_*`에 넣지 않는다.
 - 프런트 플래그(`VITE_CS_AGENT_DISABLED`·`VITE_CS_AGENT_WIKI_ENABLED`·`VITE_GUIDES_ENABLED`)는 빌드 인자다. 값을 바꾸면 이미지를 다시 빌드한다.
 - Vercel 밖이라 생기는 차이: 이 이미지에는 Vercel OIDC 토큰도 ECS 태스크 역할도 없어 AI 호출은 확인하지 못한다. 백엔드는 nginx 뒤에 있어 요청 제한이 모든 사용자를 nginx 주소 하나로 센다. 실제 배포 전에 MEG-302에서 처리한다.

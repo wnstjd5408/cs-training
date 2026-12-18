@@ -54,6 +54,8 @@ services:
       target: prod
     environment:
       API_UPSTREAM: http://backend-prod:8000
+      # 로컬 검증은 비밀번호를 묻지 않는다. 스테이징만 password다(MEG-344).
+      SITE_ACCESS: public
     ports: ['127.0.0.1:8080:8080']
     depends_on:
       backend-prod:

@@ -58,7 +58,7 @@ NRAG_NOTES_API_URL=http://localhost:8000 uv run python -m nrag_sync --mode dry-r
 | 이름 | 쓰는 모드 | 값 |
 |---|---|---|
 | `NRAG_NOTES_API_URL` | 전부 | 앱 주소(`scheme://host`). 경로는 코드가 `/api/notes`를 붙인다. 로컬 밖에서는 https만 받는다 |
-| `NRAG_NOTES_BYPASS_TOKEN` | 전부(선택) | Vercel 배포 보호 우회 값. 있으면 노트 API 요청에 `x-vercel-protection-bypass` 헤더로 붙인다. 없으면 붙이지 않는다 |
+| `NRAG_NOTES_BYPASS_TOKEN` | 전부(선택) | 스테이징 보호 우회 값. 있으면 노트 API 요청에 `x-vercel-protection-bypass`(Vercel)와 `x-staging-access`(AWS nginx, MEG-344) 헤더로 같은 값을 붙인다. 없으면 붙이지 않는다 |
 | `NRAG_CLUSTER_ARN` | plan·apply | Aurora 클러스터 ARN |
 | `NRAG_SECRET_ARN` | plan·apply | 그 환경의 **writer** 시크릿 ARN |
 | `NRAG_DATABASE` | plan·apply | `nrag_stg` 또는 `nrag_prd` |
@@ -82,6 +82,7 @@ Vercel의 [Protection Bypass for Automation](https://vercel.com/docs/deployment-
 
 - 이 값은 프로젝트의 보호된 배포 전체를 여는 값이다. 변수가 아니라 비밀값으로만 둔다. 값을 지우거나 다시 만들면 동기화가 `notes_list_vercel_protection_token_rejected`로 멈춘다.
 - Vercel은 값을 만들면 배포에 `VERCEL_AUTOMATION_BYPASS_SECRET` 시스템 환경변수로도 넣어 준다(Vercel 문서). 동기화는 이 환경변수를 쓰지 않고 GitHub 비밀값만 읽는다.
+- AWS로 옮기면 staging은 nginx의 공용 비밀번호로 보호되고, nginx의 우회 값(`SITE_BYPASS_TOKEN`)을 `x-staging-access` 헤더로 보내야 통과한다. 동기화는 두 헤더를 함께 보내므로 코드는 그대로 두고, 전환할 때 이 비밀값만 nginx의 값으로 바꾼다(MEG-302 분할안 9번). nginx에 막히면 `notes_list_http_401`로 멈춘다.
 - 동기화는 이 헤더를 `NRAG_NOTES_API_URL` 호스트로 가는 요청에만 붙이고, 리다이렉트를 따라가지 않는다. http 주소에는 붙이지 않는다(`notes_bypass_token_needs_https`). 값은 보고·오류에 나오지 않는다.
 - 워크플로는 stg 실행에만 이 비밀값을 넘긴다. prd에 넣어도 쓰이지 않는다.
 - 값의 글자가 영문·숫자·`_`·`-` 16~128자가 아니면 `notes_bypass_token_invalid`로 멈춘다.

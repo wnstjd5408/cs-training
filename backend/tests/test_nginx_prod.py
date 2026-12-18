@@ -1,0 +1,244 @@
+"""운영 nginx 이미지의 접근 방식과 보안 헤더를 실제 컨테이너로 시험한다(MEG-344).
+
+frontend/Dockerfile의 nginx 단계(화면 파일을 뺀 운영 nginx)를 빌드하고, 가짜 백엔드 컨테이너와 같은 네트워크에 띄운다.
+가짜 백엔드는 받은 Authorization·우회 헤더를 그대로 돌려준다. Docker가 없으면 건너뛴다.
+"""
+
+import base64
+import shutil
+import subprocess
+import time
+import uuid
+from pathlib import Path
+
+import httpx
+import pytest
+
+FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
+PASSWORD = "fake-staging-password-1234"
+TOKEN = "fake-bypass-value-0123456789abcdefghij"
+SECURITY_HEADERS = {
+    "strict-transport-security": "max-age=31536000",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "frame-ancestors 'none'",
+    "x-frame-options": "DENY",
+    "referrer-policy": "strict-origin-when-cross-origin",
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+}
+# 받은 헤더를 본문으로 돌려주는 가짜 백엔드. /api/drop은 응답 없이 연결을 끊어 nginx가 502를 만들게 한다.
+FAKE_BACKEND = r"""server {
+    listen 8080;
+    location = /health { return 200 "ok"; }
+    location /api/drop { return 444; }
+    location /api/ {
+        default_type text/plain;
+        return 200 "auth=[$http_authorization] access=[$http_x_staging_access] vercel=[$http_x_vercel_protection_bypass]";
+    }
+}
+"""
+
+
+def docker(*args: str, timeout: float = 120, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=check)
+
+
+def docker_ready() -> bool:
+    if shutil.which("docker") is None:
+        return False
+    try:
+        return docker("info", timeout=90, check=False).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+pytestmark = pytest.mark.skipif(not docker_ready(), reason="Docker가 없어 nginx 이미지를 시험할 수 없다")
+
+
+def basic(password: str) -> str:
+    return "Basic " + base64.b64encode(f"cs:{password}".encode()).decode()
+
+
+@pytest.fixture(scope="module")
+def setup():
+    """nginx 이미지(+시험용 화면 파일)와 가짜 백엔드를 준비한다."""
+    tag = uuid.uuid4().hex[:10]
+    base = f"cs-nginx-test:{tag}"
+    image = f"cs-nginx-test-html:{tag}"
+    network = f"cs-nginx-test-{tag}"
+    backend = f"cs-nginx-backend-{tag}"
+    docker("build", "-q", "--target", "nginx", "-t", base, str(FRONTEND), timeout=600)
+    html = (
+        f"FROM {base}\nUSER root\n"
+        "RUN mkdir -p /usr/share/nginx/html/assets && printf '<h1>home</h1>' > /usr/share/nginx/html/index.html"
+        " && printf 'console.log(1)' > /usr/share/nginx/html/assets/app-abc.js\nUSER 101\n"
+    )
+    subprocess.run(["docker", "build", "-q", "-t", image, "-"], input=html, capture_output=True, text=True,
+                   timeout=300, check=True)
+    docker("network", "create", network)
+    docker("run", "-d", "--name", backend, "--network", network, "--entrypoint", "sh", base, "-c",
+           f"printf '%s' '{FAKE_BACKEND}' > /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'")
+    started = []
+    yield {"image": image, "network": network, "backend": backend, "started": started}
+    for name in [*started, backend]:
+        docker("rm", "-f", name, check=False)
+    docker("network", "rm", network, check=False)
+    docker("rmi", "-f", image, base, check=False)
+
+
+def start(setup, env: dict[str, str]) -> tuple[str, str]:
+    """nginx를 띄우고 (주소, 컨테이너 이름)을 준다. /health가 답할 때까지 기다린다."""
+    name = f"cs-nginx-front-{uuid.uuid4().hex[:10]}"
+    setup["started"].append(name)
+    pairs = [arg for key, value in {"API_UPSTREAM": f"http://{setup['backend']}:8080", **env}.items()
+             for arg in ("-e", f"{key}={value}")]
+    docker("run", "-d", "--name", name, "--network", setup["network"], "-p", "127.0.0.1::8080", *pairs, setup["image"])
+    port = docker("port", name, "8080").stdout.strip().splitlines()[0].rsplit(":", 1)[1]
+    url = f"http://127.0.0.1:{port}"
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        try:
+            if httpx.get(f"{url}/health", timeout=2).status_code == 200:
+                return url, name
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.2)
+    pytest.fail("nginx가 시작하지 않았다: " + docker("logs", name, check=False).stderr[-2000:])
+
+
+@pytest.fixture(scope="module")
+def public(setup):
+    return start(setup, {"SITE_ACCESS": "public"})
+
+
+@pytest.fixture(scope="module")
+def password(setup):
+    return start(setup, {"SITE_ACCESS": "password", "SITE_PASSWORD": PASSWORD, "SITE_BYPASS_TOKEN": TOKEN})
+
+
+def assert_security_headers(response: httpx.Response) -> None:
+    for name, value in SECURITY_HEADERS.items():
+        assert response.headers.get_list(name) == [value], (response.request.url, name)
+
+
+# --- AC-1: 시작 검사 ---
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},
+        {"SITE_ACCESS": "Public"},
+        {"SITE_ACCESS": "open"},
+        {"SITE_ACCESS": "password", "SITE_BYPASS_TOKEN": TOKEN},
+        {"SITE_ACCESS": "password", "SITE_PASSWORD": PASSWORD[:15], "SITE_BYPASS_TOKEN": TOKEN},
+        {"SITE_ACCESS": "password", "SITE_PASSWORD": PASSWORD + "\nsecond", "SITE_BYPASS_TOKEN": TOKEN},
+        {"SITE_ACCESS": "password", "SITE_PASSWORD": "x" * 129, "SITE_BYPASS_TOKEN": TOKEN},
+        {"SITE_ACCESS": "password", "SITE_PASSWORD": PASSWORD},
+        {"SITE_ACCESS": "password", "SITE_PASSWORD": PASSWORD, "SITE_BYPASS_TOKEN": TOKEN[:31]},
+        {"SITE_ACCESS": "password", "SITE_PASSWORD": PASSWORD, "SITE_BYPASS_TOKEN": TOKEN + '"; off'},
+    ],
+    ids=["missing", "case", "unknown", "no-password", "short-password", "two-lines", "long-password",
+         "no-token", "short-token", "token-quote"],
+)
+def test_nginx_does_not_start_without_a_safe_access_setting(setup, env):
+    pairs = [arg for key, value in env.items() for arg in ("-e", f"{key}={value}")]
+    result = docker("run", "--rm", "--network", setup["network"], "-e",
+                    f"API_UPSTREAM=http://{setup['backend']}:8080", *pairs, setup["image"], timeout=60, check=False)
+
+    assert result.returncode != 0
+    assert "SITE_" in result.stderr
+    assert PASSWORD[:15] not in result.stdout + result.stderr
+    assert TOKEN[:31] not in result.stdout + result.stderr
+
+
+# --- AC-2: 스테이징 비밀번호 ---
+
+
+@pytest.mark.parametrize("path", ["/", "/notes/1", "/assets/app-abc.js", "/api/echo", "/api"])
+def test_password_mode_asks_for_the_password_everywhere_but_health(password, path):
+    url, _ = password
+    response = httpx.get(url + path)
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == 'Basic realm="CS Training staging"'
+    assert_security_headers(response)
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"authorization": basic("wrong-password-123456")}, {"x-staging-access": "wrong" + TOKEN},
+     {"x-staging-access": TOKEN.upper()}, {"x-staging-access": ""}, {"x-vercel-protection-bypass": TOKEN}],
+)
+def test_a_wrong_password_or_bypass_value_is_refused(password, headers):
+    url, _ = password
+    assert httpx.get(url + "/api/echo", headers=headers).status_code == 401
+
+
+def test_the_password_lets_the_team_in_and_stays_out_of_the_backend(password):
+    url, _ = password
+    page = httpx.get(url + "/", headers={"authorization": basic(PASSWORD)})
+    api = httpx.get(url + "/api/echo", headers={"authorization": basic(PASSWORD)})
+
+    assert page.status_code == 200 and "home" in page.text
+    assert api.status_code == 200
+    assert api.text == "auth=[] access=[] vercel=[]"
+
+
+def test_the_bypass_header_lets_the_note_sync_in_and_stays_out_of_the_backend(password):
+    url, _ = password
+    response = httpx.get(url + "/api/echo", headers={"x-staging-access": TOKEN, "x-vercel-protection-bypass": TOKEN})
+
+    assert response.status_code == 200
+    assert response.text == "auth=[] access=[] vercel=[]"
+
+
+def test_health_needs_no_password_for_the_load_balancer(password):
+    url, _ = password
+    response = httpx.get(url + "/health")
+
+    assert response.status_code == 200 and response.text == "ok"
+    assert_security_headers(response)
+
+
+def test_the_password_and_bypass_value_stay_out_of_logs_and_files(setup, password):
+    url, name = password
+    httpx.get(url + "/api/echo", headers={"authorization": basic(PASSWORD)})
+    httpx.get(url + "/api/echo", headers={"x-staging-access": TOKEN})
+    logs = docker("logs", name)
+
+    assert PASSWORD not in logs.stdout + logs.stderr and TOKEN not in logs.stdout + logs.stderr
+    stored = docker("exec", name, "sh", "-c", "cat /etc/nginx/site-access.htpasswd; ls -l /etc/nginx/site-access.htpasswd")
+    assert stored.stdout.startswith("cs:$6$") and PASSWORD not in stored.stdout
+    assert stored.stdout.splitlines()[1].startswith("-rw-------")
+
+
+# --- AC-3: 보안 헤더 ---
+
+
+def test_public_mode_asks_for_nothing_and_still_strips_the_headers(public):
+    url, _ = public
+    response = httpx.get(url + "/api/echo", headers={"authorization": basic(PASSWORD), "x-staging-access": TOKEN})
+
+    assert response.status_code == 200
+    assert response.text == "auth=[] access=[] vercel=[]"
+    assert "www-authenticate" not in response.headers
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [("GET", "/", 200), ("GET", "/notes/1", 200), ("GET", "/assets/app-abc.js", 200), ("GET", "/assets/gone.js", 404),
+     ("GET", "/api/echo", 200), ("GET", "/api", 404), ("GET", "/health", 200), ("GET", "/api/drop", 503),
+     ("POST", "/api/echo", 413)],
+)
+def test_every_response_carries_the_security_headers(public, method, path, status):
+    url, _ = public
+    body = b"x" * (6 * 1024 * 1024) if status == 413 else None
+    response = httpx.request(method, url + path, content=body, timeout=30)
+
+    assert response.status_code == status
+    assert_security_headers(response)
+    if path.startswith("/assets/app"):
+        assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+    if status in (413, 503):
+        assert response.headers["content-type"] == "application/json"
+        assert response.json()["error"]["code"] in ("payload_too_large", "service_unavailable")
