@@ -64,7 +64,8 @@ const LINK_URL = '주소'
 const SLASH = /^(\s*)\/([^\n]{0,20})$/
 
 function lineStartOf(value: string, index: number): number {
-  return value.lastIndexOf('\n', index - 1) + 1
+  // lastIndexOf는 음수 위치를 0으로 본다. 문서 맨 앞에서 첫 글자가 줄바꿈이면 그 줄바꿈을 앞줄의 끝으로 잘못 센다.
+  return index === 0 ? 0 : value.lastIndexOf('\n', index - 1) + 1
 }
 
 function lineEndOf(value: string, index: number): number {
@@ -371,6 +372,25 @@ export function taskShortcut(state: TextState): TextState | null {
   if (!match || insideFence(value, lineStart)) return null
   const from = lineStart + match[1].length
   return replace(state, from, start, '- [ ] ', from + 6, from + 6)
+}
+
+// 줄 처음에 점 없이 `1`을 치고 띄어쓰기를 누르면 번호 목록으로 바꾼다(MEG-341). 띄어쓰기까지 들어간 원문을 받는다.
+// 다른 숫자나 뒤에 글자가 있는 줄이면 null이다.
+export function numberShortcut(state: TextState): TextState | null {
+  const { value, start, end } = state
+  if (start !== end || lineEndOf(value, start) !== start) return null
+  const lineStart = lineStartOf(value, start)
+  const match = /^([ \t]*)1 $/.exec(value.slice(lineStart, start))
+  if (!match) return null
+  const from = lineStart + match[1].length
+  const next = replace(state, from, start, '1. ', from + 3, from + 3)
+  // 코드 블록이나 HTML 주석 안이면 `1. `을 넣어도 목록이 아니므로 그대로 둔다.
+  const item = scanLists(next.value.split('\n')).items[lineIndexOf(next.value, next.start)]
+  if (!item) return null
+  // 아래 줄이 1이 아닌 번호(`2026. 12. 17`, `5. `)로 시작하면 손대지 않은 글이므로 번호를 다시 세지 않는다.
+  if (item.run[0] === item && item.run.length > 1 && item.run[1].number !== 1) return next
+  // 그 밖에는 `/` 메뉴의 번호 목록처럼 앞뒤 목록과 번호를 잇는다.
+  return applySlash('ordered', state, from)
 }
 
 // 들여쓰기(Tab)·내어쓰기(Shift+Tab). 목록 항목은 한 단계씩, 하위 줄과 함께 옮기고 번호를 다시 센다(MEG-335).

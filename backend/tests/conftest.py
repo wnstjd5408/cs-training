@@ -2,11 +2,17 @@
 
 위키 플래그(CS_AGENT_WIKI_ENABLED, MEG-252)는 기본 꺼짐이다. 개발자 셸에 켜 둔 값이 있어도 시험은 꺼진 상태에서 시작한다.
 켠 상태를 보는 시험은 monkeypatch.setenv로 직접 켠다.
+실행 환경(APP_ENV, MEG-338)도 개발자 셸의 값을 따르지 않고 없는 상태(local)에서 시작한다.
 """
+
+import os
 
 import pytest
 
-from app.agent_retrieval import WIKI_ENV
+# 시험 파일이 app.main을 불러올 때는 fixture보다 먼저라서, 셸의 값은 여기서 지운다.
+os.environ.pop("APP_ENV", None)
+
+from app.agent_retrieval import WIKI_ENV  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

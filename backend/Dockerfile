@@ -17,9 +17,11 @@ FROM base AS dev
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 FROM python:3.12-slim AS prod
+# APP_ENV의 빈 값은 앱이 거부한다(app/config.py). 실행할 때 local·stg·prd를 넣지 않으면 시작하지 않는다(MEG-338).
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    APP_ENV=""
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 WORKDIR /app
 COPY --from=base /app /app
