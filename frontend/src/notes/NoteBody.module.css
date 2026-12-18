@@ -55,3 +55,15 @@
 .imageFallback { display: inline-block; padding: var(--space-1) var(--space-2); border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); color: var(--ink-muted); font-size: 14px; line-height: 22px; }
 .compact { font-size: 14px; line-height: 22px; }
 .compact p, .compact ul, .compact ol { margin-bottom: var(--space-3); }
+
+/* MEG-343 번호 목록의 단계별 번호 모양(캔버스 K-4, 2026-12-18 승인): 1. → a. → i.를 되풀이한다.
+   번호 목록만 단계로 센다(글머리 목록 안에 든 번호 목록은 바깥 번호 목록 수로 센다).
+   편집기(operator/editor/listMarker.ts)도 같은 규칙이고, 9단계보다 깊으면 9단계 모양을 그대로 쓴다. */
+.body ol ol { list-style-type: lower-alpha; }
+.body ol ol ol { list-style-type: lower-roman; }
+.body ol ol ol ol { list-style-type: decimal; }
+.body ol ol ol ol ol { list-style-type: lower-alpha; }
+.body ol ol ol ol ol ol { list-style-type: lower-roman; }
+.body ol ol ol ol ol ol ol { list-style-type: decimal; }
+.body ol ol ol ol ol ol ol ol { list-style-type: lower-alpha; }
+.body ol ol ol ol ol ol ol ol ol { list-style-type: lower-roman; }
