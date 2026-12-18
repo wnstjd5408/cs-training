@@ -5,6 +5,7 @@ frontend/Dockerfile의 nginx 단계(화면 파일을 뺀 운영 nginx)를 빌드
 """
 
 import base64
+import http.client
 import shutil
 import subprocess
 import time
@@ -25,17 +26,19 @@ SECURITY_HEADERS = {
     "referrer-policy": "strict-origin-when-cross-origin",
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
 }
-# 받은 헤더를 본문으로 돌려주는 가짜 백엔드. /api/drop은 응답 없이 연결을 끊어 nginx가 502를 만들게 한다.
+# 받은 헤더를 본문(/api/*) 또는 X-Seen 헤더(/health, /api)로 돌려주는 가짜 백엔드. /api/drop은 응답 없이 연결을 끊어 nginx가 502를 만들게 한다.
+SEEN = 'uri=[$request_uri] auth=[$http_authorization] access=[$http_x_staging_access] vercel=[$http_x_vercel_protection_bypass]'
 FAKE_BACKEND = r"""server {
     listen 8080;
-    location = /health { return 200 "ok"; }
+    location = /health { add_header X-Seen "@SEEN@" always; return 200 "ok"; }
+    location = /api { add_header X-Seen "@SEEN@" always; return 404; }
     location /api/drop { return 444; }
     location /api/ {
         default_type text/plain;
         return 200 "auth=[$http_authorization] access=[$http_x_staging_access] vercel=[$http_x_vercel_protection_bypass]";
     }
 }
-"""
+""".replace("@SEEN@", SEEN)
 
 
 def docker(*args: str, timeout: float = 120, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -136,9 +139,11 @@ def assert_security_headers(response: httpx.Response) -> None:
         {"SITE_ACCESS": "password", "SITE_PASSWORD": PASSWORD},
         {"SITE_ACCESS": "password", "SITE_PASSWORD": PASSWORD, "SITE_BYPASS_TOKEN": TOKEN[:31]},
         {"SITE_ACCESS": "password", "SITE_PASSWORD": PASSWORD, "SITE_BYPASS_TOKEN": TOKEN + '"; off'},
+        {"SITE_ACCESS": "password", "SITE_PASSWORD": PASSWORD, "SITE_BYPASS_TOKEN": TOKEN + '\n" off;\n    "~'},
+        {"SITE_ACCESS": "password", "SITE_PASSWORD": PASSWORD, "SITE_BYPASS_TOKEN": TOKEN + "\n"},
     ],
     ids=["missing", "case", "unknown", "no-password", "short-password", "two-lines", "long-password",
-         "no-token", "short-token", "token-quote"],
+         "no-token", "short-token", "token-quote", "token-newline", "token-trailing-newline"],
 )
 def test_nginx_does_not_start_without_a_safe_access_setting(setup, env):
     pairs = [arg for key, value in env.items() for arg in ("-e", f"{key}={value}")]
@@ -167,6 +172,7 @@ def test_password_mode_asks_for_the_password_everywhere_but_health(password, pat
 @pytest.mark.parametrize(
     "headers",
     [{"authorization": basic("wrong-password-123456")}, {"x-staging-access": "wrong" + TOKEN},
+     {"x-staging-access": TOKEN + "x"},
      {"x-staging-access": TOKEN.upper()}, {"x-staging-access": ""}, {"x-vercel-protection-bypass": TOKEN}],
 )
 def test_a_wrong_password_or_bypass_value_is_refused(password, headers):
@@ -181,6 +187,8 @@ def test_the_password_lets_the_team_in_and_stays_out_of_the_backend(password):
 
     assert page.status_code == 200 and "home" in page.text
     assert api.status_code == 200
+    assert_security_headers(page)
+    assert_security_headers(api)
     assert api.text == "auth=[] access=[] vercel=[]"
 
 
@@ -210,6 +218,47 @@ def test_the_password_and_bypass_value_stay_out_of_logs_and_files(setup, passwor
     stored = docker("exec", name, "sh", "-c", "cat /etc/nginx/site-access.htpasswd; ls -l /etc/nginx/site-access.htpasswd")
     assert stored.stdout.startswith("cs:$6$") and PASSWORD not in stored.stdout
     assert stored.stdout.splitlines()[1].startswith("-rw-------")
+    # 우회 값은 nginx 설정에 들어간다. 그 파일도 nginx 사용자만 읽는다.
+    conf = docker("exec", name, "ls", "-l", "/etc/nginx/conf.d/00-site-access.conf")
+    assert conf.stdout.startswith("-rw-------")
+
+
+def raw_get(url: str, path: str, headers: dict[str, str] | None = None) -> http.client.HTTPResponse:
+    """주소를 정규화하지 않고 그대로 보낸다(httpx는 ..를 먼저 지운다)."""
+    host, port = url.removeprefix("http://").split(":")
+    connection = http.client.HTTPConnection(host, int(port), timeout=10)
+    connection.request("GET", path, headers=headers or {})
+    response = connection.getresponse()
+    response.read()
+    connection.close()
+    return response
+
+
+@pytest.mark.parametrize(
+    ("path", "seen"),
+    [("/api/me/../../health", "/health"), ("/api/admin/%2e%2e/%2e%2e/health", "/health"), ("//health", "/health"),
+     ("/./health", "/health"), ("/%68ealth", "/health"), ("/health?probe=1", "/health?probe=1")],
+)
+def test_health_variants_reach_the_backend_only_as_health(password, path, seen):
+    """비밀번호를 묻지 않는 /health로 다른 API 주소를 백엔드에 보내지 못한다."""
+    url, _ = password
+    response = raw_get(url, path)
+
+    if response.status == 200:
+        assert response.getheader("x-seen").startswith(f"uri=[{seen}] ")
+    else:
+        assert response.status == 401
+
+
+@pytest.mark.parametrize(("path", "credentials"), [("/health", {}), ("/api", {"authorization": basic(PASSWORD)})])
+def test_exact_locations_also_strip_the_access_headers(password, path, credentials):
+    url, _ = password
+    headers = {"x-staging-access": "not-the-token", "x-vercel-protection-bypass": TOKEN, **credentials}
+    if not credentials:
+        headers["authorization"] = basic(PASSWORD)
+    response = httpx.get(url + path, headers=headers)
+
+    assert response.headers["x-seen"].endswith("auth=[] access=[] vercel=[]")
 
 
 # --- AC-3: 보안 헤더 ---

@@ -30,6 +30,11 @@ case "${SITE_ACCESS:-}" in
       fail "SITE_PASSWORD must be 16 to 128 characters"
     fi
     # 우회 값은 nginx 설정에 그대로 들어가므로 따옴표·공백·세미콜론이 없는 글자만 받는다.
+    # grep은 한 줄만 맞아도 통과하므로 여러 줄 값(끝의 줄바꿈 포함)을 먼저 막는다.
+    case "$token" in
+      *'
+'*) fail "SITE_BYPASS_TOKEN must be a single line" ;;
+    esac
     if ! printf '%s' "$token" | grep -Eq '^[A-Za-z0-9_-]{32,128}$'; then
       fail "SITE_BYPASS_TOKEN must be 32 to 128 characters of A-Z, a-z, 0-9, _ or -"
     fi

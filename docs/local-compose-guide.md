@@ -72,8 +72,10 @@ http://localhost:8080/login 에서 dev와 같은 합성 계정으로 로그인�
 
 - `password`에는 `SITE_PASSWORD`(16\~128자, 한 줄)와 `SITE_BYPASS_TOKEN`(영문·숫자·`_`·`-` 32\~128자)이 있어야 한다. 둘 다 비밀값이다. AWS에서는 Secrets Manager에서 넣는다(MEG-302 분할안 4번).
 - `X-Staging-Access` 헤더에 우회 값을 보낸 요청은 비밀번호 없이 통과한다. 노트 동기화가 쓴다. 비교는 대소문자를 가린다.
-- 비밀번호는 시작할 때 SHA-512 crypt로 바꿔 컨테이너 안 파일에만 둔다. 비밀번호·우회 값·`Authorization`은 백엔드로 넘기지 않는다.
+- 비밀번호는 시작할 때 SHA-512 crypt로 바꿔 컨테이너 안 파일에만 둔다. 우회 값은 비교를 위해 nginx 설정(`conf.d/00-site-access.conf`, 권한 0600)에 평문으로 들어간다. 컨테이너 안에서 `nginx -T`를 실행하거나 ECS Exec로 들어가면 보인다. 비밀번호·우회 값·`Authorization`은 백엔드로 넘기지 않는다.
+- `/health`는 비밀번호를 묻지 않는 대신 백엔드에 늘 `/health`로만 넘긴다. `/api/x/../../health` 같은 주소로 다른 API를 부를 수 없다.
 - 모든 응답에 보안 헤더(HSTS, `nosniff`, `frame-ancestors 'none'`·`X-Frame-Options`, Referrer·권한 정책)를 붙인다(`frontend/nginx/snippets/security-headers.conf`).
+- 화면은 배포로 옛 화면 조각을 찾지 못하면 한 번만 새로고침한다(`frontend/src/staleChunkReload.ts`). Vercel 운영에도 같이 들어간다. 저장하지 않은 변경이 있는 화면(노트 편집)은 새로고침하지 않고 화면의 기존 오류 처리에 맡긴다.
 - 시험: `backend/tests/test_nginx_prod.py`가 Dockerfile의 `nginx` 단계(화면 파일을 뺀 운영 nginx)를 빌드해 실제 컨테이너로 확인한다. Docker가 없으면 건너뛴다.
 
 - 비밀값은 이미지에 없다. 백엔드는 실행할 때 환경변수로 받고(`.local-backend/compose-backend.env`), 프런트의 `VITE_*`는 빌드 인자로 받아 브라우저에 그대로 노출된다. 비밀값을 `VITE_*`에 넣지 않는다.

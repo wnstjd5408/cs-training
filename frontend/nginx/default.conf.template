@@ -65,9 +65,10 @@ server {
     }
 
     # ALB 상태 확인 주소라 비밀번호를 묻지 않는다.
+    # proxy_pass에 /health를 적어, 정규화 전의 원래 주소(/api/x/../../health, //health 등)가 비밀번호 없이 백엔드로 가지 않게 한다.
     location = /health {
         auth_basic off;
-        proxy_pass ${API_UPSTREAM};
+        proxy_pass ${API_UPSTREAM}/health;
         proxy_set_header Host $http_host;
         include /etc/nginx/snippets/strip-access-headers.conf;
     }
