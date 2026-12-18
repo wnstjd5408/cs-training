@@ -375,6 +375,19 @@ test('MEG-343 하위 번호는 편집기와 학습자 화면에서 1. → a. →
   // 결정 ③ 커서가 하위 번호 줄에 있어도 글자 그대로다
   await caretAt(body(page), doc.indexOf('다') + 1)
   await expect(lines(page).nth(2)).toHaveText('   b. 다')
+  // 결정 ③ 숨긴 숫자 사이(`1`과 `.`)로 커서가 들어가지 않는다. 글 앞에서 ←를 두 번 누르면 기호를 한 번에 건너 줄 앞 공백으로 간다
+  const dataLine = doc.indexOf('   1. 다')
+  await caretAt(body(page), dataLine + '   1. '.length)
+  await page.keyboard.press('ArrowLeft')
+  expect(await caretOf(body(page))).toBe(dataLine + '   1.'.length)
+  await page.keyboard.press('ArrowLeft')
+  expect(await caretOf(body(page))).toBe(dataLine + '   '.length)
+  await page.keyboard.press('ArrowRight')
+  expect(await caretOf(body(page))).toBe(dataLine + '   1.'.length)
+  // 기호 바로 뒤에서 Backspace는 숫자 하나가 아니라 기호를 통째로 지운다
+  await page.keyboard.press('Backspace')
+  expect((await docOf(body(page))).split('\n')[2]).toBe('    다')
+  await setDoc(body(page), doc)
   // AC-2 학습자 화면의 번호 모양이 같다(항목 글자와 번호 모양을 짝지어 본다)
   const learnerMarks = () => learner.locator('[data-note-body]').evaluate((root) => [...root.querySelectorAll('ol > li')].map((li) => {
     const list = li.parentElement as HTMLOListElement
@@ -387,6 +400,11 @@ test('MEG-343 하위 번호는 편집기와 학습자 화면에서 1. → a. →
     '타 decimal 1', '파 lower-alpha 1', '하 lower-alpha 2',
     '괄 decimal 1', '호 lower-alpha 1',
   ])
+  // 인용 안 목록도 같은 모양이다. 인용 바깥 번호 목록의 단계도 센다
+  await setDoc(body(page), '> 1. 가\n>    1. 나\n>       1. 다\n\n1. 라\n   > 1. 마')
+  await expect(numbers).toHaveText(['a.', 'i.', 'a.'])
+  await expect.poll(() => learner.locator('[data-note-body] blockquote li').evaluateAll((items) => items.map((li) => getComputedStyle(li).listStyleType)))
+    .toEqual(['decimal', 'lower-alpha', 'lower-roman', 'lower-alpha'])
   // AC-3 Enter·Tab·Shift+Tab·종류 바꾸기 뒤에도 단계에 맞게 바뀐다
   await setDoc(body(page), '1. 가\n   1. 나\n   2. 다')
   await caretAt(body(page), '1. 가\n   1. 나'.length)

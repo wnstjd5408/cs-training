@@ -54,9 +54,10 @@ export function markerText(value: number, level: number): string {
 // 줄을 읽은 목록 항목(scanLists)이 하위 번호 단계면 보일 글자(`a.`)를, 숫자 단계(1·4·7단계)거나 글머리면 null을 돌려준다.
 // 단계는 번호 항목만 센다. 번호는 학습자 화면처럼 목록 첫 항목의 번호부터 차례로 센다(원문 `1. 1. 1.` → a. b. c.).
 // scanLists는 학습자 화면(CommonMark)과 같은 목록을 읽도록 시험한다(MEG-335 무작위 목록 시험).
-export function nestedMarkerLabel(item: ListItem): string | null {
+// baseLevel은 이 목록 바깥(인용 너머)에 있는 번호 목록 단계 수다. 학습자 화면의 CSS는 인용을 건너 `ol` 조상을 센다.
+export function nestedMarkerLabel(item: ListItem, baseLevel = 0): string | null {
   if (item.number === null) return null
-  let level = 0
+  let level = baseLevel
   for (let node: ListItem | null = item; node; node = node.parent) if (node.number !== null) level += 1
   if (markerStyle(level) === 'decimal') return null
   const value = (item.run[0].number ?? 1) + item.run.indexOf(item)

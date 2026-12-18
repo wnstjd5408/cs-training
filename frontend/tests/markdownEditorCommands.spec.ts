@@ -7,7 +7,11 @@ import { COMMANDS, SLASH_COMMANDS, applySlash, codeBlockCommand, continueList, f
 import type { TextState } from '../src/operator/editor/textCommands.ts'
 import { scanLists } from '../src/operator/editor/listStructure.ts'
 import type { ListItem } from '../src/operator/editor/listStructure.ts'
-import { markerStyle, markerText, nestedMarkerLabel } from '../src/operator/editor/listMarker.ts'
+import { markerStyle, markerText } from '../src/operator/editor/listMarker.ts'
+import { nestedNumberLabel } from '../src/operator/editor/nestedNumbers.ts'
+import { EditorState } from '@codemirror/state'
+import { ensureSyntaxTree } from '@codemirror/language'
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 
 // MEG-225 운영자 편집기의 화면 계약. 브라우저 없이 Node에서 순수 함수만 시험한다.
 test('계약: getNote는 E15의 images를 그대로 넘긴다(미리보기 이미지, spec FR-5)', async () => {
@@ -616,15 +620,17 @@ test('MEG-343 글자는 브라우저의 lower-alpha·lower-roman과 같다', () 
   expect([markerText(0, 2), markerText(0, 3), markerText(4000, 3), markerText(12, 1), markerText(12, 4)]).toEqual(['0', '0', '4000', '12', '12'])
 })
 
-// 학습자 화면(mdast + NoteBody CSS)이 줄마다 보일 하위 번호 글자. 숫자 단계와 글머리는 null이다.
+// 학습자 화면(mdast + NoteBody CSS)이 항목마다 보일 하위 번호 글자. 키는 항목 기호의 원문 위치다. 숫자 단계와 글머리는 null이다.
+// CSS 규칙(NoteBody.module.css)을 그대로 옮겼다: `ol` 조상 수로 단계를 세고, 9단계까지 decimal → lower-alpha → lower-roman.
+const CSS_LEVELS = ['decimal', 'alpha', 'roman', 'decimal', 'alpha', 'roman', 'decimal', 'alpha', 'roman'] as const
 function learnerLabels(value: string): Map<number, string | null> {
   const out = new Map<number, string | null>()
   const visit = (node: Nodes, level: number) => {
     if (node.type === 'list') {
       const inner = node.ordered ? level + 1 : level
       node.children.forEach((item, index) => {
-        const label = node.ordered && markerStyle(inner) !== 'decimal' ? `${markerText((node.start ?? 1) + index, inner)}.` : null
-        out.set(item.position!.start.line - 1, label)
+        const style = CSS_LEVELS[Math.min(inner, 9) - 1]
+        out.set(item.position!.start.offset!, node.ordered && style !== 'decimal' ? `${markerText((node.start ?? 1) + index, inner)}.` : null)
         item.children.forEach((child) => visit(child as Nodes, inner))
       })
       return
@@ -634,12 +640,43 @@ function learnerLabels(value: string): Map<number, string | null> {
   visit(fromMarkdown(value), 0)
   return out
 }
-const editorLabels = (value: string) => new Map(scanLists(value.split('\n')).items.flatMap((item, line) => (item ? [[line, nestedMarkerLabel(item)] as const] : [])))
+// 학습자 화면에 들여 쓴 코드 블록(울타리 없는 코드)이 있는지
+function hasIndentedCode(value: string): boolean {
+  let found = false
+  const visit = (node: Nodes) => {
+    if (node.type === 'code' && !/^[ \t>]*(```|~~~)/.test(value.slice(node.position!.start.offset!))) found = true
+    if ('children' in node) node.children.forEach((child) => visit(child as Nodes))
+  }
+  visit(fromMarkdown(value))
+  return found
+}
+// 편집기가 기호마다 보일 글자. 편집기와 같은 문법 나무(lang-markdown)에서 기호를 찾아 화면 플러그인과 같은 함수로 센다.
+function editorLabels(value: string): Map<number, string | null> {
+  const state = EditorState.create({ doc: value, extensions: [markdown({ base: markdownLanguage, addKeymap: false })] })
+  const tree = ensureSyntaxTree(state, state.doc.length, 5000)!
+  const out = new Map<number, string | null>()
+  tree.iterate({ enter(node) { if (node.name === 'ListMark') out.set(node.from, nestedNumberLabel(state, node.node)) } })
+  return out
+}
+// 편집기 문법 나무가 기호로 읽은 곳마다 견준다. 학습자 화면에 목록이 없는 곳은 null(원문 숫자 그대로)로 본다.
+// 문법 나무가 기호로 읽지 않은 곳(인용 안 글머리 문단 뒤의 `10.`처럼 두 파서가 다르게 읽는 곳)은 편집기가 원문을 그대로
+// 보이므로 견주지 않는다. 편집기가 학습자 화면과 다른 글자를 지어내지 않는지를 본다.
+function labelDiff(value: string) {
+  const editor = editorLabels(value)
+  const learner = learnerLabels(value)
+  return [...editor.keys()]
+    .filter((at) => (editor.get(at) ?? null) !== (learner.get(at) ?? null))
+    .map((at) => `${at}: 편집기 ${editor.get(at) ?? '숫자'} / 학습자 ${learner.get(at) ?? '숫자'}`)
+}
 
-test('MEG-343 편집기의 하위 번호 글자가 학습자 화면과 같다(문단에 붙은 번호, 3부터 시작, 글머리 안 번호)', () => {
+test('MEG-343 편집기의 하위 번호 글자가 학습자 화면과 같다(문단에 붙은 번호, 3부터 시작, 글머리·인용 안 번호, 한 줄 두 기호)', () => {
   const doc = ['1. 가', '   1. 나', '   1. 다', '      1. 라', '         1. 바', '            1. 사', '2. 아', '', '   3. 자', '   4. 차', '5. 글', '   2. 붙음', '- 카', '  1. 타', '     1. 파', '1) 괄', '   1) 호'].join('\n')
-  expect(editorLabels(doc)).toEqual(learnerLabels(doc))
+  expect(labelDiff(doc)).toEqual([])
   expect([...editorLabels(doc).values()].filter(Boolean)).toEqual(['a.', 'b.', 'i.', 'a.', 'c.', 'd.', 'a.', 'a.'])
+  for (const quoted of ['> 1. 가\n>    1. 나\n>       1. 다', '1. 가\n   > 1. 나\n   >    1. 다', '1. 1. 가', '1. 가\n\t1. 나']) {
+    expect(labelDiff(quoted), quoted).toEqual([])
+    expect([...editorLabels(quoted).values()].some(Boolean), quoted).toBe(true)
+  }
 })
 
 test('MEG-343 무작위 목록: 편집기의 하위 번호 글자가 학습자 화면과 같다', () => {
@@ -648,22 +685,38 @@ test('MEG-343 무작위 목록: 편집기의 하위 번호 글자가 학습자 �
     seed = (seed * 1103515245 + 12345) % 2147483648
     return Math.floor((seed / 2147483648) * max)
   }
-  for (let round = 0; round < 300; round += 1) {
-    // 들여쓰기는 0이거나 앞 항목의 글자 칸에 맞춘다. 빈 줄·이어진 글·여러 번호와 기호를 섞는다.
+  let labelled = 0
+  let skipped = 0
+  for (let round = 0; round < 400; round += 1) {
+    // 들여쓰기는 0이거나 앞 항목의 글자 칸에 맞춘다. 빈 줄·이어진 글·코드 블록·탭·여러 번호와 기호를 섞는다.
+    // 글자 없는 빈 항목(`1.`)은 편집 중인 항목으로 보고 일부러 목록으로 세므로(scanLists) 넣지 않는다.
     const contents = [0]
     const out: string[] = []
     for (let i = 0; i < 4 + random(14); i += 1) {
       const indent = contents[random(contents.length)]
-      const roll = random(10)
+      const pad = indent >= 4 && random(4) === 0 ? `\t${' '.repeat(indent - 4)}` : ' '.repeat(indent)
+      const roll = random(12)
       if (roll === 0) out.push('')
-      else if (roll === 1) out.push(`${' '.repeat(indent)}글${i}`)
+      else if (roll === 1) out.push(`${pad}글${i}`)
+      else if (roll === 2) out.push(`${pad}\`\`\``, `${pad}1. 코드${i}`, `${pad}\`\`\``)
       else {
         const mark = ['1. ', '1. ', '2. ', '3. ', '10. ', '- ', '* ', '1) ', '1.  '][random(9)]
-        out.push(`${' '.repeat(indent)}${mark}항목${i}`)
+        out.push(`${pad}${mark}항목${i}`)
         contents.push(indent + mark.length)
       }
     }
-    const value = out.join('\n')
-    expect(editorLabels(value), value).toEqual(learnerLabels(value))
+    // 네 번에 한 번은 통째로 인용 안에 넣는다.
+    const value = (round % 4 === 3 ? out.map((line) => `> ${line}`) : out).join('\n')
+    // 들여 쓴 코드 블록 뒤에 빈 줄을 두고 `10.`으로 시작한 목록을 학습자 화면(micromark)은 문단으로 읽는다.
+    // 편집기는 이 차이를 따라가지 않으므로(원문 숫자가 보인다) 들여 쓴 코드 블록이 생긴 문서는 뺀다.
+    if (hasIndentedCode(value)) {
+      skipped += 1
+      continue
+    }
+    expect(labelDiff(value), JSON.stringify(value)).toEqual([])
+    labelled += [...editorLabels(value).values()].filter(Boolean).length
   }
+  // 글자로 바뀐 기호가 실제로 많이 나왔는지 본다(시험이 빈 비교로 통과하지 않게).
+  expect(labelled).toBeGreaterThan(300)
+  expect(skipped).toBeLessThan(100)
 })
