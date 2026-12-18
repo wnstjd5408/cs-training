@@ -248,7 +248,7 @@ CS Agent "AI에게 질문"의 노트 근거 검색을 키워드(`note-keyword-v1
 1. 그 환경의 앱 역할에 Aurora Data API·질의 시크릿·서울 Titan 권한이 적용돼 있다([인프라 가이드](../infra/README.md) "NRAG 앱·동기화 권한" 절).
 2. 같은 환경에 `NRAG_CLUSTER_ARN`·`NRAG_SECRET_ARN`·`NRAG_DATABASE`·`NRAG_REGION`이 등록돼 있다. 값은 위 절의 표를 따른다. Preview에는 Git Branch `staging`에만 stg 값을 넣는다.
 3. 그 환경의 Aurora DB에 동기화 작업이 공개 노트 문단을 넣었다. 인덱스가 비어 있으면 모든 질문이 키워드로 대체된다.
-4. `AI_AUTH_MODE`가 `oidc`다(비워 두면 `oidc`). `api_key` 모드에서는 Data API를 부를 수 없어 키워드로 대체된다.
+4. `AI_AUTH_MODE`가 `oidc`다(비워 두면 `oidc`). AWS(ECS)에서는 `task_role`이다. `api_key` 모드에서는 Data API를 부를 수 없어 키워드로 대체된다.
 5. MEG-306에서 사람이 켜기로 정했다.
 
 조건이 빠져도 질문은 실패하지 않는다. 키워드 결과로 답하고 실행 기록에 `note-hybrid-v1:fallback`이 남는다.

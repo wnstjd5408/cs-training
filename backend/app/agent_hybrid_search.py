@@ -17,9 +17,10 @@ Paragraph 모양과 E27~E32 응답 모양은 바꾸지 않는다. 플래그가 �
 note-hybrid-v1:fallback이다. 검색기는 요청마다 새로 만들고(get_retriever) 파이프라인은 retrieve 다음에 version을 읽으므로,
 version을 인스턴스 속성으로 두고 retrieve가 그 턴의 값을 써 넣는다(기술 검토 8절).
 
-AWS 호출은 botocore 재시도 없이 한 번씩이다(연결 1초, 읽기 2초, 전체 3초, T10). 자격증명은 bedrock.py와 같은 경로(Vercel
-OIDC → STS)로 받는다. PR 미리보기 배포는 AWS를 부르지 않는다(bedrock.ai_allowed_in_environment). STS·Titan·Data API 호출
-코드는 이 파일 안에 따로 둔다(동기화 작업과 나중에 합친다, MEG-306 범위 결정 2026-12-09).
+AWS 호출은 botocore 재시도 없이 한 번씩이다(연결 1초, 읽기 2초, 전체 3초, T10). 자격증명은 bedrock.py와 같은 경로로
+받는다(oidc는 Vercel OIDC → STS, task_role은 실행 환경의 태스크 역할). PR 미리보기 배포는 AWS를 부르지 않는다
+(bedrock.ai_allowed_in_environment). STS·Titan·Data API 호출 코드는 이 파일 안에 따로 둔다(동기화 작업과 나중에 합친다,
+MEG-306 범위 결정 2026-12-09).
 
 로그에는 단계·개수·버린 수·걸린 시간·오류 코드만 남긴다. 질문·문단 원문·벡터·ARN은 남기지 않는다.
 """
@@ -48,7 +49,17 @@ from app.agent_note_search import (
 )
 from app.agent_retrieval import Paragraph, RetrievalContext
 from app.auth import SessionUser
-from app.bedrock import AUTH_OIDC, AUTH_REJECTED_CODES, AiConfigError, BedrockSettings, ai_allowed_in_environment
+from app.bedrock import (
+    AUTH_API_KEY,
+    AUTH_OIDC,
+    AUTH_REJECTED_CODES,
+    AUTH_TASK_ROLE,
+    AiCallError,
+    AiConfigError,
+    BedrockSettings,
+    ai_allowed_in_environment,
+    task_role_credentials,
+)
 from app.supabase import SupabaseClient
 
 logger = logging.getLogger("app.agent")
@@ -201,7 +212,8 @@ ClientFactory = Callable[[str, str, Mapping[str, str] | None, float], Any]
 
 def _aws_code(error: Exception) -> str:
     """AWS 오류 코드나 예외 종류. 메시지에는 ARN이 들어갈 수 있어 쓰지 않는다."""
-    code = None
+    # AiCallError는 코드를 이미 담고 있다(태스크 역할의 자격증명 조회 실패).
+    code = error.code if isinstance(error, AiCallError) else None
     response = getattr(error, "response", None)
     if isinstance(response, Mapping):
         code = (response.get("Error") or {}).get("Code")
@@ -299,21 +311,15 @@ class AuroraSemanticSearch:
         except AiConfigError:
             raise SemanticUnavailable(REASON_CONFIG_MISSING, "environment") from None
         # Data API는 SigV4만 받는다. Bedrock API 키(api_key 모드)로는 부를 수 없어 키워드로 대체한다.
-        if aws.auth_mode != AUTH_OIDC or not self._oidc_token:
+        if aws.auth_mode == AUTH_API_KEY or (aws.auth_mode == AUTH_OIDC and not self._oidc_token):
             raise SemanticUnavailable(REASON_CONFIG_MISSING, "environment")
         if not question.strip():
             raise SemanticUnavailable(REASON_NO_QUESTION, "question")
 
-        credentials = self._call(
-            "sts",
-            deadline,
-            lambda remaining: self._client_factory("sts", aws.region, None, remaining).assume_role_with_web_identity(
-                RoleArn=aws.role_arn,
-                RoleSessionName="cs-learning-nrag",
-                WebIdentityToken=self._oidc_token,
-                DurationSeconds=900,
-            )["Credentials"],
-        )
+        if aws.auth_mode == AUTH_TASK_ROLE:
+            credentials = self._call("credentials", deadline, lambda _: task_role_credentials())
+        else:
+            credentials = self._call("sts", deadline, lambda remaining: self._assume_role(aws, remaining))
         vector = self._call("embed", deadline, lambda remaining: self._embed(settings, credentials, question, remaining))
         return self._call("query", deadline, lambda remaining: self._query(settings, credentials, vector, remaining))
 
@@ -331,6 +337,14 @@ class AuroraSemanticSearch:
         except Exception as error:  # noqa: BLE001 - 어떤 실패든 키워드로 대체한다. 코드만 남긴다.
             code = _aws_code(error)
             raise SemanticUnavailable(_reason_for(code), step, code) from None
+
+    def _assume_role(self, aws: BedrockSettings, remaining: float) -> Mapping[str, str]:
+        return self._client_factory("sts", aws.region, None, remaining).assume_role_with_web_identity(
+            RoleArn=aws.role_arn,
+            RoleSessionName="cs-learning-nrag",
+            WebIdentityToken=self._oidc_token,
+            DurationSeconds=900,
+        )["Credentials"]
 
     def _embed(
         self, settings: NragSettings, credentials: Mapping[str, str], question: str, remaining: float
@@ -437,7 +451,8 @@ def _start(semantic: SemanticSearch, question: str, deadline: float) -> "Future[
     """의미 검색을 따로 스레드에서 돌린다. 마감이 지나면 결과를 버리고 턴을 이어 가기 위해서다.
 
     공용 스레드 풀을 쓰지 않는다. 동시에 온 요청이 풀 자리를 기다리면 그 시간이 3초 예산에서 빠진다. 데몬 스레드라 버려진
-    호출이 프로세스 종료를 막지 않는다. 버려진 호출도 클라이언트 시간 초과 안에 끝난다.
+    호출이 프로세스 종료를 막지 않는다. 버려진 호출도 클라이언트 시간 초과 안에 끝난다
+    (태스크 역할 조회가 막히면 보통 9초, 만료 10분 전 경계에서 앞선 갱신과 겹치면 18초쯤이다).
     """
     future: Future[Sequence[SemanticHit]] = Future()
 

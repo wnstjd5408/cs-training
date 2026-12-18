@@ -21,6 +21,11 @@ from app.middleware import BodyLimitMiddleware, CommonMiddleware
 from app.supabase import SupabaseConfigError, SupabaseUnavailable
 
 
+def _without_exception(record: logging.LogRecord) -> bool:
+    record.exc_info = record.exc_text = None
+    return True
+
+
 def _configure_logging() -> None:
     """app.* 로거의 INFO 접근 로그가 버려지지 않게 한다. 루트 로거 설정이 없을 때만 핸들러를 단다."""
     logger = logging.getLogger("app")
@@ -29,6 +34,11 @@ def _configure_logging() -> None:
         handler = logging.StreamHandler()
         handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
         logger.addHandler(handler)
+    # 자격증명 로거의 DEBUG와 예외 정보에는 컨테이너 주소의 응답 원문(역할 ARN이 있을 수 있다)이 들어간다.
+    # 갱신이 실패했다는 경고 문장은 남기고 원문만 뺀다.
+    credentials_logger = logging.getLogger("botocore.credentials")
+    credentials_logger.setLevel(logging.WARNING)
+    credentials_logger.addFilter(_without_exception)
 
 
 # 이 전역 처리기는 요청 처리 중 어디서든 난 Supabase 장애를 503으로 바꾼다.

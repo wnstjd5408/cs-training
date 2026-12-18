@@ -24,8 +24,7 @@ def deployed(monkeypatch):
     for name in REQUIRED_WHEN_DEPLOYED:
         monkeypatch.setenv(name, "1" if name.startswith("AI_") else SECRET)
     monkeypatch.setenv("ALLOWED_ORIGINS", "https://app.example.com")
-    monkeypatch.delenv("AI_AUTH_MODE", raising=False)
-    monkeypatch.setenv("AWS_ROLE_ARN", SECRET)
+    monkeypatch.setenv("AI_AUTH_MODE", "task_role")
 
 
 def test_missing_variable_means_local():
@@ -118,7 +117,8 @@ def test_unusable_ai_budget_stops_startup_without_the_value(monkeypatch, deploye
 @pytest.mark.parametrize(
     ("settings", "named"),
     [
-        ({"AWS_ROLE_ARN": ""}, "AWS_ROLE_ARN"),
+        ({"AI_AUTH_MODE": "", "AWS_ROLE_ARN": "role-secret"}, "AI_AUTH_MODE"),
+        ({"AI_AUTH_MODE": "oidc", "AWS_ROLE_ARN": "role-secret"}, "AI_AUTH_MODE"),
         ({"AI_AUTH_MODE": "api_key", "AWS_BEARER_TOKEN_BEDROCK": ""}, "AWS_BEARER_TOKEN_BEDROCK"),
         ({"AI_AUTH_MODE": "unknown-secret"}, "AI_AUTH_MODE"),
     ],
