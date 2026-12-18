@@ -49,7 +49,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 
 1. 브라우저(React)는 FastAPI(`/api`)만 부른다. 브라우저에는 Supabase 키도 AI 키도 두지 않는다. (결정)
 2. FastAPI는 Supabase DB에 secret key(`service_role`)로 접근한다. 여러 문장을 한 트랜잭션으로 묶어야 하는 원자 작업(한도 예약, 퀴즈 선점, 노트·사전 무효화, 삭제 작업 기록)은 SQL 함수로 만들고 `service_role`에만 EXECUTE를 준다. 나머지 읽기·쓰기는 REST로 한다. (결정)
-3. AI는 FastAPI가 Amazon Bedrock(Converse API)으로 부른다. 인증은 `AI_AUTH_MODE`로 `oidc`(기본)와 `api_key`(대체)를 고른다. AI 자격증명도 FastAPI에만 있다. (결정, D-056) AWS(ECS)에서 실행할 때는 `task_role`을 쓴다(MEG-340)
+3. AI는 FastAPI가 Amazon Bedrock(Converse API)으로 부른다. 인증은 `AI_AUTH_MODE`로 `oidc`(기본)와 `api_key`(대체)를 고른다. AI 자격증명도 FastAPI에만 있다. (결정, D-056) AWS(ECS)에서 실행할 때는 `task_role`을 쓴다(결정, D-082)
 4. 노트 이미지는 비공개 버킷에 두고 FastAPI가 읽기 권한을 확인한 뒤 서명 URL을 내준다. (결정) 사전 이미지 버킷은 공개 읽기이고, 사전 읽기(E06)가 공개 주소를 내준다. (결정, Q7, 2026-11-02) 앱이 도는 동안 두 버킷에 쓰는 것은 FastAPI뿐이다. 예외는 5번의 가져오기 스크립트로, 노트와 노트 이미지를 한 번 기록한다.
 5. Notion은 처음 한 번만 쓴다. 운영자가 로컬에서 가져오기 스크립트를 실행하고, 그 뒤로는 앱이 노트의 원본이다. 실시간 동기화는 하지 않는다. 가져오기가 끝나면 Notion 통합 공유를 해제하고 가져오기 전용 키를 폐기한다. (결정) 스크립트는 DB에 노트를, 노트 이미지 버킷에 이미지를 쓴다. 이때 쓰는 Supabase 자격증명은 가져오기 전용 secret key다. 운영자 로컬 환경변수에만 두고, 가져오기가 끝나면 폐기하며, 복구 모드로 다시 실행할 때 새로 발급한다. 별도 키를 발급할 수 있는지는 가져오기 구현 때 확인한다. (결정, D-070)
 
