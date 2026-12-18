@@ -640,16 +640,6 @@ function learnerLabels(value: string): Map<number, string | null> {
   visit(fromMarkdown(value), 0)
   return out
 }
-// 학습자 화면에 들여 쓴 코드 블록(울타리 없는 코드)이 있는지
-function hasIndentedCode(value: string): boolean {
-  let found = false
-  const visit = (node: Nodes) => {
-    if (node.type === 'code' && !/^[ \t>]*(```|~~~)/.test(value.slice(node.position!.start.offset!))) found = true
-    if ('children' in node) node.children.forEach((child) => visit(child as Nodes))
-  }
-  visit(fromMarkdown(value))
-  return found
-}
 // 편집기가 기호마다 보일 글자. 편집기와 같은 문법 나무(lang-markdown)에서 기호를 찾아 화면 플러그인과 같은 함수로 센다.
 function editorLabels(value: string): Map<number, string | null> {
   const state = EditorState.create({ doc: value, extensions: [markdown({ base: markdownLanguage, addKeymap: false })] })
@@ -686,7 +676,6 @@ test('MEG-343 무작위 목록: 편집기의 하위 번호 글자가 학습자 �
     return Math.floor((seed / 2147483648) * max)
   }
   let labelled = 0
-  let skipped = 0
   for (let round = 0; round < 400; round += 1) {
     // 들여쓰기는 0이거나 앞 항목의 글자 칸에 맞춘다. 빈 줄·이어진 글·코드 블록·탭·여러 번호와 기호를 섞는다.
     // 글자 없는 빈 항목(`1.`)은 편집 중인 항목으로 보고 일부러 목록으로 세므로(scanLists) 넣지 않는다.
@@ -707,16 +696,9 @@ test('MEG-343 무작위 목록: 편집기의 하위 번호 글자가 학습자 �
     }
     // 네 번에 한 번은 통째로 인용 안에 넣는다.
     const value = (round % 4 === 3 ? out.map((line) => `> ${line}`) : out).join('\n')
-    // 들여 쓴 코드 블록 뒤에 빈 줄을 두고 `10.`으로 시작한 목록을 학습자 화면(micromark)은 문단으로 읽는다.
-    // 편집기는 이 차이를 따라가지 않으므로(원문 숫자가 보인다) 들여 쓴 코드 블록이 생긴 문서는 뺀다.
-    if (hasIndentedCode(value)) {
-      skipped += 1
-      continue
-    }
     expect(labelDiff(value), JSON.stringify(value)).toEqual([])
     labelled += [...editorLabels(value).values()].filter(Boolean).length
   }
   // 글자로 바뀐 기호가 실제로 많이 나왔는지 본다(시험이 빈 비교로 통과하지 않게).
   expect(labelled).toBeGreaterThan(300)
-  expect(skipped).toBeLessThan(100)
 })

@@ -44,9 +44,12 @@ function stripQuotes(line: string, depth: number): { cut: number; text: string }
 function regionOf(state: EditorState, outer: SyntaxNode, depth: number): Region {
   const { doc } = state
   let first = doc.lineAt(outer.from).number
-  // 목록 바로 위의 문단은 함께 읽는다. 문단에 바로 붙은 `2.`는 목록이 아니라 글자다(CommonMark).
+  // 목록 바로 위의 문단과 들여 쓴 코드 블록은 함께 읽는다. 문단에 바로 붙은 `2.`, 코드 블록 뒤의 `10.`은 학습자 화면에서
+  // 목록이 아니라 글자다(scanLists가 이 판단을 한다).
   const prev = outer.prevSibling
-  if (prev && prev.name === 'Paragraph' && doc.lineAt(prev.to).number === first - 1) first = doc.lineAt(prev.from).number
+  if (prev && ((prev.name === 'Paragraph' && doc.lineAt(prev.to).number === first - 1) || prev.name === 'CodeBlock')) {
+    first = doc.lineAt(prev.from).number
+  }
   const last = doc.lineAt(outer.to).number
   let byStart = regions.get(doc)
   if (!byStart) {
