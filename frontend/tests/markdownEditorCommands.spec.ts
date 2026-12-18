@@ -7,6 +7,7 @@ import { COMMANDS, SLASH_COMMANDS, applySlash, codeBlockCommand, continueList, f
 import type { TextState } from '../src/operator/editor/textCommands.ts'
 import { scanLists } from '../src/operator/editor/listStructure.ts'
 import type { ListItem } from '../src/operator/editor/listStructure.ts'
+import { markerStyle, markerText, nestedMarkerLabel } from '../src/operator/editor/listMarker.ts'
 
 // MEG-225 운영자 편집기의 화면 계약. 브라우저 없이 Node에서 순수 함수만 시험한다.
 test('계약: getNote는 E15의 images를 그대로 넘긴다(미리보기 이미지, spec FR-5)', async () => {
@@ -600,4 +601,69 @@ test('MEG-341 글 위의 첫 줄이 비어 있어도 `/` 메뉴의 줄 서식이
   // 첫 빈 줄에서 누른 할 일 체크와 Tab이 둘째 줄을 건드리지 않는다
   expect(toggleTask(at('|\n- [ ] 가'))).toBeNull()
   expect(indentLines(at('|\n- 가'), 1)).toEqual(at('  |\n- 가'))
+})
+
+// ---- MEG-343 하위 번호 모양 1. → a. → i. ----
+
+test('MEG-343 단계마다 숫자·알파벳·로마자를 되풀이하고, 9단계보다 깊으면 9단계 모양을 쓴다', () => {
+  expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15].map(markerStyle)).toEqual(['decimal', 'alpha', 'roman', 'decimal', 'alpha', 'roman', 'decimal', 'alpha', 'roman', 'roman', 'roman'])
+})
+
+test('MEG-343 글자는 브라우저의 lower-alpha·lower-roman과 같다', () => {
+  expect([1, 2, 3, 26, 27, 28, 52, 53, 702, 703].map((n) => markerText(n, 2))).toEqual(['a', 'b', 'c', 'z', 'aa', 'ab', 'az', 'ba', 'zz', 'aaa'])
+  expect([1, 2, 3, 4, 9, 14, 40, 90, 400, 1994, 3999].map((n) => markerText(n, 3))).toEqual(['i', 'ii', 'iii', 'iv', 'ix', 'xiv', 'xl', 'xc', 'cd', 'mcmxciv', 'mmmcmxcix'])
+  // 범위 밖은 숫자로 보인다(로마자 1~3999, 알파벳 1 이상). 숫자 단계는 언제나 숫자다.
+  expect([markerText(0, 2), markerText(0, 3), markerText(4000, 3), markerText(12, 1), markerText(12, 4)]).toEqual(['0', '0', '4000', '12', '12'])
+})
+
+// 학습자 화면(mdast + NoteBody CSS)이 줄마다 보일 하위 번호 글자. 숫자 단계와 글머리는 null이다.
+function learnerLabels(value: string): Map<number, string | null> {
+  const out = new Map<number, string | null>()
+  const visit = (node: Nodes, level: number) => {
+    if (node.type === 'list') {
+      const inner = node.ordered ? level + 1 : level
+      node.children.forEach((item, index) => {
+        const label = node.ordered && markerStyle(inner) !== 'decimal' ? `${markerText((node.start ?? 1) + index, inner)}.` : null
+        out.set(item.position!.start.line - 1, label)
+        item.children.forEach((child) => visit(child as Nodes, inner))
+      })
+      return
+    }
+    if ('children' in node) node.children.forEach((child) => visit(child as Nodes, level))
+  }
+  visit(fromMarkdown(value), 0)
+  return out
+}
+const editorLabels = (value: string) => new Map(scanLists(value.split('\n')).items.flatMap((item, line) => (item ? [[line, nestedMarkerLabel(item)] as const] : [])))
+
+test('MEG-343 편집기의 하위 번호 글자가 학습자 화면과 같다(문단에 붙은 번호, 3부터 시작, 글머리 안 번호)', () => {
+  const doc = ['1. 가', '   1. 나', '   1. 다', '      1. 라', '         1. 바', '            1. 사', '2. 아', '', '   3. 자', '   4. 차', '5. 글', '   2. 붙음', '- 카', '  1. 타', '     1. 파', '1) 괄', '   1) 호'].join('\n')
+  expect(editorLabels(doc)).toEqual(learnerLabels(doc))
+  expect([...editorLabels(doc).values()].filter(Boolean)).toEqual(['a.', 'b.', 'i.', 'a.', 'c.', 'd.', 'a.', 'a.'])
+})
+
+test('MEG-343 무작위 목록: 편집기의 하위 번호 글자가 학습자 화면과 같다', () => {
+  let seed = 343
+  const random = (max: number) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return Math.floor((seed / 2147483648) * max)
+  }
+  for (let round = 0; round < 300; round += 1) {
+    // 들여쓰기는 0이거나 앞 항목의 글자 칸에 맞춘다. 빈 줄·이어진 글·여러 번호와 기호를 섞는다.
+    const contents = [0]
+    const out: string[] = []
+    for (let i = 0; i < 4 + random(14); i += 1) {
+      const indent = contents[random(contents.length)]
+      const roll = random(10)
+      if (roll === 0) out.push('')
+      else if (roll === 1) out.push(`${' '.repeat(indent)}글${i}`)
+      else {
+        const mark = ['1. ', '1. ', '2. ', '3. ', '10. ', '- ', '* ', '1) ', '1.  '][random(9)]
+        out.push(`${' '.repeat(indent)}${mark}항목${i}`)
+        contents.push(indent + mark.length)
+      }
+    }
+    const value = out.join('\n')
+    expect(editorLabels(value), value).toEqual(learnerLabels(value))
+  }
 })

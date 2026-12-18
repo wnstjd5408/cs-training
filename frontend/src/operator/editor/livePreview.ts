@@ -9,9 +9,12 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import { codeLanguage } from '../../notes/codeLanguage.ts'
 import { CODE_LANGUAGES } from './textCommands.ts'
+import { nestedMarkerLabel } from './listMarker.ts'
+import { scanLists } from './listStructure.ts'
+import type { ListScan } from './listStructure.ts'
 
 // 줄 앞에 숨기는 기호(제목·인용·할 일·글머리)의 끝 위치. 없거나 코드 블록 안이면 null이다.
-// 번호 목록의 숫자는 숨기지 않으므로 넣지 않는다. 커서를 옮길 때마다 불리므로 원문 전체를 읽지 않는다.
+// 번호 목록의 숫자는 숨기지 않으므로 넣지 않는다(하위 번호는 글자로 바꿔 보이지만 커서는 그 앞에 둘 수 있다). 커서를 옮길 때마다 불리므로 원문 전체를 읽지 않는다.
 const HIDDEN_PREFIX = /^(#{1,6} |\s*> |\s*[-*+] \[[ xX]\] |\s*[-*+] )/
 function hiddenPrefixEnd(state: EditorState, lineFrom: number, text: string): number | null {
   const match = HIDDEN_PREFIX.exec(text)
@@ -43,6 +46,46 @@ function chipName(info: string): string {
   const known = codeLanguage(info)
   const option = known === null ? undefined : CODE_LANGUAGES.find((item) => item.id === known)
   return option ? option.label.replace(/ \(.*\)$/, '') : info
+}
+
+// 하위 번호 목록의 번호(MEG-343). 원문 숫자 대신 단계 모양의 글자(a. i.)를 보인다. 화면 읽기 도구도 이 글자를 읽는다.
+class NumberWidget extends WidgetType {
+  readonly text: string
+  constructor(text: string) {
+    super()
+    this.text = text
+  }
+  eq(other: NumberWidget) {
+    return other.text === this.text
+  }
+  toDOM() {
+    const span = document.createElement('span')
+    span.className = 'cm-lp-num'
+    span.textContent = this.text
+    return span
+  }
+}
+
+// 원문의 목록 구조. 문서가 바뀔 때만 다시 읽는다(커서만 옮길 때는 그대로 쓴다).
+// 학습자 화면과 번호를 맞추려고 편집기 구문 트리 대신 scanLists를 쓴다. 구문 트리는 `2. 가` 아래 들여 쓴 `3. 나`를
+// 하위 목록으로 읽지만 학습자 화면(CommonMark)은 문단 글자로 읽는다.
+const listScans = new WeakMap<EditorState['doc'], ListScan>()
+function listScanOf(state: EditorState): ListScan {
+  let scan = listScans.get(state.doc)
+  if (!scan) {
+    scan = scanLists(state.doc.toString().split('\n'))
+    listScans.set(state.doc, scan)
+  }
+  return scan
+}
+
+// 번호 기호(from~to)가 하위 단계면 보일 글자를 돌려준다. 줄의 첫 기호가 아니거나(`1. 1. 글`의 둘째 기호),
+// 인용 안처럼 scanLists가 다루지 않는 목록이면 null이라 원문 숫자를 그대로 보인다.
+function nestedNumberLabel(state: EditorState, from: number): string | null {
+  const current = state.doc.lineAt(from)
+  if (current.text.length - current.text.trimStart().length !== from - current.from) return null
+  const item = listScanOf(state).items[current.number - 1]
+  return item ? nestedMarkerLabel(item) : null
 }
 
 class BulletWidget extends WidgetType {
@@ -225,6 +268,11 @@ function build(view: EditorView): DecorationSet {
           // 할 일의 `- `는 체크박스로 대신하니 숨긴다. 번호 할 일(`1. [ ]`)은 번호를 그대로 둔다.
           if (dash && /^ \[[ xX]\]/.test(after)) items.push(hide.range(node.from, node.to + 1))
           else if (dash) items.push(bullet.range(node.from, node.to))
+          else {
+            // 하위 번호는 커서가 그 줄에 있어도 글자로 둔다(K-4 결정 ③ A). `1)`도 학습자 화면처럼 `a.`로 보인다.
+            const label = nestedNumberLabel(state, node.from)
+            if (label !== null) items.push(Decoration.replace({ widget: new NumberWidget(label) }).range(node.from, node.to))
+          }
         }
         return undefined
       },
