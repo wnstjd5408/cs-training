@@ -36,16 +36,19 @@ from app.agent_note_search import (
     CONTEXT_WEIGHT,
     MAX_CHUNK_CHARS,
     MAX_RESULTS,
-    RETRIEVAL_VERSION as KEYWORD_VERSION,
     _candidates,
     _score,
     keywords,
     note_chunks,
     search_notes,
 )
+from app.agent_note_search import (
+    RETRIEVAL_VERSION as KEYWORD_VERSION,
+)
 from app.agent_retrieval import Paragraph, RetrievalContext
 from app.agent_wiki_search import CHUNK_RULE_VERSION
 
+from . import note_aliases
 from .dataset import _invalid_constant, _no_duplicates
 from .runner import private_path
 from .schema import DatasetError
@@ -66,6 +69,14 @@ NORMALIZE = True
 MAX_INPUT_CHARS = 50000
 PASSAGE_FORMAT = "title-section-text-v1"  # PRD 5.2: "title\nsection\n\nparagraph"
 QUERY_FORMAT = "question-topic-v1"  # PRD 5.4: question + topic name, never the selection text
+# question-only-v1: the question alone, no topic name (tech review T6 step 1, R2 2026-12-03). Opt-in via
+# --query-format; the default stays the PRD format. Part of the identity, so approvals bind to it.
+# question-alias-v1: the question plus the partner of each note alias pair whose other side it names (MEG-306
+# candidate A', 2026-12-16). Needs a reviewed alias file (--aliases); both the keyword and the semantic line use the expanded text.
+ALIAS_QUERY_FORMAT = "question-alias-v1"
+QUERY_FORMATS = (QUERY_FORMAT, "question-only-v1", ALIAS_QUERY_FORMAT)
+# Formats that need nothing but the case itself (validate checks their length up front).
+_PLAIN_FORMATS = (QUERY_FORMAT, "question-only-v1")
 # Seoul on-demand price per 1K input tokens (MEG-306 Price List API, 2026-11-27). Changing it changes the identity.
 PRICE_PER_1K_TOKENS = Decimal("0.0000246")
 PRICE_VERSION = "titan-v2-apne2-2026-11-27"
@@ -84,7 +95,9 @@ K = MAX_RESULTS  # evidence paragraph cap (5)
 TYPES = ("A", "B", "C", "D", "E", "F", "prototype")
 SPLITS = ("tune", "check")
 PROVENANCES = ("synthetic", "curated")
-REVIEW_STATUSES = ("draft", "approved")
+# ai_reviewed: checked by an independent AI reviewer instead of a human (tech review 2.2 exception, 2026-12-02).
+# Allowed only in the tune split; the gate reads the check split, which a human approves.
+REVIEW_STATUSES = ("draft", "approved", "ai_reviewed")
 MAX_QUESTION_CHARS = 1000
 FIELDS = (
     "case_id", "provenance", "author", "reviewer", "review_status", "text", "topic_label", "type", "split",
@@ -207,9 +220,35 @@ def passage_input(passage: Passage) -> str:
     return f"{passage.title}\n{passage.section or ''}\n\n{passage.text}"
 
 
-def query_input(case: dict[str, Any]) -> str:
+def _check_aliases(query_format: str, aliases: dict[str, Any] | None) -> None:
+    if query_format not in QUERY_FORMATS:
+        raise DatasetError("query_format: unknown")
+    if query_format == ALIAS_QUERY_FORMAT:
+        if aliases is None:
+            raise DatasetError("aliases: required_for_alias_format")
+        note_aliases.require_usable(aliases)
+    elif aliases is not None:
+        raise DatasetError("aliases: only_with_alias_format")
+
+
+def question_text(case: dict[str, Any], query_format: str = QUERY_FORMAT,
+                  aliases: dict[str, Any] | None = None) -> str:
+    """The question both lines search with: expanded under the alias format, the case text otherwise."""
+    _check_aliases(query_format, aliases)
+    if query_format == ALIAS_QUERY_FORMAT:
+        return note_aliases.expand(case["text"], aliases)[0]
+    return case["text"]
+
+
+def query_input(case: dict[str, Any], query_format: str = QUERY_FORMAT,
+                aliases: dict[str, Any] | None = None) -> str:
+    _check_aliases(query_format, aliases)
+    if query_format == ALIAS_QUERY_FORMAT:
+        return question_text(case, query_format, aliases)
     topic = case["topic_label"].strip()
-    return f"{case['text']}\n{topic}" if topic else case["text"]
+    if query_format == "question-only-v1" or not topic:
+        return case["text"]
+    return f"{case['text']}\n{topic}"
 
 
 def vector_key(text: str) -> str:
@@ -237,6 +276,8 @@ def _case_shape(case: Any) -> str | None:
         return "invalid_review"
     if case["review_status"] == "approved" and not case["reviewer"].strip():
         return "approved_without_reviewer"
+    if case["review_status"] == "ai_reviewed" and not case["reviewer"].strip():
+        return "ai_reviewed_without_reviewer"
     if not isinstance(case["text"], str) or not case["text"].strip():
         return "invalid_text"
     if len(case["text"]) > MAX_QUESTION_CHARS:
@@ -247,6 +288,8 @@ def _case_shape(case: Any) -> str | None:
         return "invalid_type"
     if case["split"] not in SPLITS:
         return "invalid_split"
+    if case["review_status"] == "ai_reviewed" and case["split"] != "tune":
+        return "ai_reviewed_outside_tune"
     gold = case["gold"]
     if not isinstance(gold, list) or not all(
         isinstance(item, dict) and set(item) == {"note_id", "section", "text_sha256"}
@@ -281,7 +324,7 @@ def validate(snapshot: dict[str, Any], cases: list[tuple[int, dict[str, Any]]]) 
             code = "duplicate_case_id"
         if code is None and any((g["note_id"], g["section"], g["text_sha256"]) not in known for g in case["gold"]):
             code = "gold_not_in_snapshot"
-        if code is None and len(query_input(case)) > MAX_INPUT_CHARS:
+        if code is None and max(len(query_input(case, fmt)) for fmt in _PLAIN_FORMATS) > MAX_INPUT_CHARS:
             code = "query_too_long_for_model"
         if code is not None:
             errors.append(f"line {number}: {code}")
@@ -318,39 +361,50 @@ def dataset_identity(cases: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def embedding_identity() -> dict[str, Any]:
+def embedding_identity(query_format: str = QUERY_FORMAT) -> dict[str, Any]:
+    if query_format not in QUERY_FORMATS:
+        raise DatasetError("query_format: unknown")
     return {
         "model_id": MODEL_ID, "region": REGION, "dimensions": DIMENSIONS, "normalize": NORMALIZE,
-        "passage_format": PASSAGE_FORMAT, "query_format": QUERY_FORMAT, "price_version": PRICE_VERSION,
+        "passage_format": PASSAGE_FORMAT, "query_format": query_format, "price_version": PRICE_VERSION,
         "price_per_1k_tokens_usd": str(PRICE_PER_1K_TOKENS),
     }
 
 
-def run_identity(snapshot: dict[str, Any], cases: list[dict[str, Any]]) -> dict[str, Any]:
+def run_identity(snapshot: dict[str, Any], cases: list[dict[str, Any]], *,
+                 query_format: str = QUERY_FORMAT, aliases: dict[str, Any] | None = None) -> dict[str, Any]:
+    _check_aliases(query_format, aliases)
     passages = corpus(snapshot)
     identity = {
         "snapshot": snapshot_identity(snapshot, passages),
         "dataset": dataset_identity(cases),
-        "embedding": embedding_identity(),
+        "embedding": embedding_identity(query_format),
         "chunk_rule_version": CHUNK_RULE_VERSION,
         # Hash of every vector key (model settings + exact input text). A change in how inputs are built
         # (passage_input, query_input, the app's note_chunks) changes this even if no label was bumped.
-        "inputs_sha256": sha256(canonical(sorted(planned_inputs(snapshot, cases)))),
+        "inputs_sha256": sha256(canonical(sorted(planned_inputs(snapshot, cases, query_format=query_format,
+                                                                aliases=aliases)))),
     }
+    if aliases is not None:
+        # The keyword line also searches with the expanded question, which no vector key covers: bind the pairs.
+        identity["aliases"] = note_aliases.alias_identity(aliases, snapshot)
     return {**identity, "identity_sha256": sha256(canonical(identity))}
 
 
 # --- embed ---
 
 
-def planned_inputs(snapshot: dict[str, Any], cases: list[dict[str, Any]]) -> dict[str, str]:
+def planned_inputs(snapshot: dict[str, Any], cases: list[dict[str, Any]], *,
+                   query_format: str = QUERY_FORMAT, aliases: dict[str, Any] | None = None) -> dict[str, str]:
     """vector key -> input text for every passage and query. Duplicate texts are embedded once."""
     out: dict[str, str] = {}
     for passage in corpus(snapshot):
         text = passage_input(passage)
         out.setdefault(vector_key(text), text)
     for case in cases:
-        text = query_input(case)
+        text = query_input(case, query_format, aliases)
+        if len(text) > MAX_INPUT_CHARS:
+            raise DatasetError("plan: query_too_long_for_model")
         out.setdefault(vector_key(text), text)
     return out
 
@@ -468,12 +522,13 @@ def _parse_embedding(response: Any) -> tuple[list[float], int]:
     return [float(x) for x in vector], tokens
 
 
-def plan(snapshot: dict[str, Any], cases: list[dict[str, Any]], store: Path) -> dict[str, Any]:
-    inputs = planned_inputs(snapshot, cases)
+def plan(snapshot: dict[str, Any], cases: list[dict[str, Any]], store: Path, *,
+         query_format: str = QUERY_FORMAT, aliases: dict[str, Any] | None = None) -> dict[str, Any]:
+    inputs = planned_inputs(snapshot, cases, query_format=query_format, aliases=aliases)
     cached = load_vectors(store) if store.exists() else {}
     missing = {key: text for key, text in inputs.items() if key not in cached}
     tokens = sum(reserved_tokens(text) for text in missing.values())
-    identity = run_identity(snapshot, cases)
+    identity = run_identity(snapshot, cases, query_format=query_format, aliases=aliases)
     return {
         "identity_sha256": identity["identity_sha256"],
         "identity": identity,
@@ -498,6 +553,8 @@ def embed(
     *,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    query_format: str = QUERY_FORMAT,
+    aliases: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Embed every passage/query not yet cached. One approval = one run; stops at the first error."""
     if approval["run_id"] != run_id:
@@ -506,7 +563,7 @@ def embed(
     # replayed against another directory.
     if Path(approval["store"]).resolve() != store.resolve():
         raise DatasetError("embed: store_mismatch")
-    planned = plan(snapshot, cases, store)
+    planned = plan(snapshot, cases, store, query_format=query_format, aliases=aliases)
     if approval["identity_sha256"] != planned["identity_sha256"]:
         raise DatasetError("embed: identity_mismatch")
     if planned["calls"] > approval["max_calls"]:
@@ -541,7 +598,7 @@ def _embed_locked(planned, store, runs, approval, run_id, client, clock, sleep) 
         "format": RUN_LOG_FORMAT, "run_id": run_id, "identity_sha256": planned["identity_sha256"],
         "approval_ref": approval["approval_ref"], "started_at": _now(), "planned_calls": planned["calls"],
         "reserved_cost_usd": planned["reserved_cost_usd"], "calls": 0, "input_tokens": 0, "status": "running",
-        "error": None, "embedding": embedding_identity(),
+        "error": None, "embedding": planned["identity"]["embedding"],
     }
     state = {"spent": Decimal(0), "in_flight": None}
     try:
@@ -625,14 +682,16 @@ def _context(case: dict[str, Any]) -> RetrievalContext:
                             topic_label=case["topic_label"])
 
 
-def keyword_ranking(snapshot: dict[str, Any], case: dict[str, Any], limit: int) -> list[tuple[int, int]]:
+def keyword_ranking(snapshot: dict[str, Any], case: dict[str, Any], limit: int,
+                    question: str | None = None) -> list[tuple[int, int]]:
     """(note_id, chunk index) of the note-keyword-v1 ranking, up to `limit`.
 
     search_notes stops at 5, so this repeats its scoring loop with the app's own helpers to get the top 20.
     rank_keyword checks that its first 5 equal search_notes, so a change in the app is caught, not hidden.
+    `question` replaces the case text (the alias format searches with the expanded question).
     """
     context = _context(case)
-    asked = keywords(case["text"])
+    asked = keywords(case["text"] if question is None else question)
     context_text = "\n".join([*context.selection_texts, context.topic_label, *context.recent_questions[-1:]])
     around = [word for word in keywords(context_text) if word not in asked]
     if not asked:
@@ -654,9 +713,11 @@ def _same_paragraphs(left: Iterable[Paragraph], right: Iterable[Paragraph]) -> b
     return [(p.source_id, p.section, p.text) for p in left] == [(p.source_id, p.section, p.text) for p in right]
 
 
-def rank_keyword(snapshot: dict[str, Any], case: dict[str, Any], by_id: dict[tuple[int, int], Passage]) -> list[Passage]:
-    ranked = [by_id[item] for item in keyword_ranking(snapshot, case, CANDIDATES)]
-    app = search_notes(snapshot["notes"], case["text"], _context(case))
+def rank_keyword(snapshot: dict[str, Any], case: dict[str, Any], by_id: dict[tuple[int, int], Passage],
+                 question: str | None = None) -> list[Passage]:
+    asked = case["text"] if question is None else question
+    ranked = [by_id[item] for item in keyword_ranking(snapshot, case, CANDIDATES, asked)]
+    app = search_notes(snapshot["notes"], asked, _context(case))
     mine = [Paragraph("note", str(p.note_id), "", p.title, p.text, p.section) for p in ranked[:K]]
     if not _same_paragraphs(mine, app):
         raise DatasetError("run: keyword_ranking_drift")
@@ -731,25 +792,41 @@ def _metrics(rows: list[dict[str, Any]], line: str) -> dict[str, Any]:
 
 
 def evaluate(snapshot: dict[str, Any], cases: list[dict[str, Any]], vectors: dict[str, list[float]],
-             thresholds: list[float | None]) -> dict[str, Any]:
+             thresholds: list[float | None], *, query_format: str = QUERY_FORMAT,
+             aliases: dict[str, Any] | None = None) -> dict[str, Any]:
     """Measure keyword / semantic / hybrid for already validated cases. Ids, hashes and counts only."""
+    _check_aliases(query_format, aliases)
     passages = corpus(snapshot)
     by_id = {(p.note_id, p.index): p for p in passages}
-    needed = {vector_key(passage_input(p)) for p in passages} | {vector_key(query_input(c)) for c in cases}
+    queries = {case["case_id"]: query_input(case, query_format, aliases) for case in cases}
+    needed = {vector_key(passage_input(p)) for p in passages} | {vector_key(text) for text in queries.values()}
     missing = needed - set(vectors)
     if missing:
         raise DatasetError(f"run: vectors_missing count={len(missing)}")
 
-    keyword = {case["case_id"]: rank_keyword(snapshot, case, by_id) for case in cases}
+    keyword = {case["case_id"]: rank_keyword(snapshot, case, by_id, question_text(case, query_format, aliases))
+               for case in cases}
+    # Under the alias format: how many alias terms each case gained (0 = searched exactly like question-only-v1), and
+    # how many new words the app's keyword tokenizer actually kept (it drops some, such as "I/O" or "C").
+    expanded = None
+    if aliases is not None:
+        expanded = {}
+        for case in cases:
+            text, added = note_aliases.expand(case["text"], aliases)
+            new_words = set(keywords(text)) - set(keywords(case["text"]))
+            expanded[case["case_id"]] = (len(added), len(new_words))
     by_threshold = []
     for threshold in thresholds:
         rows = []
         for case in cases:
             gold = {(g["note_id"], g["section"], g["text_sha256"]) for g in case["gold"]}
-            semantic_scored = rank_semantic(vectors[vector_key(query_input(case))], passages, vectors, threshold)
+            semantic_scored = rank_semantic(vectors[vector_key(queries[case["case_id"]])], passages, vectors, threshold)
             semantic = [passage for passage, _ in semantic_scored]
             hybrid = rrf(keyword[case["case_id"]], semantic)
-            row: dict[str, Any] = {"case_id": case["case_id"], "type": case["type"], "split": case["split"]}
+            row: dict[str, Any] = {"case_id": case["case_id"], "type": case["type"], "split": case["split"],
+                                   "review_status": case["review_status"]}
+            if expanded is not None:
+                row["alias_terms_added"], row["keyword_words_added"] = expanded[case["case_id"]]
             for line, ranked in (("keyword", keyword[case["case_id"]]), ("semantic", semantic), ("hybrid", hybrid)):
                 top = ranked[:K]
                 row[line] = {
@@ -767,7 +844,7 @@ def evaluate(snapshot: dict[str, Any], cases: list[dict[str, Any]], vectors: dic
         }
         by_threshold.append({"threshold": threshold, "metrics": by_split, "cases": rows})
 
-    identity = run_identity(snapshot, cases)
+    identity = run_identity(snapshot, cases, query_format=query_format, aliases=aliases)
     identity.update({
         "keyword_retriever_version": KEYWORD_VERSION,
         "max_chunk_chars": MAX_CHUNK_CHARS,
@@ -783,6 +860,11 @@ def evaluate(snapshot: dict[str, Any], cases: list[dict[str, Any]], vectors: dic
         "verdict": "NOT_JUDGED",
         "model_calls": 0,
         "identity": identity,
+        # The gate counts only human-approved check cases (tech review 2.2); show what each split holds.
+        "review_status_by_split": {
+            split: dict(sorted(Counter(c["review_status"] for c in cases if c["split"] == split).items()))
+            for split in SPLITS
+        },
         "results": by_threshold,
     }
 
@@ -798,6 +880,16 @@ def _load_inputs(args) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if errors:
         raise _ValidationFailed(errors)
     return snapshot, [case for _, case in numbered]
+
+
+def _load_alias_file(path: Path | None) -> dict[str, Any] | None:
+    if path is None:
+        return None
+    aliases = note_aliases.load_aliases(path)
+    # Pairs extracted from real notes are curated material: they stay outside any git work tree.
+    if aliases["provenance"] == "curated" and _inside_git(path):
+        raise DatasetError("aliases: curated_inside_git")
+    return aliases
 
 
 class _ValidationFailed(Exception):
@@ -822,6 +914,10 @@ def main(argv: list[str] | None = None, *, client_factory: Callable[[str | None]
         sub.add_argument("--cases", type=Path, required=True)
         if name in ("embed", "run"):
             sub.add_argument("--store", type=Path, required=True, help="private vector cache directory")
+            sub.add_argument("--query-format", choices=QUERY_FORMATS, default=QUERY_FORMAT,
+                             help="how a case becomes the query text (part of the identity)")
+            sub.add_argument("--aliases", type=Path,
+                             help=f"reviewed alias file; required with --query-format {ALIAS_QUERY_FORMAT}")
         if name == "embed":
             sub.add_argument("--dry-run", action="store_true", help="print the plan; no AWS call")
             sub.add_argument("--approval", type=Path)
@@ -840,22 +936,35 @@ def main(argv: list[str] | None = None, *, client_factory: Callable[[str | None]
             print(f"OK: {len(cases)} cases; format only, not a quality judgement")
             return 0
         store = private_path(args.store)
+        aliases = _load_alias_file(args.aliases)
+        # Pairs come from the notes they are used with: real notes give curated pairs. The file's own label is not
+        # trusted to keep real note text out of a work tree.
+        if aliases is not None and snapshot["provenance"] == "curated" and aliases["provenance"] != "curated":
+            raise DatasetError("aliases: provenance_mismatch")
+        _check_aliases(args.query_format, aliases)
         if args.command == "embed":
             if args.dry_run:
-                planned = plan(snapshot, cases, store)
-                print(json.dumps({key: planned[key] for key in
-                                  ("identity_sha256", "inputs", "cached", "calls", "reserved_tokens",
-                                   "reserved_cost_usd")}, ensure_ascii=False))
+                planned = plan(snapshot, cases, store, query_format=args.query_format, aliases=aliases)
+                shown = {key: planned[key] for key in
+                         ("identity_sha256", "inputs", "cached", "calls", "reserved_tokens", "reserved_cost_usd")}
+                # The approver signs the hash; show which query format it stands for.
+                shown["query_format"] = planned["identity"]["embedding"]["query_format"]
+                if aliases is not None:
+                    shown["aliases"] = planned["identity"]["aliases"]
+                    shown["cases_expanded"] = sum(bool(note_aliases.expand(c["text"], aliases)[1]) for c in cases)
+                print(json.dumps(shown, ensure_ascii=False))
                 print(f"caps: max_calls<={MAX_CALLS}, max_cost_usd<={MAX_COST_USD}; no AWS call made")
                 return 0
             approval = load_approval(args.approval)
             store.mkdir(parents=True, exist_ok=True)
-            log = embed(snapshot, cases, store, approval, args.run_id, client_factory(args.profile))
+            log = embed(snapshot, cases, store, approval, args.run_id, client_factory(args.profile),
+                        query_format=args.query_format, aliases=aliases)
             print(f"{log['status'].upper()}: calls={log['calls']} input_tokens={log['input_tokens']} "
                   f"cost_estimate_usd={log['cost_estimate_usd']} error={log['error']}")
             return 0 if log["status"] == "completed" else 1
         output = private_path(args.output)
-        result = evaluate(snapshot, cases, load_vectors(store), args.threshold or [None])
+        result = evaluate(snapshot, cases, load_vectors(store), args.threshold or [None],
+                          query_format=args.query_format, aliases=aliases)
         with output.open("x", encoding="utf-8") as stream:
             json.dump(result, stream, ensure_ascii=False, allow_nan=False, indent=2)
     except _ValidationFailed as failed:

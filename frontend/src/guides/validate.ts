@@ -2,6 +2,7 @@
 // 브라우저와 Node(scripts/check-guides.ts) 양쪽에서 쓰도록 순수 함수로만 만든다.
 import {
   GUIDE_ARROW_STYLES,
+  GUIDE_BLOCK_KINDS,
   GUIDE_ICONS,
   GUIDE_SCHEMA_VERSION,
   GUIDE_SEQUENCE_PLACEMENTS,
@@ -43,7 +44,15 @@ const KEYS = {
   map: ['view', 'nodes', 'view_mobile', 'nodes_mobile'],
   node: ['id', 'x', 'y', 'icon', 'label', 'sub'],
   figureNode: ['id', 'x', 'y', 'icon', 'label', 'sub', 'off'],
-  step: ['short', 'kind', 'title', 'body', 'changed', 'active', 'arrows', 'notes', 'roles', 'aside', 'figure'],
+  step: ['short', 'kind', 'title', 'body', 'blocks', 'changed', 'active', 'arrows', 'notes', 'roles', 'aside', 'figure'],
+  block: {
+    situation: ['kind', 'scene', 'items'],
+    lead: ['kind', 'text'],
+    body: ['kind', 'paragraphs'],
+    term: ['kind', 'title', 'body'],
+    check: ['kind', 'title', 'body', 'checked_on'],
+    figure: ['kind'],
+  },
   arrow: ['from', 'to', 'label', 'local', 'style', 'shift'],
   review: ['reviewer', 'reviewed_on', 'sources', 'record_url'],
   sequence: ['placement', 'actors', 'tags', 'legend', 'note', 'rows', 'appendix'],
@@ -163,6 +172,98 @@ function checkFigures(c: Collector, v: unknown): Set<string> {
     })
   }
   return names
+}
+
+// 굵게(**)와 밑줄(__) 표시가 짝을 이루는지. 짝이 안 맞으면 표시 글자가 화면에 그대로 나온다.
+// 굵게와 밑줄을 겹치면(**개념 __정의__**) 안쪽 표시가 글자 그대로 나오므로 겹쳐 쓰지 않는다.
+function checkMarks(c: Collector, t: unknown, path: string) {
+  if (typeof t !== 'string') return
+  for (const m of ['**', '__']) {
+    if (t.split(m).length % 2 === 0) c.add(path, `${m} 표시의 짝이 맞지 않아요.`)
+  }
+  if (/\*{3,}|_{3,}/.test(t)) c.add(path, '* 나 _ 를 세 개 이상 잇달아 쓸 수 없어요. 굵게는 **, 밑줄은 __ 로 써요.')
+  for (const [outer, inner] of [['**', '__'], ['__', '**']]) {
+    if (t.split(outer).some((part, i) => i % 2 === 1 && part.includes(inner))) c.add(path, '굵게(**)와 밑줄(__) 표시를 겹쳐 쓸 수 없어요.')
+  }
+}
+
+// 제목처럼 표시를 그리지 않는 글에 ** 나 __ 가 들어가면 글자 그대로 나온다.
+// 목록 표시(「#. 」「#- 」「· 」)는 body 덩어리에서만 목록으로 그린다. 다른 글에 쓰면 표시가 글자 그대로 나온다.
+const LIST_MARK = /^(#\. |#- |· )/
+function checkNoListMark(c: Collector, t: unknown, path: string) {
+  if (typeof t === 'string' && LIST_MARK.test(t)) c.add(path, '목록 표시(#. · #- · ·)는 body 덩어리 문단에서만 쓸 수 있어요.')
+}
+
+function checkNoMarks(c: Collector, t: unknown, path: string) {
+  if (typeof t === 'string' && (t.includes('**') || t.includes('__'))) c.add(path, '이 글에는 굵게(**)·밑줄(__) 표시를 쓸 수 없어요.')
+}
+
+// 덩어리 형식의 단계 글(MEG-328). 돌려주는 값: figure 덩어리 수.
+function checkBlocks(c: Collector, v: unknown, p: string): number {
+  let figures = 0
+  if (!Array.isArray(v) || v.length === 0) {
+    c.add(p, '덩어리가 하나 이상 있는 목록이어야 해요.')
+    return figures
+  }
+  let bodies = 0
+  v.forEach((b, i) => {
+    const q = `${p}[${i}]`
+    if (!isObj(b)) return c.add(q, '덩어리 객체여야 해요.')
+    if (!oneOf(GUIDE_BLOCK_KINDS, b.kind)) {
+      return c.add(`${q}.kind`, `${show(b.kind)}는 쓸 수 있는 덩어리가 아니에요. 쓸 수 있는 것: ${GUIDE_BLOCK_KINDS.join(', ')}`)
+    }
+    c.keys(b, KEYS.block[b.kind], q)
+    switch (b.kind) {
+      case 'situation':
+        // 「이번 상황」에는 처음 상태와 일어난 일을 한 줄 이상 적는다.
+        c.textList(b.items, `${q}.items`)
+        if (Array.isArray(b.items)) {
+          ;(b.items as unknown[]).forEach((t, j) => {
+            checkMarks(c, t, `${q}.items[${j}]`)
+            checkNoListMark(c, t, `${q}.items[${j}]`)
+          })
+        }
+        if (b.scene !== undefined && !isText(b.scene)) c.add(`${q}.scene`, '비어 있지 않은 글이어야 해요.')
+        checkNoMarks(c, b.scene, `${q}.scene`)
+        break
+      case 'lead':
+        c.text(b, 'text', `${q}.`)
+        checkMarks(c, b.text, `${q}.text`)
+        checkNoListMark(c, b.text, `${q}.text`)
+        // 안내 문단은 「알아 둘 개념」 제목 위에 온다.
+        if (bodies > 0) c.add(q, 'lead 덩어리는 첫 body 덩어리보다 앞에 둬야 해요.')
+        break
+      case 'body':
+        bodies += 1
+        c.textList(b.paragraphs, `${q}.paragraphs`)
+        if (Array.isArray(b.paragraphs)) {
+          const paras: unknown[] = b.paragraphs
+          paras.forEach((t, j) => {
+            checkMarks(c, t, `${q}.paragraphs[${j}]`)
+            if (typeof t === 'string' && ['#.', '#-', '·'].includes(t.trim())) c.add(`${q}.paragraphs[${j}]`, '목록 표시 뒤에 글이 있어야 해요.')
+            if (typeof t === 'string' && t.startsWith('#- ') && !(j > 0 && /^#[.-] /.test(String(paras[j - 1])))) {
+              c.add(`${q}.paragraphs[${j}]`, '「#- 」 하위 목록은 번호 목록(「#. 」) 바로 뒤에만 쓸 수 있어요.')
+            }
+          })
+        }
+        break
+      case 'term':
+      case 'check':
+        c.text(b, 'title', `${q}.`)
+        checkNoMarks(c, b.title, `${q}.title`)
+        c.text(b, 'body', `${q}.`)
+        checkMarks(c, b.body, `${q}.body`)
+        checkNoListMark(c, b.body, `${q}.body`)
+        if (b.kind === 'check' && !isCalendarDate(b.checked_on)) c.add(`${q}.checked_on`, '확인한 날짜를 달력에 있는 YYYY-MM-DD로 적어야 해요.')
+        break
+      case 'figure':
+        figures += 1
+        break
+    }
+  })
+  // 「알아 둘 개념」 본문이 없는 단계는 상황만 있고 설명이 없다.
+  if (bodies === 0) c.add(p, '「알아 둘 개념」 본문(body 덩어리)이 하나 이상 있어야 해요.')
+  return figures
 }
 
 function checkReview(c: Collector, v: unknown, draft: boolean) {
@@ -306,7 +407,16 @@ export function validateGuide(data: unknown, options: ValidateGuideOptions = {})
     c.text(s, 'short', `${p}.`)
     c.text(s, 'title', `${p}.`)
     if (!oneOf(GUIDE_STEP_KINDS, s.kind)) c.add(`${p}.kind`, `${GUIDE_STEP_KINDS.join(', ')} 가운데 하나여야 해요.`)
-    c.textList(s.body, `${p}.body`)
+    // 단계 글은 body(예전 형식)와 blocks(덩어리 형식) 가운데 하나만 쓴다(MEG-328).
+    let figureBlocks = 0
+    if (s.blocks !== undefined) {
+      if (s.body !== undefined) c.add(`${p}.body`, 'blocks를 쓰는 단계는 body를 쓰지 않아요. 문단은 body 덩어리에 넣어 주세요.')
+      if (s.aside !== undefined) c.add(`${p}.aside`, 'blocks를 쓰는 단계는 aside 대신 term 덩어리를 써요.')
+      figureBlocks = checkBlocks(c, s.blocks, `${p}.blocks`)
+      if (figureBlocks > 1) c.add(`${p}.blocks`, 'figure 덩어리는 한 단계에 하나만 둘 수 있어요.')
+      if (figureBlocks > 0 && s.figure === undefined) c.add(`${p}.blocks`, 'figure 덩어리가 있으면 단계에 figure(그림 이름)가 있어야 해요.')
+      if (figureBlocks === 0 && s.figure !== undefined && Array.isArray(s.blocks) && s.blocks.length > 0) c.add(`${p}.figure`, 'blocks를 쓰는 단계는 그림을 그릴 자리(figure 덩어리)를 적어 주세요.')
+    } else c.textList(s.body, `${p}.body`)
     // 모든 단계에 「무엇이 바뀌었나」가 있어야 한다(PRD AC-1).
     c.textList(s.changed, `${p}.changed`)
     if (!Array.isArray(s.active)) c.add(`${p}.active`, '노드 id 목록이어야 해요.')

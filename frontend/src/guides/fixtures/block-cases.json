@@ -1,0 +1,176 @@
+{
+  "base": "valid/sample-blocks.json",
+  "cases": [
+    {
+      "name": "알 수 없는 덩어리",
+      "set": "steps.0.blocks.1",
+      "value": {
+        "kind": "note",
+        "text": "알 수 없는 덩어리"
+      },
+      "paths": [
+        "steps[0].blocks[1].kind"
+      ]
+    },
+    {
+      "name": "빈 이번 상황",
+      "set": "steps.0.blocks.0.items",
+      "value": [],
+      "paths": [
+        "steps[0].blocks[0].items"
+      ]
+    },
+    {
+      "name": "달력에 없는 확인 날짜",
+      "set": "steps.0.blocks.3.checked_on",
+      "value": "2026-12-32",
+      "paths": [
+        "steps[0].blocks[3].checked_on"
+      ]
+    },
+    {
+      "name": "body와 blocks를 함께 씀",
+      "set": "steps.0.body",
+      "value": [
+        "예전 형식 문단"
+      ],
+      "paths": [
+        "steps[0].body"
+      ]
+    },
+    {
+      "name": "blocks와 aside를 함께 씀",
+      "set": "steps.0.aside",
+      "value": {
+        "title": "용어",
+        "body": "설명"
+      },
+      "paths": [
+        "steps[0].aside"
+      ]
+    },
+    {
+      "name": "figure 없이 figure 덩어리",
+      "set": "steps.0.blocks.4",
+      "value": {
+        "kind": "figure"
+      },
+      "paths": [
+        "steps[0].blocks"
+      ]
+    },
+    {
+      "name": "figure가 있는데 figure 덩어리가 없음",
+      "set": "steps.1.blocks.5",
+      "value": {
+        "kind": "body",
+        "paragraphs": [
+          "그림 대신 문단"
+        ]
+      },
+      "paths": [
+        "steps[1].figure"
+      ]
+    },
+    {
+      "name": "figure 덩어리 두 개",
+      "set": "steps.1.blocks.4",
+      "value": {
+        "kind": "figure"
+      },
+      "paths": [
+        "steps[1].blocks"
+      ]
+    },
+    {
+      "name": "짝이 안 맞는 굵게",
+      "set": "steps.0.blocks.2.paragraphs.0",
+      "value": "**열린 표시",
+      "paths": [
+        "steps[0].blocks[2].paragraphs[0]"
+      ]
+    },
+    {
+      "name": "겹친 굵게·밑줄",
+      "set": "steps.0.blocks.2.paragraphs.0",
+      "value": "**번호 __값__**이에요.",
+      "paths": [
+        "steps[0].blocks[2].paragraphs[0]"
+      ]
+    },
+    {
+      "name": "별표 세 개",
+      "set": "steps.0.blocks.2.paragraphs.0",
+      "value": "***번호***",
+      "paths": [
+        "steps[0].blocks[2].paragraphs[0]"
+      ]
+    },
+    {
+      "name": "번호 목록 앞에 없는 하위 목록",
+      "set": "steps.0.blocks.2.paragraphs.0",
+      "value": "#- 하위 항목",
+      "paths": [
+        "steps[0].blocks[2].paragraphs[0]"
+      ]
+    },
+    {
+      "name": "내용 없는 목록 표시",
+      "set": "steps.0.blocks.2.paragraphs.1",
+      "value": "#. ",
+      "paths": [
+        "steps[0].blocks[2].paragraphs[1]"
+      ]
+    },
+    {
+      "name": "body 덩어리가 없음",
+      "set": "steps.2.blocks",
+      "value": [
+        {
+          "kind": "situation",
+          "items": [
+            "서버가 답을 보냈어요."
+          ]
+        }
+      ],
+      "paths": [
+        "steps[2].blocks"
+      ]
+    },
+    {
+      "name": "상자 제목의 굵게 표시",
+      "set": "steps.0.blocks.3.title",
+      "value": "**예시**",
+      "paths": [
+        "steps[0].blocks[3].title"
+      ]
+    },
+    {
+      "name": "상황 줄의 짝 안 맞는 표시",
+      "set": "steps.0.blocks.0.items.0",
+      "value": "__열린 밑줄",
+      "paths": [
+        "steps[0].blocks[0].items[0]"
+      ]
+    },
+    {
+      "name": "상황 줄의 목록 표시",
+      "set": "steps.0.blocks.0.items.0",
+      "value": "· 점 목록",
+      "paths": [
+        "steps[0].blocks[0].items[0]"
+      ]
+    },
+    {
+      "name": "body 뒤의 lead",
+      "set": "steps.0.blocks.3",
+      "value": {
+        "kind": "lead",
+        "text": "뒤에 온 안내"
+      },
+      "paths": [
+        "steps[0].blocks[3]"
+      ]
+    }
+  ]
+}

@@ -6,11 +6,13 @@
 import logging
 import time
 
+from fastapi import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.errors import ApiError, build_error_response, internal_error_response, new_request_id
+from app.errors import ApiError, build_error_response, handle_api_error, internal_error_response, new_request_id
 from app.session import apply_session_cookies
 
 logger = logging.getLogger("app.access")
@@ -80,3 +82,55 @@ class CommonMiddleware(BaseHTTPMiddleware):
             getattr(state, "error_stage", None) or "-",
             (time.perf_counter() - started) * 1000,
         )
+
+
+# 요청 본문 전체의 상한(MEG-339). 사전 이미지 4 MiB(images.py)와 multipart 머리를 담는다. 운영 nginx 설정과 같은 값이다.
+# Vercel은 4.5MB에서 먼저 막지만 로드밸런서는 막지 않는다.
+MAX_REQUEST_BYTES = 5 * 1024 * 1024
+
+
+class BodyLimitMiddleware:
+    """본문이 상한을 넘으면 413 payload_too_large로 끝낸다.
+
+    길이를 알면(Content-Length) 앱에 넘기지 않고 거부한다. 길이를 모르면(chunked) 앱이 읽는 만큼 세다가 넘는 순간 413을
+    던진다. 모아 두지 않으므로 메모리를 더 쓰지 않고, 앱이 읽지 않는 본문은 기다리지 않는다.
+    던지는 예외가 ApiError가 아니라 HTTPException인 것은, FastAPI가 본문을 읽다 난 다른 예외를 400으로 바꾸기 때문이다.
+
+    Connection: close는 붙이지 않는다. 붙이면 uvicorn이 소켓을 바로 닫아, 아직 보내는 중인 쪽이 413 대신 연결 끊김을
+    받는다. 붙이지 않으면 uvicorn이 남은 본문을 쌓지 않고 버린다.
+    CommonMiddleware 안쪽에 두어 413에도 요청 id·Cache-Control·접근 로그가 붙는다.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int = MAX_REQUEST_BYTES) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    def _declared_too_large(self, scope: Scope) -> bool:
+        length = Request(scope).headers.get("content-length", "")
+        if not (length.isascii() and length.isdigit()):
+            return False
+        # int()는 자릿수가 아주 많으면 오류를 낸다. 앞의 0을 떼고 자릿수부터 본다.
+        digits = length.lstrip("0") or "0"
+        return len(digits) > len(str(self.max_bytes)) or int(digits) > self.max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        if self._declared_too_large(scope):
+            response = await handle_api_error(Request(scope), ApiError("payload_too_large", stage="validate"))
+            await response(scope, receive, send)
+            return
+
+        size = 0
+
+        async def counted() -> Message:
+            nonlocal size
+            message = await receive()
+            if message["type"] == "http.request":
+                size += len(message.get("body", b""))
+                if size > self.max_bytes:
+                    raise HTTPException(413)
+            return message
+
+        await self.app(scope, counted, send)

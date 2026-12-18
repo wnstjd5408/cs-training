@@ -7,7 +7,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.config import allowed_origins
+from app.ai_ledger import AiBudget
+from app.bedrock import BedrockSettings
+from app.config import allowed_origins, check_required_settings, deployed_outside_vercel
 from app.errors import (
     ApiError,
     handle_api_error,
@@ -15,7 +17,7 @@ from app.errors import (
     handle_validation_error,
     internal_error_response,
 )
-from app.middleware import CommonMiddleware
+from app.middleware import BodyLimitMiddleware, CommonMiddleware
 from app.supabase import SupabaseConfigError, SupabaseUnavailable
 
 
@@ -42,7 +44,12 @@ async def _handle_supabase_config_error(request: Request, exc: SupabaseConfigErr
 
 def install_common_layer(app: FastAPI) -> None:
     _configure_logging()
-    # 설정 오류는 여기서 터져 잘못된 허용 출처로 뜨지 않게 한다.
+    # 설정 오류는 여기서 터져 잘못된 환경·허용 출처로 뜨지 않게 한다.
+    check_required_settings()
+    if deployed_outside_vercel():
+        # 값이 있어도 쓸 수 없으면 AI 요청마다 500이 난다. 오류에는 변수 이름만 나온다(AiConfigError).
+        AiBudget.from_env()
+        BedrockSettings.from_env()
     app.state.allowed_origins = allowed_origins()
     app.add_exception_handler(ApiError, handle_api_error)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
@@ -50,6 +57,8 @@ def install_common_layer(app: FastAPI) -> None:
     app.add_exception_handler(SupabaseUnavailable, _handle_supabase_unavailable)
     app.add_exception_handler(SupabaseConfigError, _handle_supabase_config_error)
 
+    # 나중에 더한 미들웨어가 바깥이다. 본문 상한은 공통 미들웨어 안쪽에 둔다.
+    app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(CommonMiddleware)
     # 허용 출처만 쿠키를 실어 부를 수 있다. 가장 바깥에 둬서 거부 응답에도 CORS 헤더가 붙는다.
     # CORS preflight(OPTIONS) 응답은 이 미들웨어가 직접 내므로 X-Request-Id·Cache-Control과 1.4 오류 형식이

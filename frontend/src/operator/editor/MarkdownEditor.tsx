@@ -8,21 +8,21 @@ import { useWideLayout } from '../../components/useWideLayout.ts'
 import { codeLanguage } from '../../notes/codeLanguage.ts'
 import { Preview } from './EditorPreview.tsx'
 import type { LiveEditorHandle, LivePicker, PickerKey } from './LiveEditor.tsx'
-import { CODE_LANGUAGES, COMMANDS, fenceAround, isMermaidFence, runCommand } from './textCommands.ts'
-import type { CommandId, TextState } from './textCommands.ts'
+import { CODE_LANGUAGES, fenceAround, isMermaidFence, runCommand } from './textCommands.ts'
+import type { TextState } from './textCommands.ts'
 import styles from './MarkdownEditor.module.css'
 
 // 화면 문구. 캔버스 Version 148 승인본(2026-12-01). 바꿀 때는 이 한 곳만 고친다.
 // 컴포넌트 파일이라 내보내지 않는다(oxlint only-export-components).
 const EDITOR_MESSAGES = {
-  toolbar: '서식',
   tooLong: (max: number) => `최대 ${max.toLocaleString('ko-KR')}자를 넘어서 이 서식을 넣지 못했어요.`,
   learnerView: '학습자 화면으로 보기',
   learnerTitle: '학습자 화면',
   learnerNote: '학습자 노트 화면과 같은 모양이에요. 용어 링크는 저장한 뒤에 보여요.',
   learnerCompact: '학습자 용어 시트와 같은 간결한 모양이에요.',
-  hintWide: '줄 처음에 ## · - · 1. · [] · > 를 치면 바로 서식이 돼요. Tab은 들여쓰기예요. Esc를 누른 뒤 Tab을 누르면 편집기에서 나가요.',
-  hintNarrow: '줄 처음에 ## · - · [] 를 치면 바로 서식이 돼요. 서식 버튼은 옆으로 넘겨 더 볼 수 있어요.',
+  // 서식 버튼 줄은 없앴다(MEG-322, 2026-12-02 캔버스 Version 174 승인). 서식은 기호·/ 메뉴·단축키·고른 글자 서식 메뉴로 넣는다.
+  hintWide: '줄 처음에 ## · - · 1. · [] · > 를 치거나 「/」를 눌러 서식을 골라요. 글자를 고르면 서식 메뉴가 떠요. Tab은 들여쓰기예요. Esc를 누른 뒤 Tab을 누르면 편집기에서 나가요.',
+  hintNarrow: '줄 처음에 ## · - · [] 를 치거나 「/」를 눌러 서식을 골라요. 글자를 고르면 서식 메뉴가 떠요.',
   loading: '편집기를 불러오고 있어요.',
   loadFailed: '편집기를 불러오지 못했어요. 저장된 본문은 그대로예요.',
   loadFailedHelp: '다시 시도해도 안 되면 페이지를 새로고침해 주세요.',
@@ -34,9 +34,9 @@ const EDITOR_MESSAGES = {
   languageNowOther: '지금 언어(목록 밖)',
   languageHintKeys: '위·아래로 고르고 Enter로 넣어요. Esc를 누르면 아무것도 넣지 않고 닫혀요.',
   languageHintKeysChange: '위·아래로 고르고 Enter로 바꿔요. Esc를 누르면 바꾸지 않고 닫혀요.',
-  languageHintTouch: '항목을 누르면 넣어요. 「코드 블록」을 다시 누르거나 목록 밖을 누르면 아무것도 넣지 않고 닫혀요.',
+  languageHintTouch: '항목을 누르면 넣어요. 칩을 다시 누르거나 목록 밖을 누르면 아무것도 넣지 않고 닫혀요.',
   languageHintTouchSlash: '항목을 누르면 넣어요. 목록 밖을 누르면 아무것도 넣지 않고 닫혀요.',
-  languageHintTouchChange: '항목을 누르면 이 블록의 언어가 바뀌어요. 「코드 블록」을 다시 누르거나 목록 밖을 누르면 바꾸지 않고 닫혀요.',
+  languageHintTouchChange: '항목을 누르면 이 블록의 언어가 바뀌어요. 칩을 다시 누르거나 목록 밖을 누르면 바꾸지 않고 닫혀요.',
   languageStatus: (label: string, index: number, total: number) => `코드 블록 언어, ${label}, ${total}개 중 ${index + 1}번째`,
   languageInserted: (label: string | null) => (label ? `${label} 코드 블록을 넣었어요` : '코드 블록을 넣었어요'),
   languageChanged: (label: string) => `코드 블록 언어를 바꿨어요: ${label}`,
@@ -45,10 +45,10 @@ const EDITOR_MESSAGES = {
 // 코드 블록 언어 목록의 항목. other는 목록 밖 언어(예: go)인 지금 언어다. 고르면 바꾸지 않고 닫는다.
 type LanguageOption = { id: string; label: string; other?: true }
 
-// 언어 목록(MEG-315 기술 검토 8절). button은 「코드 블록」 버튼으로 연 것(포커스가 목록으로 간다),
+// 언어 목록(MEG-315 기술 검토 8절). chip은 코드 블록의 언어 칩으로 연 것(포커스가 목록으로 간다, MEG-322),
 // slash는 / 메뉴에서 「코드 블록」을 고른 것(포커스가 편집 칸에 남는다). change는 커서가 있는 코드 블록의 언어를 바꾸는 경우(D6)다.
 type LanguagePicker = {
-  origin: 'button' | 'slash'
+  origin: 'chip' | 'slash'
   change: boolean
   options: ReadonlyArray<LanguageOption>
   current: number | null
@@ -56,6 +56,8 @@ type LanguagePicker = {
   top: number
   left: number | null
   at: number
+  // 칩으로 연 목록의 코드 블록(여는 줄 시작 위치). 같은 칩을 다시 누르면 닫고, 다른 칩이면 그 블록으로 바꿔 연다.
+  fence?: number
 }
 
 // 언어 목록 상자의 폭(MarkdownEditor.module.css의 .langPop과 같다)
@@ -85,9 +87,6 @@ const NO_IMAGES: NoteReadResponse['images'] = {}
 const loadEditor = () => import('./LiveEditor.tsx')
 const EDITORS = [lazy(loadEditor)]
 
-const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
-// 버튼 안내에 쓰는 단축키(명령 → 키)
-const SHORTCUT_OF: Partial<Record<CommandId, string>> = { bold: 'B', italic: 'I', code: 'E', link: 'K' }
 
 export type MarkdownEditorProps = {
   label: string
@@ -167,12 +166,11 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   // 코드 블록 언어 목록(MEG-315)
   const [picker, setPicker] = useState<LanguagePicker | null>(null)
   const pickerId = `${id}-lang`
-  const codeButton = useRef<HTMLButtonElement>(null)
   const pickerList = useRef<HTMLUListElement>(null)
   // 언어를 넣거나 바꾼 뒤 보조 기술에 알리는 문구
   const [announce, setAnnounce] = useState('')
   const slashPicker = picker?.origin === 'slash' ? picker : null
-  const buttonPickerOpen = picker?.origin === 'button'
+  const chipPickerOpen = picker?.origin === 'chip'
   const optionId = (index: number) => `${pickerId}-option-${index}`
   const slashActive = slashPicker?.active
   const livePicker = useMemo<LivePicker | null>(
@@ -180,10 +178,10 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     [slashActive, pickerId],
   )
 
-  // 버튼으로 연 목록은 포커스를 목록으로 옮긴다(aria-activedescendant로 고른 항목을 알린다).
+  // 칩으로 연 목록은 포커스를 목록으로 옮긴다(aria-activedescendant로 고른 항목을 알린다).
   useEffect(() => {
-    if (buttonPickerOpen) pickerList.current?.focus()
-  }, [buttonPickerOpen])
+    if (chipPickerOpen) pickerList.current?.focus()
+  }, [chipPickerOpen])
 
   // 고른 항목이 보이게 목록을 넘긴다.
   const pickerActive = picker?.active
@@ -204,28 +202,28 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     setPicker({ origin: 'slash', ...pickerFor(editor.current?.read() ?? null), top: coords.bottom - (rect?.top ?? 0) + 4, left: clamped, at })
   }
 
-  // 「코드 블록」 버튼: 언어 목록을 열고 닫는다. 읽기 전용이면 열지 않는다.
-  function toggleCodePicker() {
+  // 코드 블록 언어 칩: 그 블록의 언어 목록을 칩 아래에 연다(MEG-322, 캔버스 F5-1b-v3-lang-*). 커서는 편집기가 그 블록 안으로 옮겨 둔다.
+  // 같은 칩을 다시 누르면 닫는다.
+  function openChipPicker(rect: DOMRect, fence: number) {
     if (readOnly) return
-    // 버튼으로 연 목록을 버튼으로 다시 누르면 닫고 포커스를 버튼에 둔다(포커스를 가진 목록이 사라지므로).
-    if (picker?.origin === 'button') {
+    if (picker?.origin === 'chip' && picker.fence === fence) {
       closePicker(true)
       return
     }
-    const button = codeButton.current
-    if (!button) return
+    const pane = paneRef.current
+    const box = pane?.getBoundingClientRect()
+    const room = pane?.clientWidth ?? 0
     setAnnounce('')
-    // 목록(300px)이 버튼 줄 오른쪽 끝을 넘지 않게 왼쪽 위치를 줄인다. 버튼 줄이 목록보다 좁으면 폭 전체를 쓴다.
-    const room = (button.offsetParent as HTMLElement | null)?.clientWidth ?? 0
-    const left = wide && room >= PICKER_WIDTH ? Math.min(button.offsetLeft, room - PICKER_WIDTH) : null
-    setPicker({ origin: 'button', ...pickerFor(editor.current?.read() ?? null), top: button.offsetTop + button.offsetHeight + 4, left, at: 0 })
+    // 목록(300px)의 오른쪽을 칩 오른쪽에 맞추고, 편집 칸 왼쪽을 넘지 않게 한다. 칸이 목록보다 좁으면 폭 전체를 쓴다.
+    const left = wide && room >= PICKER_WIDTH ? Math.max(0, Math.min(rect.right - (box?.left ?? 0) - PICKER_WIDTH, room - PICKER_WIDTH)) : null
+    setPicker({ origin: 'chip', ...pickerFor(editor.current?.read() ?? null), top: rect.bottom - (box?.top ?? 0) + 4, left, at: 0, fence })
   }
 
-  // 목록을 닫는다. 버튼으로 연 목록을 Esc로 닫으면 포커스를 버튼으로 돌린다.
-  function closePicker(focusButton = false) {
+  // 목록을 닫는다. 칩으로 연 목록을 닫으면 포커스를 편집 칸으로 돌린다.
+  function closePicker(focusEditor = false) {
     const origin = picker?.origin
     setPicker(null)
-    if (focusButton && origin === 'button') codeButton.current?.focus()
+    if (focusEditor && origin === 'chip') editor.current?.focus()
   }
 
   // 언어를 고른다. 지금 언어(또는 목록 밖의 지금 언어)를 고르면 바꾸지 않고 닫는다.
@@ -288,7 +286,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
       : touch
         ? (open.origin === 'slash' ? EDITOR_MESSAGES.languageHintTouchSlash : EDITOR_MESSAGES.languageHintTouch)
         : EDITOR_MESSAGES.languageHintKeys
-    const inButton = open.origin === 'button'
+    const inButton = open.origin === 'chip'
     return (
       <div
         className={styles.langPop}
@@ -367,41 +365,11 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
   return (
     <div className={cx(styles.root, previewMode === 'compact' && styles.compact, className)}>
       {/* 편집 칸은 contenteditable이라 label for를 쓸 수 없다. 이름은 aria-labelledby로 잇고, 누르면 편집 칸으로 간다. */}
-      <span id={labelId} className={styles.label} onClick={() => editor.current?.focus()}>
-        {label}
-      </span>
-      <div className={styles.bar}>
-        <div className={styles.toolbarWrap}>
-          <div role="group" aria-label={EDITOR_MESSAGES.toolbar} className={styles.toolbar}>
-            {COMMANDS.map((command) => {
-              const isCode = command.id === 'codeBlock'
-              return (
-                <button
-                  key={command.id}
-                  ref={isCode ? codeButton : undefined}
-                  type="button"
-                  className={styles.tool}
-                  aria-disabled={readOnly ? 'true' : undefined}
-                  title={SHORTCUT_OF[command.id] ? `${command.label} (${IS_MAC ? 'Cmd' : 'Ctrl'}+${SHORTCUT_OF[command.id]})` : undefined}
-                  aria-keyshortcuts={SHORTCUT_OF[command.id] ? `${IS_MAC ? 'Meta' : 'Control'}+${SHORTCUT_OF[command.id]}` : undefined}
-                  // 「코드 블록」은 언어 목록을 연다(MEG-315).
-                  aria-haspopup={isCode ? 'listbox' : undefined}
-                  aria-expanded={isCode ? buttonPickerOpen : undefined}
-                  aria-controls={isCode && buttonPickerOpen ? `${pickerId}-list` : undefined}
-                  // 버튼을 눌러도 편집 칸의 선택이 풀리지 않게 포커스 이동을 막는다.
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    if (isCode) toggleCodePicker()
-                    else if (!readOnly) editor.current?.run(command.id)
-                  }}
-                >
-                  {command.label}
-                </button>
-              )
-            })}
-          </div>
-          {buttonPickerOpen && picker ? renderPicker(picker) : null}
-        </div>
+      <div className={styles.labelRow}>
+        <span id={labelId} className={styles.label} onClick={() => editor.current?.focus()}>
+          {label}
+        </span>
+        {/* 서식 버튼 줄은 없다(MEG-322). 넓은 화면은 학습자 화면 버튼이 이름 줄 오른쪽, 좁은 화면은 편집 칸 아래에 있다. */}
         {toggle('wide')}
       </div>
       <div className={cx(styles.panes, panelOpen && styles.open)}>
@@ -437,6 +405,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
                 onBlur={() => {
                   if (slashPicker) setPicker(null)
                 }}
+                onCodeChip={openChipPicker}
                 readOnly={readOnly}
                 labelledBy={labelId}
                 describedBy={describedBy}
@@ -445,7 +414,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
               />
             </Suspense>
           </LoadBoundary>
-          {slashPicker ? renderPicker(slashPicker) : null}
+          {picker ? renderPicker(picker) : null}
           <p className={styles.srOnly} aria-live="polite">
             {slashPicker
               ? EDITOR_MESSAGES.languageStatus(slashPicker.options[slashPicker.active].label, slashPicker.active, slashPicker.options.length)

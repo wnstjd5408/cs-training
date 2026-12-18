@@ -199,3 +199,150 @@
   font-weight: 400;
   color: var(--ink-muted);
 }
+
+/* 코드 블록 언어 칩(MEG-322, 캔버스 F5-1b-v3-lang-*). 여는 줄 오른쪽에 붙는다. 누르는 영역은 겉 테두리 밖으로 넓힌다. */
+.cm-lp-host .cm-lp-chip {
+  position: relative;
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 32px;
+  margin: 0 0 0 var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-100);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cm-lp-host .cm-lp-chip::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+
+.cm-lp-host .cm-lp-chip:disabled {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+/* 글자를 고르면 뜨는 서식 메뉴(MEG-322, 캔버스 F5-1b-v3-select-*) */
+.cm-tooltip.cm-lp-selmenu {
+  box-sizing: border-box;
+  min-width: 240px;
+  padding: var(--space-1);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-md);
+  background: var(--surface-200);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+.cm-lp-selmenu .cm-lp-selblk {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cm-lp-selmenu .cm-lp-selhint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.cm-lp-selmenu .cm-lp-sellist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cm-lp-selmenu .cm-lp-selopt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.cm-lp-selmenu .cm-lp-selopt[aria-checked='true'] {
+  background: var(--surface-300);
+  font-weight: 600;
+}
+
+.cm-lp-selmenu .cm-lp-selkey {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}
+
+.cm-lp-selmenu .cm-lp-selnow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: 13px;
+}
+
+.cm-lp-selmenu .cm-lp-selsep {
+  height: 1px;
+  margin: var(--space-1) 0;
+  background: var(--surface-300);
+}
+
+.cm-lp-selmenu .cm-lp-selrow {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.cm-lp-selmenu .cm-lp-selic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.cm-lp-selmenu .cm-lp-selic[aria-pressed='true'] {
+  background: var(--surface-300);
+}
+
+.cm-lp-selmenu .cm-lp-selmono {
+  font-family: var(--font-mono);
+  font-size: 14px;
+}

@@ -22,7 +22,7 @@ Vercel 프로젝트의 **Settings → Environment Variables**에서 환경을 �
 
 | 이름 | Production | Preview의 `staging` 브랜치 | PR Preview |
 |---|---|---|---|
-| `ALLOWED_ORIGINS` | `<production-origin>` | `<staging-origin>` | 필요한 경우 해당 테스트 출처만 명시 |
+| `ALLOWED_ORIGINS` | `<production-origin>` | `<staging-origin>` | 등록하지 않는다([아래 절](#pr-미리보기-배포에서는-로그인하지-않는다-meg-330)) |
 | `VITE_API_MOCK` | 미설정 또는 `false` | 미설정 또는 `false` | 실제 연동 검증은 미설정 또는 `false` |
 | `SUPABASE_URL` | 운영 프로젝트 URL | 스테이징 프로젝트 URL | 필요한 경우 승인된 테스트 프로젝트만 사용 |
 | `SUPABASE_SECRET_KEY` | 운영 프로젝트 Secret Key | 스테이징 프로젝트 Secret Key | 운영 키 사용 금지 |
@@ -40,6 +40,23 @@ Vercel 프로젝트의 **Settings → Environment Variables**에서 환경을 �
 `ALLOWED_ORIGINS`는 `scheme://host[:port]` 목록을 쉼표로 구분한다. 경로·질의 문자열·와일드카드는 허용하지 않는다. 상태 변경 요청의 Origin 검사와 CORS에 사용된다. Production에서 누락하면 서버 시작 자체가 실패한다. Preview에서 누락하면 로컬 개발 출처가 기본값이므로, GET 헬스체크 성공만으로 Preview의 상태 변경 API가 정상이라고 판단하지 않는다. 기준 구현은 [`backend/app/config.py`](../backend/app/config.py)다.
 
 AI 변수는 Vercel OIDC로 Bedrock을 부를 때 쓴다(MEG-118). `AI_AUTH_MODE`·`AWS_ROLE_ARN`은 타입 Config로 Production과 Preview(Git Branch `staging`)에만 등록하고 Preview 공통값은 두지 않는다. 역할 ARN은 비밀값은 아니지만 계정 ID가 들어 있어 저장소·PR·이슈에 적지 않는다. 역할은 `infra/vercel-oidc/`가 만들고, 각 역할은 같은 환경의 Vercel OIDC 토큰만 받는다(`infra/README.md` "Vercel OIDC 역할" 절). 백엔드는 `staging` 밖의 Preview에서 AI를 STS 전에 막는다([ai-credentials.md](ai-credentials.md) "배포 환경 제한" 절). `AWS_BEARER_TOKEN_BEDROCK`은 OIDC가 막혔을 때만 쓰는 대체 경로라 평소에는 등록하지 않는다. `/api/health` 200은 AI 연결 근거가 아니다.
+
+### PR 미리보기 배포에서는 로그인하지 않는다 (MEG-330)
+
+PR 미리보기 주소(`<preview-origin>`)에서는 로그인할 수 없다. 로그인이 필요한 화면은 병합 전에 로컬 가짜 응답 모드로 확인한다(2026-12-09 결정).
+
+- **막히는 이유:** PR 미리보기 주소는 브랜치마다 달라서 `ALLOWED_ORIGINS`에 없다. 서버는 로그인 같은 상태 변경 요청을 `403 origin_not_allowed`로 거부한다. 미리보기 배포는 스테이징 자원을 쓸 수 있으므로 리뷰 전 코드가 그 데이터를 바꾸지 못하게 주소를 넓히지 않는다.
+- **화면 안내:** 이때 로그인 화면은 「이 주소에서는 로그인할 수 없어요」라고 알린다. 비밀번호가 틀렸거나 서버가 잠시 응답하지 않는 경우와 다른 문구다. 다시 시도해도 결과는 같다.
+- **미리보기에서 볼 수 있는 것:** `GET /api/health`와 로그인 없이 열리는 화면. 과목·노트처럼 DB를 읽는 화면은 그 미리보기에 Supabase 변수가 등록된 경우에만 열린다.
+
+로그인이 필요한 화면(운영자 화면 포함)을 병합 전에 확인하는 순서:
+
+1. PR 브랜치를 받은 폴더에서 `frontend/.env.local`에 `VITE_API_MOCK=true`를 둔다. 이 파일은 커밋하지 않는다.
+2. `frontend/`에서 `npm install`, `npm run dev`를 실행하고 `http://localhost:5173/login`을 연다.
+3. 합성 계정으로 로그인한다. 운영자는 `operator@example.test`, 사용자는 `member@example.test`이고 비밀번호는 둘 다 `example-password`다. 실제 계정이 아니며 [`frontend/src/api/mocks/handlers.ts`](../frontend/src/api/mocks/handlers.ts)에 있다.
+4. 화면 안의 링크와 버튼으로만 이동한다. 가짜 로그인 상태는 메모리에만 있어서, 주소를 직접 입력하거나 새로 고치면 로그아웃된다.
+
+가짜 응답 모드에서 본 것은 화면 모양과 흐름의 근거일 뿐이다. 실제 DB·Auth 동작은 `staging`에 병합된 뒤 `<staging-origin>`에서 확인하고, 그 전에는 미검증으로 남긴다.
 
 ### Supabase 운영·스테이징 연결
 
@@ -217,6 +234,79 @@ console.log(r.status, (await r.json()).error.fields.map((f) => f.name))
 - 켠 뒤에는 공개 사전 항목 하나로 위키 대화를 만들고 질문해, 출처가 모두 `source_kind: "wiki"`인지 본다. 이 확인은 모델을 한 번 부르므로 AI 사용 한도를 쓴다.
 
 **검증 상태:** 플래그 동작은 단위 테스트(`backend/tests/test_agent_wiki.py`)로만 확인했다. 실제 Vercel 배포와 실제 DB에서 켜고 끈 기록은 아직 없다.
+
+## CS Agent 노트 의미 검색 플래그 (MEG-306)
+
+CS Agent "AI에게 질문"의 노트 근거 검색을 키워드(`note-keyword-v1`)에서 하이브리드(`note-hybrid-v1`, 키워드 + Aurora 의미 검색)로 바꾸는 환경변수 `CS_AGENT_NOTE_HYBRID_ENABLED`다. **기본은 꺼짐이고, 꺼진 동안은 지금 동작 그대로다.** 화면과 E27~E32 응답 모양은 바뀌지 않는다(CS Agent 근거 확장 PRD v0.4 14·15절, MEG-306 Aurora 아키텍처 설계 v0.3 4.1절).
+
+- **켤지 정하는 곳:** MEG-306. 스테이징은 동기화와 확인 순서를 따라 켜고, 운영은 L1 평가와 G-PR 뒤에 사람이 정한다(PRD 6.3절).
+- **바꾸는 사람:** Vercel 프로젝트의 환경변수를 바꾸고 새 배포를 만들 수 있는 사람.
+- **기준 구현:** [`backend/app/agent_retrieval.py`](../backend/app/agent_retrieval.py)의 `note_hybrid_enabled()`와 `get_retriever`, [`backend/app/agent_hybrid_search.py`](../backend/app/agent_hybrid_search.py).
+
+### 켜기 전 조건
+
+1. 그 환경의 앱 역할에 Aurora Data API·질의 시크릿·서울 Titan 권한이 적용돼 있다([인프라 가이드](../infra/README.md) "NRAG 앱·동기화 권한" 절).
+2. 같은 환경에 `NRAG_CLUSTER_ARN`·`NRAG_SECRET_ARN`·`NRAG_DATABASE`·`NRAG_REGION`이 등록돼 있다. 값은 위 절의 표를 따른다. Preview에는 Git Branch `staging`에만 stg 값을 넣는다.
+3. 그 환경의 Aurora DB에 동기화 작업이 공개 노트 문단을 넣었다. 인덱스가 비어 있으면 모든 질문이 키워드로 대체된다.
+4. `AI_AUTH_MODE`가 `oidc`다(비워 두면 `oidc`). `api_key` 모드에서는 Data API를 부를 수 없어 키워드로 대체된다.
+5. MEG-306에서 사람이 켜기로 정했다.
+
+조건이 빠져도 질문은 실패하지 않는다. 키워드 결과로 답하고 실행 기록에 `note-hybrid-v1:fallback`이 남는다.
+
+### 켜면 바뀌는 것
+
+| 대상 | 꺼짐(기본) | 켜짐 |
+|---|---|---|
+| E29 노트 근거 검색 | 키워드(`note-keyword-v1`) | 질문 원문만 서울 Titan V2로 임베딩해 Aurora에서 가까운 문단 20개를 받고, 키워드 상위 20과 합쳐 상위 5를 고른다(`note-hybrid-v1`). 코사인 유사도 0.35 미만인 의미 후보는 버린다 |
+| 모델에 보내는 문단 원문 | Supabase의 지금 공개 노트 문단 | 같다. Aurora에는 원문이 없다. 의미 후보의 `(note_id, text_hash)`가 지금 문단과 맞지 않으면 버린다 |
+| 의미 검색 실패(3초 초과, 스로틀링, 권한·설정 누락, 빈 인덱스) | 해당 없음 | 키워드 결과로 답한다. 턴은 실패하지 않고 `note-hybrid-v1:fallback`이 기록된다 |
+| 턴 실행 기록 `ai_turns.retrieval_version` | `note-keyword-v1` | `note-hybrid-v1` 또는 `note-hybrid-v1:fallback` |
+| 응답(E27~E32)과 화면 | 변화 없음 | 변화 없음 |
+
+- 위키 플래그 `CS_AGENT_WIKI_ENABLED`가 켜져 있으면 위키 검색이 이긴다. 이 플래그는 무시하고 로그에 `note_hybrid_flag=ignored`를 남긴다(기술 검토 T7).
+- 노출 중단 `CS_AGENT_DISABLED`가 먼저다. 그것이 켜져 있으면 E27·E29가 503이다.
+- PR 미리보기 배포(Preview인데 브랜치가 `staging`이 아님)는 플래그가 켜져 있어도 AWS를 부르지 않고 키워드로 대체한다.
+- 대화 주제와 선택 문맥 원문은 의미 검색 질의에 넣지 않는다. 키워드 검색은 지금처럼 주제를 쓴다.
+- 플래그는 요청마다 본다. 바꾼 값은 새 배포부터 반영된다.
+
+### 값 규칙
+
+- `1`·`true`·`yes`·`on`일 때만 켜짐이다. 대소문자와 앞뒤 공백은 무시한다. 켤 때는 `1`을 쓴다.
+- 비우거나 그 밖의 값(잘못 쓴 값 포함)은 모두 꺼짐이다. 위키 플래그와 같은 규칙이다.
+
+### 켜는 순서
+
+1. 위 "켜기 전 조건"을 확인한다.
+2. Vercel 프로젝트의 **Settings → Environment Variables**에서 `CS_AGENT_NOTE_HYBRID_ENABLED`를 `1`로 등록한다. 비밀값이 아니므로 타입은 Config로 둔다. 화면용 값은 없다.
+3. 환경을 고른다. 운영은 **Production**, 스테이징은 **Preview**의 Git Branch `staging`이다. 스테이징에서 먼저 켜고 확인한다.
+4. 그 환경의 새 배포를 만든다(위 "CS Agent 노출 중단"의 켜는 순서 3번과 같다).
+5. 아래 "적용 확인"을 한다.
+6. 환경, 시각, 배포 ID, 확인 결과를 내부 배포 기록과 MEG-306에 남긴다. 값과 쿠키는 기록하지 않는다.
+
+### 끄는 순서
+
+1. 같은 환경에서 `CS_AGENT_NOTE_HYBRID_ENABLED`를 지우거나 `0`으로 바꾼다. `NRAG_*` 값은 그대로 둬도 된다(플래그가 꺼져 있으면 읽지 않는다).
+2. 켜는 순서의 4~6번을 똑같이 한다. 이번에는 아래 확인에서 꺼짐 결과가 나와야 한다.
+
+### 적용 확인
+
+응답에는 검색 방식이 나오지 않는다. 그래서 질문을 하나 보낸 뒤 서버 쪽 기록으로 확인한다. 이 확인은 생성 모델을 한 번 부르므로 AI 사용 한도를 쓴다.
+
+1. 새 배포가 그 환경의 현재 배포가 됐는지 Vercel에서 확인한다.
+2. 그 환경에 로그인해 공개 노트에서 "AI에게 질문"으로 질문을 하나 보낸다.
+3. Vercel 런타임 로그에서 그 요청의 `stage=retrieve` 줄을 본다.
+
+| 로그 | 뜻 |
+|---|---|
+| `stage=retrieve mode=hybrid … rows=… stale=… below=… semantic=… paragraphs=… ms=…` | 켜짐. 의미 검색이 됐다. `stale`은 지금 노트와 맞지 않아 버린 수, `below`는 기준값 미만이라 버린 수다 |
+| `stage=retrieve mode=hybrid_fallback reason=… step=… code=…` | 켜짐. 의미 검색이 안 돼 키워드로 답했다. `reason`은 `timeout`·`throttled`·`access_denied`·`not_found`·`config_missing`·`blocked_environment`·`empty`·`stale`·`invalid_response`·`error` 중 하나다 |
+| `stage=retrieve notes=… paragraphs=…`(`mode` 없음) | 꺼짐. 키워드 검색이다 |
+
+- 로그에는 개수·시간·오류 코드만 있다. 질문·문단 원문·ARN은 남지 않는다.
+- DB로 볼 때는 `ai_turns.retrieval_version`의 개수만 센다. 원문 열은 읽지 않는다.
+
+**검증 상태:** 플래그와 대체 경로는 단위 테스트(`backend/tests/test_agent_hybrid_search.py`)로만 확인했다. 실제 Data API의 `vector` 캐스팅, Aurora `<=>` 코사인 값이 로컬 측정과 같은지, 도쿄 → 서울 지연은 스테이징에서 확인해야 한다(Aurora 설계 v0.3 9절).
+
 
 ## 프론트 헬스체크 사용법
 

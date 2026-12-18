@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "slug": "web-request-flow",
+    "title": "주소창에 google.com을 입력하면",
+    "term_key": "http"
+  }
+]

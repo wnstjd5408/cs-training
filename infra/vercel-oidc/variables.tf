@@ -44,3 +44,23 @@ variable "bedrock_model_id" {
   type        = string
   default     = "openai.gpt-6-luna"
 }
+
+# MEG-306 노트 의미 검색(nrag.tf). infra/nrag-aurora를 지우기 전에 false로 apply해 권한과 조회를 먼저 걷는다.
+variable "nrag_enabled" {
+  description = "앱 역할에 Aurora Data API·질의 시크릿·Titan 권한을 줄지. true면 infra/nrag-aurora의 클러스터와 시크릿이 있어야 plan이 된다."
+  type        = bool
+  default     = true
+}
+
+# A1: 질문·문단 임베딩과 Aurora는 서울에 둔다. 위 bedrock_region(생성 모델, 도쿄)과 다르다.
+variable "nrag_region" {
+  description = "Aurora 클러스터·시크릿과 Titan 임베딩을 부르는 리전(MEG-306 A1). 백엔드 NRAG_REGION과 같아야 한다."
+  type        = string
+  default     = "ap-northeast-2"
+}
+
+variable "nrag_embedding_model_id" {
+  description = "질문 임베딩 모델 ID. infra/nrag-sync의 같은 변수와 백엔드 코드의 모델 ID와 같아야 한다."
+  type        = string
+  default     = "amazon.titan-embed-text-v2:0"
+}
