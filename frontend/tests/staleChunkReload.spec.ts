@@ -49,6 +49,29 @@ test('저장하지 않은 변경이 있는 화면은 새로고침하지 않는�
   expect(await page.evaluate((key) => sessionStorage.getItem(key), KEY)).toBeNull()
 })
 
+test('onbeforeunload가 문자열을 돌려주는 화면도 새로고침하지 않는다', async ({ page }) => {
+  let loads = 0
+  page.on('load', () => { loads += 1 })
+  await openHome(page)
+  await page.evaluate(() => { window.onbeforeunload = () => '저장하지 않은 변경이 있어요' })
+
+  expect(await failToLoadChunk(page)).toBe(false)
+  await page.waitForTimeout(1000)
+  expect(loads).toBe(1)
+})
+
+test('조각 여러 개가 한꺼번에 실패해도 새로고침은 한 번이고 오류를 내지 않는다', async ({ page }) => {
+  await openHome(page)
+  const reloaded = page.waitForEvent('load')
+  const prevented = await page.evaluate(() => [1, 2, 3].map(() => {
+    const event = new Event('vite:preloadError', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }))
+  await reloaded
+  expect(prevented).toEqual([true, true, true])
+})
+
 test('지난 새로고침이 1분보다 오래됐으면 다시 한 번 새로고침한다', async ({ page }) => {
   await openHome(page)
   await page.evaluate((key) => sessionStorage.setItem(key, String(Date.now() - 61_000)), KEY)

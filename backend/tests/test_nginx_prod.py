@@ -147,7 +147,10 @@ def assert_security_headers(response: httpx.Response) -> None:
 )
 def test_nginx_does_not_start_without_a_safe_access_setting(setup, env):
     pairs = [arg for key, value in env.items() for arg in ("-e", f"{key}={value}")]
-    result = docker("run", "--rm", "--network", setup["network"], "-e",
+    # 잘못 시작해 버리면 60초 뒤 시간 초과가 난다. 그때도 정리되게 이름을 붙여 둔다.
+    name = f"cs-nginx-refused-{uuid.uuid4().hex[:10]}"
+    setup["started"].append(name)
+    result = docker("run", "--rm", "--name", name, "--network", setup["network"], "-e",
                     f"API_UPSTREAM=http://{setup['backend']}:8080", *pairs, setup["image"], timeout=60, check=False)
 
     assert result.returncode != 0

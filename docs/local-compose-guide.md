@@ -70,6 +70,8 @@ http://localhost:8080/login 에서 dev와 같은 합성 계정으로 로그인�
 | `public` | 운영, 로컬 Compose | 비밀번호를 묻지 않는다 |
 | `password` | 스테이징 | 화면과 `/api/*`에 공용 비밀번호를 묻는다(사용자 이름 `cs`). `/health`는 묻지 않는다(ALB 상태 확인) |
 
+- nginx 앞의 상태 확인(ALB, ECS, Compose)은 `/health`를 쓴다. 스테이징에서 `/api/health`는 401이다.
+
 - `password`에는 `SITE_PASSWORD`(16\~128자, 한 줄)와 `SITE_BYPASS_TOKEN`(영문·숫자·`_`·`-` 32\~128자)이 있어야 한다. 둘 다 비밀값이다. AWS에서는 Secrets Manager에서 넣는다(MEG-302 분할안 4번).
 - `X-Staging-Access` 헤더에 우회 값을 보낸 요청은 비밀번호 없이 통과한다. 노트 동기화가 쓴다. 비교는 대소문자를 가린다.
 - 비밀번호는 시작할 때 SHA-512 crypt로 바꿔 컨테이너 안 파일에만 둔다. 우회 값은 비교를 위해 nginx 설정(`conf.d/00-site-access.conf`, 권한 0600)에 평문으로 들어간다. 컨테이너 안에서 `nginx -T`를 실행하거나 ECS Exec로 들어가면 보인다. 비밀번호·우회 값·`Authorization`은 백엔드로 넘기지 않는다.
