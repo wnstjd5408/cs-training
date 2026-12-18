@@ -318,8 +318,8 @@ test.describe('AC-10 가이드를 불러오지 못했을 때', () => {
     await guideLink(page).click()
     const retry = guideArea(page).getByRole('button', { name: `${TITLE} 다시 시도` })
     await expect(retry).toBeVisible()
-    await expect(guideArea(page).getByRole('listitem').getByText('가이드를 불러오지 못했어요.', { exact: true })).toBeVisible()
-    await expect(guideArea(page).getByRole('status')).toHaveText('가이드를 불러오지 못했어요.')
+    await expect(guideArea(page).getByRole('alert')).toContainText('오류: 가이드를 불러오지 못했어요')
+    await expect(guideArea(page).getByRole('alert')).toContainText(TITLE)
     await expect(page).toHaveURL(/\/$/)
     await expect(page.getByRole('heading', { level: 1, name: '과목' })).toBeVisible()
     // 다른 가이드는 그대로 누를 수 있다
@@ -425,6 +425,58 @@ test('AC-10 주소로 바로 들어와 두 번 실패하면 다시 시도가 페
   await expect(stepHeading(page, 0)).toBeVisible()
   expect(await page.evaluate(() => (window as { __beforeReload?: boolean }).__beforeReload)).toBeUndefined()
   await expect(page).toHaveURL(new RegExp(`${GUIDE}$`))
+})
+
+test('불러오는 중에 과목을 바꾸면 다 받아도 가이드로 이동하지 않는다 (흐름 E7)', async ({ page }) => {
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route(GUIDE_FILE, async (route) => { await held; await route.continue() })
+  await page.goto('/')
+  await guideLink(page).click()
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(1)
+  await page.getByRole('group', { name: '과목 선택' }).getByRole('button', { name: '네트워크' }).click()
+  await expect(page).toHaveURL(/subject_id=1/)
+  release()
+  // 받은 뒤에도 목록에 머물고, 항목은 원래 모양으로 돌아온다
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(0)
+  await page.waitForTimeout(300)
+  await expect(page).toHaveURL(/\/\?subject_id=1$/)
+  await expect(guideLink(page)).toBeVisible()
+  await expect(guideArea(page).getByRole('status')).toHaveText('')
+})
+
+test('불러오는 중에 과목을 바꿨다가 처음 과목으로 돌아와도 이동하지 않는다 (흐름 E7)', async ({ page }) => {
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route(GUIDE_FILE, async (route) => { await held; await route.continue() })
+  await page.goto('/')
+  await guideLink(page).click()
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(1)
+  const chips = page.getByRole('group', { name: '과목 선택' })
+  await chips.getByRole('button', { name: '네트워크' }).click()
+  await expect(page).toHaveURL(/subject_id=1/)
+  await chips.getByRole('button', { name: '전체' }).click()
+  await expect(page).toHaveURL(/\/$/)
+  release()
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(0)
+  await page.waitForTimeout(300)
+  await expect(page).toHaveURL(/\/$/)
+})
+
+test('불러오는 중에 과목을 바꾼 뒤 실패하면 오류를 띄우지 않고 원래 모양으로 돌아온다 (흐름 E7)', async ({ page }) => {
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route(GUIDE_FILE, async (route) => { await held; await route.abort() })
+  await page.goto('/')
+  await guideLink(page).click()
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(1)
+  const chip = page.getByRole('group', { name: '과목 선택' }).getByRole('button', { name: '네트워크' })
+  await chip.click()
+  await expect(page).toHaveURL(/subject_id=1/)
+  release()
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(0)
+  await expect(guideArea(page).getByRole('alert')).toHaveCount(0)
+  await expect(guideLink(page)).toBeVisible()
 })
 
 test('AC-10 목록에서 두 번 실패하면 다시 시도가 가이드 주소를 새로 불러와 연다 (MEG-305 대체 경로)', async ({ page }) => {
