@@ -13,6 +13,7 @@ from app.bedrock import (
     AiConfigError,
     BedrockSettings,
     converse_text,
+    is_openai_model,
     make_client,
 )
 
@@ -322,12 +323,62 @@ def test_converse_passes_model_limits_and_reasoning_effort():
         seen.update(kwargs)
         return GOOD_RESPONSE
 
-    settings = BedrockSettings(auth_mode="api_key", model_id="other.model")
+    settings = BedrockSettings(auth_mode="api_key", model_id="global.openai.other-model")
     converse_text(SimpleNamespace(converse=converse), settings, "ping", max_tokens=40, effort="low")
 
-    assert seen["modelId"] == "other.model"
+    assert seen["modelId"] == "global.openai.other-model"
     assert seen["inferenceConfig"] == {"maxTokens": 40}
     assert seen["additionalModelRequestFields"] == {"reasoning": {"effort": "low"}}
+
+
+# --- MEG-313: 모델별 요청 필드와 CS Agent 전용 모델·리전 ---
+
+SOLAR_ARN = "arn:aws:sagemaker:ap-northeast-2:111122223333:endpoint/owner-solar-mini-quant"
+
+
+@pytest.mark.parametrize(
+    ("model", "openai"),
+    [("global.openai.gpt-6-luna", True), ("openai.gpt-6-luna", True), ("jp.openai.x", True),
+     ("arn:aws:bedrock:ap-northeast-1:1:inference-profile/global.openai.gpt-6-luna", True),
+     ("arn:aws:bedrock:ap-northeast-1::foundation-model/openai.gpt-oss-120b-1:0", True),
+     (SOLAR_ARN, False), ("global.anthropic.claude-sonnet-5", False), ("amazon.nova-2-lite-v1:0", False),
+     ("openaix.model", False), ("nopenai.model", False)],
+)
+def test_openai_models_are_recognised_with_any_profile_prefix(model, openai):
+    assert is_openai_model(model) is openai
+
+
+def test_a_marketplace_endpoint_gets_no_reasoning_field_and_rejects_an_effort():
+    seen = {}
+
+    def converse(**kwargs):
+        seen.clear()
+        seen.update(kwargs)
+        return GOOD_RESPONSE
+
+    solar = BedrockSettings(auth_mode="api_key", model_id=SOLAR_ARN)
+    converse_text(SimpleNamespace(converse=converse), solar, "ping", max_tokens=40, effort="none")
+    assert seen["modelId"] == SOLAR_ARN
+    # 키 자체가 없어야 한다(빈 객체도 보내지 않는다).
+    assert "additionalModelRequestFields" not in seen
+    with pytest.raises(AiConfigError):
+        converse_text(SimpleNamespace(converse=converse), solar, "ping", max_tokens=40, effort="low")
+    # 기본 모델(OpenAI)은 지금처럼 추론 필드를 보낸다.
+    converse_text(SimpleNamespace(converse=converse), BedrockSettings(auth_mode="api_key"), "ping", max_tokens=40)
+    assert seen["additionalModelRequestFields"] == {"reasoning": {"effort": "none"}}
+
+
+def test_agent_model_and_region_come_from_their_own_env_and_default_to_none():
+    base = {"AI_AUTH_MODE": "api_key", "AWS_BEARER_TOKEN_BEDROCK": "test-only"}
+    plain = BedrockSettings.from_env(base)
+    assert plain.agent_model_id is None and plain.agent_region is None
+    blank = BedrockSettings.from_env({**base, "BEDROCK_AGENT_MODEL_ID": "  ", "BEDROCK_AGENT_REGION": " "})
+    assert blank.agent_model_id is None and blank.agent_region is None
+    settings = BedrockSettings.from_env(
+        {**base, "BEDROCK_AGENT_MODEL_ID": SOLAR_ARN, "BEDROCK_AGENT_REGION": "ap-northeast-2"}
+    )
+    assert (settings.agent_model_id, settings.agent_region) == (SOLAR_ARN, "ap-northeast-2")
+    assert (settings.model_id, settings.region) == ("global.openai.gpt-6-luna", "ap-northeast-1")
 
 
 # --- 실패 경로 (만료·무효 키 포함) ---

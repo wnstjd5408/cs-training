@@ -29,6 +29,7 @@ Vercel 프로젝트의 **Settings → Environment Variables**에서 환경을 �
 | `AI_AUTH_MODE` | `oidc` | `oidc` | 등록하지 않는다 |
 | `AWS_ROLE_ARN` | 운영 역할(`<owner>-vercel-bedrock-prd`) ARN | Preview 역할(`<owner>-vercel-bedrock-preview`) ARN | 등록하지 않는다 |
 | `BEDROCK_REGION`·`BEDROCK_MODEL_ID` | 미설정(기본값 `ap-northeast-1`, `global.openai.gpt-6-luna`) | 미설정 | 미설정 |
+| `BEDROCK_AGENT_MODEL_ID`·`BEDROCK_AGENT_REGION`·`AI_AGENT_INPUT_USD_PER_MTOK`·`AI_AGENT_OUTPUT_USD_PER_MTOK` | 미설정(CS Agent도 기본 모델·단가, MEG-313은 로컬 eval 전용) | 미설정 | 미설정 |
 | `AWS_BEARER_TOKEN_BEDROCK` | 미설정 | 미설정 | 사용 금지 |
 
 1. Production의 `ALLOWED_ORIGINS`를 설정한다.

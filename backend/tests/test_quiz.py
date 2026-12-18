@@ -663,6 +663,16 @@ def test_a_config_error_is_a_500_before_the_claim_uses_an_attempt(client, fake, 
     assert (store.claim_calls, fake.quiz_sets, bedrock.calls) == (0, [], 0)
 
 
+def test_a_non_openai_default_model_with_the_quiz_effort_is_a_500_before_the_claim(client, fake, store, bedrock, settings):
+    # 퀴즈는 추론 강도 low다. OpenAI가 아닌 모델에는 추론 필드를 보낼 수 없어 선점 전에 막는다(MEG-313).
+    from dataclasses import replace
+
+    settings["value"] = replace(SETTINGS, model_id="arn:aws:sagemaker:ap-northeast-1:111122223333:endpoint/x")
+
+    assert_error(today(client), 500, "internal_error")
+    assert (store.claim_calls, fake.quiz_sets, bedrock.calls) == (0, [], 0)
+
+
 def test_oidc_mode_without_the_request_token_is_a_500_before_the_claim(client, store, settings):
     settings["value"] = BedrockSettings(auth_mode="oidc")
 
