@@ -73,6 +73,9 @@ resource "aws_lb" "main" {
 
   # 수업이 끝나면 지운다(공용 계정 규칙).
   enable_deletion_protection = false
+
+  # 인터넷 게이트웨이 경로가 붙은 뒤에 만든다. 그래프상 서브넷에만 의존해 먼저 만들어질 수 있다.
+  depends_on = [aws_route.public_internet, aws_route_table_association.alb]
 }
 
 resource "aws_lb_listener" "http" {

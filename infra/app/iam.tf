@@ -14,6 +14,9 @@ locals {
   titan_arn       = "arn:aws:bedrock:${var.home_region}::foundation-model/${var.nrag_embedding_model_id}"
 
   deploy_environment = { for e in var.environments : e => "app-deploy-${e}" }
+
+  # 환경별 태스크 정의 패밀리(ecs.tf의 family와 같다). 배포 역할은 자기 패밀리에만 등록하고 그 버전만 서비스에 올린다.
+  task_family_arn = { for e in var.environments : e => "arn:aws:ecs:${var.home_region}:${local.account_id}:task-definition/${local.name}-${e}:*" }
 }
 
 data "aws_caller_identity" "current" {}
@@ -23,9 +26,10 @@ data "aws_iam_openid_connect_provider" "github" {
 }
 
 # ---------------------------------------------------------------------------
-# ECS가 맡는 역할의 신뢰 정책. 다른 계정의 ECS가 이 역할을 쓰지 못하게 계정을 조건으로 건다.
-# 태스크 역할에는 이 계정 ECS 리소스(aws:SourceArn)도 건다. 실행 역할은 계정 조건만 둔다
-# (실행 역할에 SourceArn을 걸었을 때의 동작은 확인하지 않았다. 첫 태스크 시작은 7번 이슈에서 확인한다).
+# ECS가 맡는 역할의 신뢰 정책.
+# 태스크 역할에는 AWS 문서 예시대로 이 계정 ECS 리소스만 맡게 하는 조건(aws:SourceAccount·SourceArn)을 건다.
+# 실행 역할 문서 예시에는 조건이 없다. 조건을 걸었을 때 ECS가 값을 보내는지 확인하지 못해 예시대로 둔다.
+# 다른 계정이 이 역할을 쓰려면 이 계정의 iam:PassRole이 필요하다.
 # ---------------------------------------------------------------------------
 
 locals {
@@ -35,9 +39,6 @@ locals {
       Effect    = "Allow"
       Action    = "sts:AssumeRole"
       Principal = { Service = "ecs-tasks.amazonaws.com" }
-      Condition = {
-        StringEquals = { "aws:SourceAccount" = local.account_id }
-      }
     }]
   })
 
@@ -235,26 +236,41 @@ resource "aws_iam_role_policy" "deploy" {
         ]
         Resource = [for c in local.components : aws_ecr_repository.app["${each.key}-${c}"].arn]
       },
-      # 태스크 정의 등록·조회·목록(되돌리기용)은 리소스를 지정하지 않는다. 서비스 변경과 역할 넘기기가 실제 경계다.
+      # 조회와 목록(되돌리기용)은 리소스를 지정할 수 없다.
       {
-        Sid      = "TaskDefinitions"
+        Sid      = "ReadTaskDefinitions"
         Effect   = "Allow"
-        Action   = ["ecs:RegisterTaskDefinition", "ecs:DescribeTaskDefinition", "ecs:ListTaskDefinitions"]
+        Action   = ["ecs:DescribeTaskDefinition", "ecs:ListTaskDefinitions"]
         Resource = "*"
+      },
+      # 등록은 자기 환경 패밀리에만 한다(서비스 권한 참조의 RegisterTaskDefinition 리소스 task-definition).
+      {
+        Sid      = "RegisterOwnFamily"
+        Effect   = "Allow"
+        Action   = "ecs:RegisterTaskDefinition"
+        Resource = local.task_family_arn[each.key]
       },
       # 기존 태스크 정의를 복사해 등록하면 태그도 함께 넘어간다. 등록할 때 붙는 태그만 허용한다.
       {
         Sid       = "TagOnRegister"
         Effect    = "Allow"
         Action    = "ecs:TagResource"
-        Resource  = "*"
+        Resource  = local.task_family_arn[each.key]
         Condition = { StringEquals = { "ecs:CreateAction" = "RegisterTaskDefinition" } }
       },
       {
-        Sid      = "UpdateOwnService"
+        Sid      = "DescribeOwnService"
         Effect   = "Allow"
-        Action   = ["ecs:UpdateService", "ecs:DescribeServices"]
+        Action   = "ecs:DescribeServices"
         Resource = aws_ecs_service.app[each.key].id
+      },
+      # 자기 서비스에는 자기 패밀리 버전만 올린다. 태스크 수만 바꾸는 요청에는 태스크 정의가 없어 IfExists를 쓴다.
+      {
+        Sid       = "UpdateOwnService"
+        Effect    = "Allow"
+        Action    = "ecs:UpdateService"
+        Resource  = aws_ecs_service.app[each.key].id
+        Condition = { ArnLikeIfExists = { "ecs:task-definition" = local.task_family_arn[each.key] } }
       },
       # 새 태스크 정의에 자기 환경의 실행·태스크 역할만 넣을 수 있다.
       {

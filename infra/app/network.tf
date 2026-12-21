@@ -151,3 +151,20 @@ resource "aws_vpc_security_group_egress_rule" "app_https" {
   from_port         = 443
   to_port           = 443
 }
+
+# DB 서브넷은 VPC 기본(main) 라우팅 테이블을 쓴다. 누가 기본 테이블에 인터넷 경로를 더하면 plan·apply 때 경고한다.
+check "db_subnets_have_no_internet_route" {
+  data "aws_route_table" "main" {
+    vpc_id = data.aws_vpc.main.id
+
+    filter {
+      name   = "association.main"
+      values = ["true"]
+    }
+  }
+
+  assert {
+    condition     = alltrue([for r in data.aws_route_table.main.routes : r.cidr_block != "0.0.0.0/0" && r.gateway_id != aws_internet_gateway.main.id])
+    error_message = "The VPC main route table (used by the DB subnets) must not have an internet route."
+  }
+}

@@ -9,6 +9,12 @@ variable "owner" {
     condition     = can(regex("^[a-z][a-z0-9-]*$", var.owner))
     error_message = "owner는 소문자로 시작하고 소문자·숫자·하이픈만 쓴다."
   }
+
+  # ALB·대상 그룹 이름(<owner>-cs-app, <owner>-cs-<env>)은 32자까지다.
+  validation {
+    condition     = length(var.owner) <= 25
+    error_message = "owner는 25자 이하로 쓴다. ALB 이름이 32자를 넘는다."
+  }
 }
 
 variable "home_region" {
@@ -122,29 +128,47 @@ variable "nrag_embedding_model_id" {
   default     = "amazon.titan-embed-text-v2:0"
 }
 
-# 환경마다 다르고 비밀이 아닌 앱 설정(예산 금액, 이미지 버킷 이름, 기능 플래그). 금액·버킷 이름은 공개하지 않으므로 tfvars로만 넘긴다.
-# 아래 local.fixed_backend_env의 키와 비밀값 이름은 여기서 넣을 수 없다.
+# 환경마다 다르고 비밀이 아닌 백엔드 설정. 금액·버킷 이름은 공개하지 않으므로 tfvars로만 넘긴다.
+# 허용한 이름만 받는다. 여기 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣을 길을 막는다.
+# 비밀값은 앱 시크릿(ecs.tf), 이 폴더가 정하는 값은 local.fixed_backend_env에 있다.
 variable "app_settings" {
   description = "환경별 백엔드 환경변수(비밀 아님). 키는 환경 이름."
   type        = map(map(string))
   default     = {}
 
   validation {
-    condition = alltrue([
-      for env, settings in var.app_settings : alltrue([
-        for k in keys(settings) : can(regex("^[A-Z][A-Z0-9_]*$", k)) && !contains([
-          "APP_ENV", "AI_AUTH_MODE", "ALLOWED_ORIGINS", "BEDROCK_REGION", "BEDROCK_MODEL_ID",
-          "NRAG_REGION", "NRAG_CLUSTER_ARN", "NRAG_SECRET_ARN", "NRAG_DATABASE",
-          "SUPABASE_SECRET_KEY", "AWS_ROLE_ARN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
-          "AWS_SESSION_TOKEN", "VERCEL", "VERCEL_ENV", "SITE_PASSWORD", "SITE_BYPASS_TOKEN",
-        ], k)
-      ])
-    ])
-    error_message = "app_settings에는 대문자 환경변수 이름만 쓴다. 이 폴더가 정하는 값과 비밀값 이름은 넣을 수 없다."
+    condition     = alltrue([for env in keys(var.app_settings) : contains(["stg", "prd"], env)])
+    error_message = "app_settings의 키는 stg·prd다."
   }
 
   validation {
-    condition     = alltrue([for env in keys(var.app_settings) : contains(["stg", "prd"], env)])
-    error_message = "app_settings의 키는 stg·prd다."
+    condition = alltrue([
+      for env, settings in var.app_settings : alltrue([
+        for k in keys(settings) : contains([
+          "SUPABASE_URL", "NOTE_IMAGE_BUCKET", "GLOSSARY_IMAGE_BUCKET",
+          "AI_DAILY_BUDGET_USD", "AI_MONTHLY_BUDGET_USD", "AI_INPUT_USD_PER_MTOK", "AI_OUTPUT_USD_PER_MTOK",
+          "CS_AGENT_DISABLED", "CS_AGENT_WIKI_ENABLED", "CS_AGENT_NOTE_HYBRID_ENABLED",
+        ], k)
+      ])
+    ])
+    error_message = "app_settings에는 허용한 이름만 쓴다(variables.tf 참고). 비밀값은 앱 시크릿에 넣는다."
+  }
+
+  # 앱은 stg·prd에서 아래 값이 없으면 시작하지 않는다(backend/app/config.py REQUIRED_WHEN_DEPLOYED).
+  validation {
+    condition = alltrue([
+      for env in var.environments : alltrue([
+        for k in [
+          "SUPABASE_URL", "NOTE_IMAGE_BUCKET", "GLOSSARY_IMAGE_BUCKET",
+          "AI_DAILY_BUDGET_USD", "AI_MONTHLY_BUDGET_USD", "AI_INPUT_USD_PER_MTOK", "AI_OUTPUT_USD_PER_MTOK",
+        ] : trimspace(lookup(lookup(var.app_settings, env, {}), k, "")) != ""
+      ])
+    ])
+    error_message = "environments의 각 환경에 app_settings 필수 값 7개가 있어야 한다(terraform.tfvars.example 참고)."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for env, settings in var.app_settings : [for v in values(settings) : !startswith(trimspace(v), "<")]]))
+    error_message = "app_settings에 예시의 <...> 값이 남아 있다."
   }
 }

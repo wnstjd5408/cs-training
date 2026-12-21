@@ -1,5 +1,8 @@
 # All providers are mocked. These tests NEVER call AWS or create resources.
 # Run: terraform init -backend=false && terraform test
+#
+# Mocks cannot see resources added outside this configuration (for example a rule added to a security
+# group by hand). The README "앱 기반" section lists the read-only checks to run after apply for those.
 mock_provider "aws" {
   mock_data "aws_vpc" {
     defaults = { id = "vpc-00000000000000000" }
@@ -12,6 +15,9 @@ mock_provider "aws" {
   }
   mock_data "aws_iam_openid_connect_provider" {
     defaults = { arn = "arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com" }
+  }
+  mock_data "aws_route_table" {
+    defaults = { routes = [] }
   }
   mock_resource "aws_acm_certificate" {
     defaults = {
@@ -52,6 +58,26 @@ mock_provider "aws" {
 variables {
   owner       = "test-owner"
   domain_name = "example.click"
+  app_settings = {
+    stg = {
+      SUPABASE_URL           = "https://stg.example.supabase.co"
+      NOTE_IMAGE_BUCKET      = "stg-notes"
+      GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+      AI_DAILY_BUDGET_USD    = "1"
+      AI_MONTHLY_BUDGET_USD  = "10"
+      AI_INPUT_USD_PER_MTOK  = "1"
+      AI_OUTPUT_USD_PER_MTOK = "2"
+    }
+    prd = {
+      SUPABASE_URL           = "https://prd.example.supabase.co"
+      NOTE_IMAGE_BUCKET      = "prd-notes"
+      GLOSSARY_IMAGE_BUCKET  = "prd-glossary"
+      AI_DAILY_BUDGET_USD    = "1"
+      AI_MONTHLY_BUDGET_USD  = "10"
+      AI_INPUT_USD_PER_MTOK  = "1"
+      AI_OUTPUT_USD_PER_MTOK = "2"
+    }
+  }
 }
 
 # AC-2: the app accepts only the nginx port from the ALB; DB subnets get no internet route.
@@ -60,17 +86,21 @@ run "network_boundaries" {
 
   assert {
     condition = (
+      aws_vpc_security_group_ingress_rule.app_from_alb.security_group_id == aws_security_group.app.id &&
       aws_vpc_security_group_ingress_rule.app_from_alb.referenced_security_group_id == aws_security_group.alb.id &&
+      aws_vpc_security_group_ingress_rule.app_from_alb.ip_protocol == "tcp" &&
       aws_vpc_security_group_ingress_rule.app_from_alb.from_port == 8080 &&
       aws_vpc_security_group_ingress_rule.app_from_alb.to_port == 8080 &&
       aws_vpc_security_group_ingress_rule.app_from_alb.cidr_ipv4 == null
     )
-    error_message = "App tasks must accept only the nginx port (8080) and only from the ALB security group."
+    error_message = "App tasks must accept only TCP 8080 (nginx) and only from the ALB security group."
   }
 
   assert {
     condition = (
+      aws_vpc_security_group_egress_rule.alb_to_app.security_group_id == aws_security_group.alb.id &&
       aws_vpc_security_group_egress_rule.alb_to_app.referenced_security_group_id == aws_security_group.app.id &&
+      aws_vpc_security_group_egress_rule.alb_to_app.ip_protocol == "tcp" &&
       aws_vpc_security_group_egress_rule.alb_to_app.from_port == 8080 &&
       aws_vpc_security_group_egress_rule.alb_to_app.to_port == 8080
     )
@@ -79,10 +109,20 @@ run "network_boundaries" {
 
   assert {
     condition = (
+      aws_vpc_security_group_egress_rule.app_https.security_group_id == aws_security_group.app.id &&
+      aws_vpc_security_group_egress_rule.app_https.ip_protocol == "tcp" &&
       aws_vpc_security_group_egress_rule.app_https.from_port == 443 &&
       aws_vpc_security_group_egress_rule.app_https.to_port == 443
     )
-    error_message = "App tasks may only open HTTPS connections."
+    error_message = "App tasks may only open TCP 443 connections."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in [aws_vpc_security_group_ingress_rule.alb_http, aws_vpc_security_group_ingress_rule.alb_https] :
+      r.security_group_id == aws_security_group.alb.id && r.ip_protocol == "tcp" && r.from_port == r.to_port && contains([80, 443], r.from_port)
+    ])
+    error_message = "The ALB accepts only TCP 80 and 443 from the internet."
   }
 
   assert {
@@ -108,8 +148,17 @@ run "network_boundaries" {
   }
 
   assert {
-    condition     = aws_ecs_service.app["stg"].network_configuration[0].assign_public_ip && toset(aws_ecs_service.app["stg"].network_configuration[0].subnets) == toset(aws_subnet.app[*].id)
-    error_message = "Tasks run in the app subnets with a public IP (decision 3)."
+    condition = (
+      aws_ecs_service.app["stg"].network_configuration[0].assign_public_ip &&
+      toset(aws_ecs_service.app["stg"].network_configuration[0].subnets) == toset(aws_subnet.app[*].id) &&
+      toset(aws_ecs_service.app["stg"].network_configuration[0].security_groups) == toset([aws_security_group.app.id])
+    )
+    error_message = "Tasks run in the app subnets with a public IP and only the app security group (decision 3)."
+  }
+
+  assert {
+    condition     = toset(aws_lb.main.subnets) == toset(aws_subnet.alb[*].id) && toset(aws_lb.main.security_groups) == toset([aws_security_group.alb.id]) && !aws_lb.main.internal
+    error_message = "The public ALB lives in the ALB subnets with only the ALB security group."
   }
 }
 
@@ -163,8 +212,11 @@ run "stg_only_by_default" {
   }
 
   assert {
-    condition     = jsondecode(aws_iam_role.deploy["stg"].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:wnstjd5408@73061276/cs-training@1421732974:environment:app-deploy-stg"
-    error_message = "The stg deploy role accepts only tokens from the app-deploy-stg GitHub Environment."
+    condition = jsondecode(aws_iam_role.deploy["stg"].assume_role_policy).Statement[0].Condition.StringEquals == {
+      "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+      "token.actions.githubusercontent.com:sub" = "repo:wnstjd5408@73061276/cs-training@1421732974:environment:app-deploy-stg"
+    } && length(jsondecode(aws_iam_role.deploy["stg"].assume_role_policy).Statement) == 1
+    error_message = "The stg deploy role accepts only STS-audience tokens from the app-deploy-stg GitHub Environment."
   }
 
   assert {
@@ -194,6 +246,22 @@ run "stg_only_by_default" {
   }
 
   assert {
+    condition = [
+      for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.secrets if c.name == "frontend"
+      ][0] == [
+      for k in ["SITE_PASSWORD", "SITE_BYPASS_TOKEN"] : { name = k, valueFrom = "${aws_secretsmanager_secret.app["stg"].arn}:${k}::" }
+    ]
+    error_message = "stg nginx must receive the password and bypass token from its own app secret."
+  }
+
+  assert {
+    condition = [
+      for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.secrets if c.name == "backend"
+    ][0] == [{ name = "SUPABASE_SECRET_KEY", valueFrom = "${aws_secretsmanager_secret.app["stg"].arn}:SUPABASE_SECRET_KEY::" }]
+    error_message = "The backend receives only the Supabase secret key from its own app secret."
+  }
+
+  assert {
     condition = contains([
       for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.environment if c.name == "backend"
     ][0], { name = "AI_AUTH_MODE", value = "task_role" })
@@ -203,6 +271,46 @@ run "stg_only_by_default" {
   assert {
     condition     = !aws_ecs_service.app["stg"].enable_execute_command && aws_ecs_service.app["stg"].desired_count == 0
     error_message = "ECS Exec stays off and the service starts with zero tasks."
+  }
+
+  # Whole-policy checks: no extra statements, wildcard actions or wildcard resources beyond the documented ones.
+  assert {
+    condition = [for s in jsondecode(aws_iam_role_policy.execution["stg"].policy).Statement : s.Sid] == ["EcrToken", "PullOwnImages", "WriteOwnLogs", "ReadOwnAppSecret"] && alltrue([
+      for s in jsondecode(aws_iam_role_policy.execution["stg"].policy).Statement : s.Effect == "Allow" && !can(s.Condition) && (
+        s.Sid == "EcrToken" ? s.Action == "ecr:GetAuthorizationToken" && s.Resource == "*" :
+        s.Sid == "PullOwnImages" ? toset(s.Action) == toset(["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]) && toset(s.Resource) == toset([aws_ecr_repository.app["stg-backend"].arn, aws_ecr_repository.app["stg-frontend"].arn]) :
+        s.Sid == "WriteOwnLogs" ? toset(s.Action) == toset(["logs:CreateLogStream", "logs:PutLogEvents"]) && s.Resource == "${aws_cloudwatch_log_group.app["stg"].arn}:*" :
+        s.Action == "secretsmanager:GetSecretValue" && s.Resource == aws_secretsmanager_secret.app["stg"].arn
+      )
+    ])
+    error_message = "The execution role may only pull its own images, write its own logs and read its own app secret."
+  }
+
+  assert {
+    condition = [for s in jsondecode(aws_iam_role_policy.task["stg"].policy).Statement : s.Sid] == ["InferenceProfile", "RegionalModel", "GlobalModel", "NragDataApiQuery", "NragQuerySecret", "NragTitanEmbedding"] && alltrue([
+      for s in jsondecode(aws_iam_role_policy.task["stg"].policy).Statement : s.Effect == "Allow" && s.Resource != "*" && (
+        s.Sid == "NragDataApiQuery" ? s.Action == "rds-data:ExecuteStatement" && s.Resource == data.aws_rds_cluster.nrag.arn :
+        s.Sid == "NragQuerySecret" ? s.Action == "secretsmanager:GetSecretValue" && s.Resource == data.aws_secretsmanager_secret.nrag_reader["stg"].arn :
+        s.Action == "bedrock:InvokeModel" && can(s.Condition.StringEquals["aws:RequestedRegion"])
+      )
+    ])
+    error_message = "The task role may only call Bedrock (region-bound), query NRAG with its own reader secret, and nothing else."
+  }
+
+  assert {
+    condition = [for s in jsondecode(aws_iam_role_policy.deploy["stg"].policy).Statement : s.Sid] == ["EcrToken", "PushOwnImages", "ReadTaskDefinitions", "RegisterOwnFamily", "TagOnRegister", "DescribeOwnService", "UpdateOwnService", "PassOwnRoles"] && alltrue([
+      for s in jsondecode(aws_iam_role_policy.deploy["stg"].policy).Statement : s.Effect == "Allow" && (
+        s.Sid == "EcrToken" ? s.Action == "ecr:GetAuthorizationToken" && s.Resource == "*" :
+        s.Sid == "ReadTaskDefinitions" ? toset(s.Action) == toset(["ecs:DescribeTaskDefinition", "ecs:ListTaskDefinitions"]) && s.Resource == "*" :
+        s.Sid == "RegisterOwnFamily" ? s.Action == "ecs:RegisterTaskDefinition" && s.Resource == "arn:aws:ecs:ap-northeast-2:000000000000:task-definition/test-owner-cs-app-stg:*" :
+        s.Sid == "TagOnRegister" ? s.Action == "ecs:TagResource" && s.Resource == "arn:aws:ecs:ap-northeast-2:000000000000:task-definition/test-owner-cs-app-stg:*" && s.Condition == { StringEquals = { "ecs:CreateAction" = "RegisterTaskDefinition" } } :
+        s.Sid == "DescribeOwnService" ? s.Action == "ecs:DescribeServices" && s.Resource == aws_ecs_service.app["stg"].id :
+        s.Sid == "UpdateOwnService" ? s.Action == "ecs:UpdateService" && s.Resource == aws_ecs_service.app["stg"].id && s.Condition == { ArnLikeIfExists = { "ecs:task-definition" = "arn:aws:ecs:ap-northeast-2:000000000000:task-definition/test-owner-cs-app-stg:*" } } :
+        s.Sid == "PushOwnImages" ? alltrue([for a in s.Action : startswith(a, "ecr:") && !strcontains(a, "*") && !startswith(a, "ecr:Delete")]) && toset(s.Resource) == toset([aws_ecr_repository.app["stg-backend"].arn, aws_ecr_repository.app["stg-frontend"].arn]) :
+        s.Action == "iam:PassRole" && toset(s.Resource) == toset([aws_iam_role.execution["stg"].arn, aws_iam_role.task["stg"].arn]) && s.Condition == { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
+      )
+    ])
+    error_message = "The stg deploy role may only touch its own repositories, task definition family, service and roles."
   }
 }
 
@@ -236,6 +344,7 @@ run "deploy_roles_are_isolated" {
     condition = (
       aws_ecr_repository.app["stg-backend"].arn != aws_ecr_repository.app["prd-backend"].arn &&
       aws_ecs_service.app["stg"].id != aws_ecs_service.app["prd"].id &&
+      aws_secretsmanager_secret.app["stg"].arn != aws_secretsmanager_secret.app["prd"].arn &&
       data.aws_secretsmanager_secret.nrag_reader["stg"].arn != data.aws_secretsmanager_secret.nrag_reader["prd"].arn
     )
     error_message = "Test setup: mocked per-environment identifiers must differ."
@@ -258,7 +367,20 @@ run "deploy_roles_are_isolated" {
 
   assert {
     condition = alltrue([
-      for e in ["stg", "prd"] : [for s in jsondecode(aws_iam_role_policy.deploy[e].policy).Statement : s.Resource if s.Sid == "UpdateOwnService"][0] == aws_ecs_service.app[e].id
+      for e in ["stg", "prd"] : alltrue([
+        for s in jsondecode(aws_iam_role_policy.deploy[e].policy).Statement :
+        s.Resource == "arn:aws:ecs:ap-northeast-2:000000000000:task-definition/test-owner-cs-app-${e}:*" if contains(["RegisterOwnFamily", "TagOnRegister"], s.Sid)
+      ])
+    ])
+    error_message = "A deploy role may register task definitions only in its own family."
+  }
+
+  assert {
+    condition = alltrue([
+      for e in ["stg", "prd"] : alltrue([
+        for s in jsondecode(aws_iam_role_policy.deploy[e].policy).Statement :
+        s.Resource == aws_ecs_service.app[e].id if contains(["DescribeOwnService", "UpdateOwnService"], s.Sid)
+      ])
     ])
     error_message = "A deploy role may update only its own environment's service."
   }
@@ -275,9 +397,12 @@ run "deploy_roles_are_isolated" {
 
   assert {
     condition = alltrue([
-      for e in ["stg", "prd"] : [for s in jsondecode(aws_iam_role_policy.task[e].policy).Statement : s.Resource if s.Sid == "NragQuerySecret"][0] == data.aws_secretsmanager_secret.nrag_reader[e].arn
+      for e in ["stg", "prd"] : (
+        [for s in jsondecode(aws_iam_role_policy.task[e].policy).Statement : s.Resource if s.Sid == "NragQuerySecret"][0] == data.aws_secretsmanager_secret.nrag_reader[e].arn &&
+        [for s in jsondecode(aws_iam_role_policy.execution[e].policy).Statement : s.Resource if s.Sid == "ReadOwnAppSecret"][0] == aws_secretsmanager_secret.app[e].arn
+      )
     ])
-    error_message = "Each task role reads only its own environment's NRAG reader secret."
+    error_message = "Each environment's roles read only that environment's secrets."
   }
 
   assert {
@@ -311,6 +436,57 @@ run "reject_reserved_app_setting" {
   expect_failures = [var.app_settings]
 }
 
+run "reject_secret_in_app_settings" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL             = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET        = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET    = "stg-glossary"
+        AI_DAILY_BUDGET_USD      = "1"
+        AI_MONTHLY_BUDGET_USD    = "10"
+        AI_INPUT_USD_PER_MTOK    = "1"
+        AI_OUTPUT_USD_PER_MTOK   = "2"
+        AWS_BEARER_TOKEN_BEDROCK = "not-a-real-value"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_missing_required_setting" {
+  command = plan
+
+  variables {
+    app_settings = { stg = { SUPABASE_URL = "https://stg.example.supabase.co" } }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_placeholder_setting" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "<stg Supabase URL>"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
 run "reject_unknown_environment" {
   command = plan
 
@@ -329,4 +505,14 @@ run "reject_url_as_domain" {
   }
 
   expect_failures = [var.domain_name]
+}
+
+run "reject_long_owner" {
+  command = plan
+
+  variables {
+    owner = "abcdefghijklmnopqrstuvwxyz"
+  }
+
+  expect_failures = [var.owner]
 }

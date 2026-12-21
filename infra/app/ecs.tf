@@ -69,6 +69,8 @@ resource "aws_ecr_repository" "app" {
   }
 }
 
+# 배포 한 번에 이미지가 하나씩 쌓인다고 보고 보관 수를 정했다. 빌드가 출처 증명(provenance) 등을 함께 올리면
+# 배포 한 번에 여러 개가 쌓여 되돌릴 수 있는 배포 수가 줄어든다. 배포 워크플로(6번 이슈)에서 확인한다.
 resource "aws_ecr_lifecycle_policy" "app" {
   for_each = local.repos
 
