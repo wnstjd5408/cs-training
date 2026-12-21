@@ -1,8 +1,9 @@
 # All providers are mocked. These tests NEVER call AWS or create resources.
 # Run: terraform init -backend=false && terraform test
 #
-# Mocks cannot see resources added outside this configuration (for example a rule added to a security
-# group by hand). The README "앱 기반" section lists the read-only checks to run after apply for those.
+# These tests check the resources this configuration declares. They do not notice a NEW resource
+# (for example an extra security group rule or route), whether added in this folder or by hand.
+# The README "앱 기반" section lists the read-only checks to run after apply for those.
 mock_provider "aws" {
   mock_data "aws_vpc" {
     defaults = { id = "vpc-00000000000000000" }
@@ -291,7 +292,16 @@ run "stg_only_by_default" {
       for s in jsondecode(aws_iam_role_policy.task["stg"].policy).Statement : s.Effect == "Allow" && s.Resource != "*" && (
         s.Sid == "NragDataApiQuery" ? s.Action == "rds-data:ExecuteStatement" && s.Resource == data.aws_rds_cluster.nrag.arn :
         s.Sid == "NragQuerySecret" ? s.Action == "secretsmanager:GetSecretValue" && s.Resource == data.aws_secretsmanager_secret.nrag_reader["stg"].arn :
-        s.Action == "bedrock:InvokeModel" && can(s.Condition.StringEquals["aws:RequestedRegion"])
+        s.Sid == "InferenceProfile" ? s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:ap-northeast-1:000000000000:inference-profile/global.openai.gpt-6-luna" && s.Condition == { StringEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } :
+        s.Sid == "RegionalModel" ? s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:ap-northeast-1::foundation-model/openai.gpt-6-luna" && s.Condition == { StringEquals = {
+          "aws:RequestedRegion"         = "ap-northeast-1"
+          "bedrock:InferenceProfileArn" = "arn:aws:bedrock:ap-northeast-1:000000000000:inference-profile/global.openai.gpt-6-luna"
+        } } :
+        s.Sid == "GlobalModel" ? s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:::foundation-model/openai.gpt-6-luna" && s.Condition == { StringEquals = {
+          "aws:RequestedRegion"         = "unspecified"
+          "bedrock:InferenceProfileArn" = "arn:aws:bedrock:ap-northeast-1:000000000000:inference-profile/global.openai.gpt-6-luna"
+        } } :
+        s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:ap-northeast-2::foundation-model/amazon.titan-embed-text-v2:0" && s.Condition == { StringEquals = { "aws:RequestedRegion" = "ap-northeast-2" } }
       )
     ])
     error_message = "The task role may only call Bedrock (region-bound), query NRAG with its own reader secret, and nothing else."
