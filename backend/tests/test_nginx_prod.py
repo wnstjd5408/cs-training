@@ -6,6 +6,7 @@ frontend/Dockerfile의 nginx 단계(화면 파일을 뺀 운영 nginx)를 빌드
 
 import base64
 import http.client
+import re
 import shutil
 import subprocess
 import time
@@ -42,7 +43,8 @@ FAKE_BACKEND = r"""server {
 
 
 def docker(*args: str, timeout: float = 120, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=check)
+    return subprocess.run(["docker", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, check=check)
 
 
 def docker_ready() -> bool:
@@ -262,6 +264,74 @@ def test_exact_locations_also_strip_the_access_headers(password, path, credentia
     response = httpx.get(url + path, headers=headers)
 
     assert response.headers["x-seen"].endswith("auth=[] access=[] vercel=[]")
+
+
+# --- MEG-346: 유휴 연결 시간 ---
+
+EDGE_TF = Path(__file__).resolve().parents[2] / "infra" / "app" / "edge.tf"
+NGINX_TIME_UNITS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800, "M": 2592000, "y": 31536000}
+
+
+def alb_idle_seconds() -> int:
+    """infra/app/edge.tf의 ALB idle_timeout 값을 읽는다."""
+    found = re.findall(r"^\s*idle_timeout\s*=\s*(\d+)\s*$", EDGE_TF.read_text(encoding="utf-8"), re.MULTILINE)
+    assert len(found) == 1, "edge.tf에서 ALB idle_timeout을 찾지 못했다"
+    return int(found[0])
+
+
+def nginx_seconds(value: str) -> float:
+    """nginx 시간 값(30, 130s, 1m30s, 10000ms)을 초로 바꾼다. 읽지 못하면 시험이 실패한다."""
+    parts = re.findall(r"(\d+)(ms|[smhdwMy]?)", value)
+    assert parts and "".join(n + u for n, u in parts) == value, f"읽지 못한 시간 값: {value}"
+    return sum(int(n) * NGINX_TIME_UNITS.get(u, 1) for n, u in parts)
+
+
+def keepalive_by_file(dump: str) -> dict[str, list[float]]:
+    """nginx -T 출력에서 파일별로 주석을 뺀 keepalive_timeout 첫 값(초)을 모은다."""
+    found: dict[str, list[float]] = {}
+    current = ""
+    for line in dump.splitlines():
+        marker = re.match(r"# configuration file (.+):$", line)
+        if marker:
+            current = marker.group(1)
+            continue
+        for value in re.findall(r"\bkeepalive_timeout\s+([^\s;]+)", line.split("#", 1)[0]):
+            found.setdefault(current, []).append(nginx_seconds(value))
+    return found
+
+
+def test_idle_connections_outlive_the_load_balancer(public):
+    """실제로 읽힌 설정 전체(include 포함)에서, 기본 nginx.conf 밖의 유휴 연결 시간이 모두 ALB보다 길다."""
+    _, name = public
+    alb = alb_idle_seconds()
+    found = keepalive_by_file(docker("exec", name, "nginx", "-T").stdout)
+    server = docker("exec", name, "cat", "/etc/nginx/conf.d/default.conf").stdout
+    server = server[server.index("server {"):]
+
+    assert len(keepalive_by_file("# configuration file x:\n" + server[: server.index("location")]).get("x", [])) == 1
+    overrides = {path: values for path, values in found.items() if path != "/etc/nginx/nginx.conf"}
+    assert overrides, "server 블록에 keepalive_timeout이 없다"
+    assert all(value > alb for values in overrides.values() for value in values), overrides
+
+
+def test_an_idle_connection_survives_past_the_image_default(public):
+    """기본 이미지 값(65초)을 넘겨 쉬어도 같은 연결로 다음 요청이 간다. 70초 걸린다."""
+    url, _ = public
+    host, port = url.removeprefix("http://").split(":")
+    connection = http.client.HTTPConnection(host, int(port), timeout=10)
+    try:
+        connection.request("GET", "/health")
+        connection.getresponse().read()
+        local = connection.sock.getsockname()
+        time.sleep(70)
+        connection.request("GET", "/health")
+        response = connection.getresponse()
+        response.read()
+
+        assert response.status == 200
+        assert connection.sock.getsockname() == local
+    finally:
+        connection.close()
 
 
 # --- AC-3: 보안 헤더 ---

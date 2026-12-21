@@ -62,6 +62,7 @@ resource "aws_lb" "main" {
   subnets            = aws_subnet.alb[*].id
 
   # 분할안 2절 6번: AI 설명은 최악 약 65초 동안 응답이 없다. 기본 60초면 끊긴다.
+  # nginx keepalive_timeout(frontend/nginx/default.conf.template, 130초)은 이 값보다 길어야 한다(MEG-346).
   idle_timeout = 120
 
   # 분할안 2절 2번: 앱은 X-Forwarded-For의 맨 끝 값(ALB가 덧붙인 사용자 IP)을 읽는다(MEG-339).
