@@ -268,26 +268,50 @@ def test_exact_locations_also_strip_the_access_headers(password, path, credentia
 
 # --- MEG-346: 유휴 연결 시간 ---
 
-ALB_IDLE_SECONDS = 120  # infra/app/edge.tf의 aws_lb.main idle_timeout
+EDGE_TF = Path(__file__).resolve().parents[2] / "infra" / "app" / "edge.tf"
+NGINX_TIME_UNITS = {"ms": 0.001, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800, "M": 2592000, "y": 31536000}
 
 
-def keepalive_seconds(conf: str) -> list[int]:
-    """설정 글에서 주석을 뺀 keepalive_timeout 값(초)을 모두 돌려준다."""
-    text = "\n".join(line.split("#", 1)[0] for line in conf.splitlines())
-    units = {"": 1, "s": 1, "m": 60}
-    return [int(n) * units[u] for n, u in re.findall(r"\bkeepalive_timeout\s+(\d+)(s|m)?\b[^;]*;", text)]
+def alb_idle_seconds() -> int:
+    """infra/app/edge.tf의 ALB idle_timeout 값을 읽는다."""
+    found = re.findall(r"^\s*idle_timeout\s*=\s*(\d+)\s*$", EDGE_TF.read_text(encoding="utf-8"), re.MULTILINE)
+    assert len(found) == 1, "edge.tf에서 ALB idle_timeout을 찾지 못했다"
+    return int(found[0])
+
+
+def nginx_seconds(value: str) -> float:
+    """nginx 시간 값(30, 130s, 1m30s, 10000ms)을 초로 바꾼다. 읽지 못하면 시험이 실패한다."""
+    parts = re.findall(r"(\d+)(ms|[smhdwMy]?)", value)
+    assert parts and "".join(n + u for n, u in parts) == value, f"읽지 못한 시간 값: {value}"
+    return sum(int(n) * NGINX_TIME_UNITS.get(u, 1) for n, u in parts)
+
+
+def keepalive_by_file(dump: str) -> dict[str, list[float]]:
+    """nginx -T 출력에서 파일별로 주석을 뺀 keepalive_timeout 첫 값(초)을 모은다."""
+    found: dict[str, list[float]] = {}
+    current = ""
+    for line in dump.splitlines():
+        marker = re.match(r"# configuration file (.+):$", line)
+        if marker:
+            current = marker.group(1)
+            continue
+        for value in re.findall(r"\bkeepalive_timeout\s+([^\s;]+)", line.split("#", 1)[0]):
+            found.setdefault(current, []).append(nginx_seconds(value))
+    return found
 
 
 def test_idle_connections_outlive_the_load_balancer(public):
-    """서버 블록의 유휴 연결 시간이 ALB보다 길고, 하위 location에서 더 짧게 덮지 않는다."""
+    """실제로 읽힌 설정 전체(include 포함)에서, 기본 nginx.conf 밖의 유휴 연결 시간이 모두 ALB보다 길다."""
     _, name = public
-    conf = docker("exec", name, "cat", "/etc/nginx/conf.d/default.conf").stdout
-    server = conf[conf.index("server {"):]
-    before_locations = server[: server.index("location")]
+    alb = alb_idle_seconds()
+    found = keepalive_by_file(docker("exec", name, "nginx", "-T").stdout)
+    server = docker("exec", name, "cat", "/etc/nginx/conf.d/default.conf").stdout
+    server = server[server.index("server {"):]
 
-    assert len(keepalive_seconds(before_locations)) == 1
-    assert all(value > ALB_IDLE_SECONDS for value in keepalive_seconds(server))
-    assert docker("exec", name, "nginx", "-t").returncode == 0
+    assert len(keepalive_by_file("# configuration file x:\n" + server[: server.index("location")]).get("x", [])) == 1
+    overrides = {path: values for path, values in found.items() if path != "/etc/nginx/nginx.conf"}
+    assert overrides, "server 블록에 keepalive_timeout이 없다"
+    assert all(value > alb for values in overrides.values() for value in values), overrides
 
 
 def test_an_idle_connection_survives_past_the_image_default(public):
