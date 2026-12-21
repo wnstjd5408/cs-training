@@ -6,6 +6,7 @@ frontend/Dockerfile의 nginx 단계(화면 파일을 뺀 운영 nginx)를 빌드
 
 import base64
 import http.client
+import re
 import shutil
 import subprocess
 import time
@@ -42,7 +43,8 @@ FAKE_BACKEND = r"""server {
 
 
 def docker(*args: str, timeout: float = 120, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=check)
+    return subprocess.run(["docker", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          timeout=timeout, check=check)
 
 
 def docker_ready() -> bool:
@@ -262,6 +264,50 @@ def test_exact_locations_also_strip_the_access_headers(password, path, credentia
     response = httpx.get(url + path, headers=headers)
 
     assert response.headers["x-seen"].endswith("auth=[] access=[] vercel=[]")
+
+
+# --- MEG-346: 유휴 연결 시간 ---
+
+ALB_IDLE_SECONDS = 120  # infra/app/edge.tf의 aws_lb.main idle_timeout
+
+
+def keepalive_seconds(conf: str) -> list[int]:
+    """설정 글에서 주석을 뺀 keepalive_timeout 값(초)을 모두 돌려준다."""
+    text = "\n".join(line.split("#", 1)[0] for line in conf.splitlines())
+    units = {"": 1, "s": 1, "m": 60}
+    return [int(n) * units[u] for n, u in re.findall(r"\bkeepalive_timeout\s+(\d+)(s|m)?\b[^;]*;", text)]
+
+
+def test_idle_connections_outlive_the_load_balancer(public):
+    """서버 블록의 유휴 연결 시간이 ALB보다 길고, 하위 location에서 더 짧게 덮지 않는다."""
+    _, name = public
+    conf = docker("exec", name, "cat", "/etc/nginx/conf.d/default.conf").stdout
+    server = conf[conf.index("server {"):]
+    before_locations = server[: server.index("location")]
+
+    assert len(keepalive_seconds(before_locations)) == 1
+    assert all(value > ALB_IDLE_SECONDS for value in keepalive_seconds(server))
+    assert docker("exec", name, "nginx", "-t").returncode == 0
+
+
+def test_an_idle_connection_survives_past_the_image_default(public):
+    """기본 이미지 값(65초)을 넘겨 쉬어도 같은 연결로 다음 요청이 간다. 70초 걸린다."""
+    url, _ = public
+    host, port = url.removeprefix("http://").split(":")
+    connection = http.client.HTTPConnection(host, int(port), timeout=10)
+    try:
+        connection.request("GET", "/health")
+        connection.getresponse().read()
+        local = connection.sock.getsockname()
+        time.sleep(70)
+        connection.request("GET", "/health")
+        response = connection.getresponse()
+        response.read()
+
+        assert response.status == 200
+        assert connection.sock.getsockname() == local
+    finally:
+        connection.close()
 
 
 # --- AC-3: 보안 헤더 ---

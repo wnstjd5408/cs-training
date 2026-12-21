@@ -771,9 +771,8 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    `terraform plan`도 `db_subnets_have_no_internet_route` 검사로 기본 라우팅 테이블의 인터넷 경로를 경고한다.
 7. 배포 역할 ARN을 GitHub Environment에 넣는 일과 첫 배포는 6번 이슈(배포 파이프라인)에서 한다. 그 전까지 서비스는 태스크 0개이고, 태스크 정의의 이미지 태그 `bootstrap`은 아직 없다.
 
-**첫 배포 전에 남은 일 (이 PR 밖)**
+**첫 배포 전에 남은 일**
 
-- nginx 유휴 연결 시간: 지금 nginx는 유휴 연결을 약 65초에 끊고 ALB는 120초까지 연결을 다시 쓴다. ALB가 막 끊긴 연결로 요청을 보내면 502가 날 수 있다. nginx `keepalive_timeout`을 ALB보다 길게(예: 130초) 두는 변경을 첫 배포 전에 MEG-346에서 올린다.
 - 배포 워크플로는 자기 환경 패밀리의 최신 버전을 바탕으로 두 이미지(backend·frontend)를 바꿔 새 버전을 등록한다. 그래야 Terraform으로 바꾼 환경변수·시크릿 키·크기가 다음 배포에 반영된다. 등록 전에 실행·태스크 역할 ARN이 자기 환경 것인지 확인한다.
 - 배포 역할의 태스크 정의 등록은 자기 패밀리 ARN으로 좁혔다. AWS 서비스 권한 참조는 이를 지원한다고 적지만, ECS 개발자 안내서에는 `"Resource": "*"` 예시가 있다. 첫 배포(6·7번 이슈)에서 `AccessDenied`가 나면 등록 문장만 `*`로 되돌리고, 워크플로의 역할 ARN 확인을 필수로 둔다.
 - 실행 역할로 첫 태스크가 실제로 시작되는지는 7번 이슈에서 확인한다.
