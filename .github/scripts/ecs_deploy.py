@@ -8,8 +8,9 @@ except the command name, so workflow inputs never reach a shell):
     rollback  move the service to an earlier revision of the same family
     scale     change only the task count (stg only: 0 or 1)
 
-A deploy refuses a commit that is no longer the head of its branch (a re-run of
-an old run, or a run overtaken by a newer push); going back is App ops' job.
+A deploy refuses, before registering anything, a commit that is no longer the
+head of its branch (a re-run of an old run, or a push that arrived during the
+build); going back is App ops' job.
 
 Every command checks that the task definition it registers or selects belongs
 to this environment: family, execution/task roles, image repositories, secret
@@ -292,16 +293,17 @@ def update_service(aws, ctx, arn, desired):
 
 
 def deploy(aws, ctx, env, sleep=time.sleep, clock=time.monotonic, github=github_head):
-    require_head(env, github)
     service = describe_service(aws, ctx)
     revision_of(ctx, service.get("taskDefinition"))
     # The family's latest revision carries Terraform's newest settings; only the images change.
     base, tags = describe_task_definition(aws, ctx.family)
     validate(ctx, base)
+    # Check right before registering: a stale run must not leave a never-served revision that
+    # rollback could later pick. A push that lands after this point deploys in its own run.
+    require_head(env, github)
     arn = register(aws, ctx, base, tags, {c: env["IMAGE_TAG"] for c in CONTAINERS})
     desired = max(int(service.get("desiredCount") or 0), 1)
     print(f"Registered {ctx.family}:{revision_of(ctx, arn)}; updating the service to {desired} task(s).")
-    require_head(env, github)  # a newer push may have arrived while the images were built
     update_service(aws, ctx, arn, desired)
     wait_stable(aws, ctx, arn, desired, sleep, clock)
     return f"DEPLOYED {ctx.env} revision {revision_of(ctx, arn)} with image {env['IMAGE_TAG'][:12]}"

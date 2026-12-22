@@ -39,14 +39,25 @@ jobs:
       APP_PREFIX: ${{ secrets.APP_PREFIX }}
       IMAGE_TAG: ${{ github.sha }}
     steps:
-      - name: Check the environment and branch
+      - name: Check the environment, branch and settings
+        env:
+          APP_HOST: ${{ secrets.APP_HOST }}
+          ALB_DNS_NAME: ${{ secrets.ALB_DNS_NAME }}
+          SITE_BYPASS_TOKEN: ${{ secrets.SITE_BYPASS_TOKEN }}
+          ROLE: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
         run: |
           case "$DEPLOY_ENV:$GITHUB_REF" in
             stg:refs/heads/staging|prd:refs/heads/main) ;;
             *) echo "::error::$DEPLOY_ENV may not deploy from $GITHUB_REF"; exit 1 ;;
           esac
-          if [ -z "$APP_PREFIX" ] || [ -z "$AWS_REGION" ]; then
-            echo "::error::Environment secret APP_PREFIX or variable AWS_REGION is missing (docs/app-deploy.md)."
+          # Fail before building or touching the service, not at the smoke after the rollout.
+          missing=""
+          for name in APP_PREFIX AWS_REGION APP_HOST ALB_DNS_NAME ROLE; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ "$DEPLOY_ENV" = stg ] && [ -z "$SITE_BYPASS_TOKEN" ]; then missing="$missing SITE_BYPASS_TOKEN"; fi
+          if [ -n "$missing" ]; then
+            echo "::error::Missing Environment settings:$missing (ROLE = AWS_DEPLOY_ROLE_ARN; docs/app-deploy.md)."
             exit 1
           fi
 

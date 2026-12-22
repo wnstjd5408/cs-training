@@ -291,13 +291,18 @@ class DeployTest(unittest.TestCase):
         with self.assertRaisesRegex(d.Stop, "STALE"):
             run("deploy", env_for(), aws, github=head_at(OLD_SHA))
         self.assertEqual(aws.registered, [])
-
-    def test_refuses_when_a_newer_push_arrives_during_the_build(self):
-        heads = iter([SHA, OLD_SHA])
-        aws = FakeAws()
-        with self.assertRaisesRegex(d.Stop, "STALE"):
-            run("deploy", env_for(), aws, github=lambda env: next(heads))
         self.assertNotIn(("ecs", "update-service"), aws.ops())
+
+    def test_checks_the_head_once_right_before_registering(self):
+        checks = []
+
+        def github(env):
+            checks.append(len(aws.registered))
+            return SHA
+
+        aws = FakeAws()
+        run("deploy", env_for(), aws, github=github)
+        self.assertEqual(checks, [0])  # exactly one check, before anything is registered
 
     def test_tolerates_a_late_primary_right_after_the_update(self):
         aws = FakeAws()

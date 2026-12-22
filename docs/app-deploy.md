@@ -66,7 +66,7 @@
 
 ## 되돌리기
 
-**먼저 해당 브랜치(stg는 `staging`, prd는 `main`)의 병합을 멈춘다.** 다음 병합이 다시 최신 코드를 배포하고, 기다리던 되돌리기는 새 배포가 들어오면 취소된다.
+**먼저 해당 브랜치(stg는 `staging`, prd는 `main`)의 병합을 멈춘다.** 다음 병합이 다시 최신 코드를 배포하고, 기다리던 되돌리기는 새 배포가 들어오면 취소된다. 저장소 변수(`APP_DEPLOY_*_ENABLED`)는 끄지 않는다. prd 변수를 끄면 App ops의 prd 되돌리기도 건너뛴다.
 
 1. Actions → **App ops** → **Run workflow**. 브랜치는 stg면 `staging`, prd면 `main`을 고른다(Environment가 다른 브랜치를 막는다).
 2. `environment`를 고르고 `action`은 `rollback`.
@@ -93,12 +93,12 @@
 
 ## prd를 켤 때 (따로 승인받은 뒤)
 
-1. 앱 기반에 prd를 더한다(infra/README "prd를 더할 때").
-2. Environment `app-deploy-prd`를 **prd 역할을 만들기 전에** 만들고 배포 브랜치를 `main`만 허용한다. 승인자는 두지 않는다(D-084). 아래 명령이 `main` 한 줄만 내야 한다.
+1. Environment `app-deploy-prd`를 **prd 역할을 만들기 전에** 만들고 배포 브랜치를 `main`만 허용한다. 승인자는 두지 않는다(D-084). 아래 명령이 `main` 한 줄만 내야 한다.
    ```powershell
    gh api repos/wnstjd5408/cs-training/environments/app-deploy-prd/deployment-branch-policies --jq '.branch_policies[].name'
    ```
    App ops는 `APP_DEPLOY_PRD_ENABLED`가 켜지기 전에는 prd를 받지 않는다. 없는 Environment를 가리키는 실행이 규칙 없는 Environment를 만들지 않게 하려는 것이다.
+2. 앱 기반에 prd를 더한다(infra/README "prd를 더할 때"). 이때 prd 배포 역할이 생긴다.
 3. stg 표와 같은 이름으로 값을 넣는다. `SITE_BYPASS_TOKEN`은 넣지 않는다. 값은 `prd` 키에서 가져온다. `ALB_DNS_NAME`은 stg와 같다(ALB 공유).
 4. 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 만든다. 이때부터 `main` push가 Release tree check를 통과하면 운영에 배포된다.
 
