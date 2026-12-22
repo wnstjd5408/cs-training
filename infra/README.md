@@ -769,7 +769,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    }
    ```
    `terraform plan`도 `db_subnets_have_no_internet_route` 검사로 기본 라우팅 테이블의 인터넷 경로를 경고한다.
-7. 배포 역할 ARN을 GitHub Environment에 넣는 일과 첫 배포는 6번 이슈(배포 파이프라인)에서 한다. 그 전까지 서비스는 태스크 0개이고, 태스크 정의의 이미지 태그 `bootstrap`은 아직 없다.
+7. 배포 역할 ARN 등을 GitHub Environment에 넣고 배포를 켠다. 절차는 [AWS 앱 배포](../docs/app-deploy.md)의 "사람이 할 설정"을 따른다(MEG-347). 첫 배포 전까지 서비스는 태스크 0개이고, 태스크 정의의 이미지 태그 `bootstrap`은 아직 없다.
 
 **첫 배포 전에 남은 일**
 

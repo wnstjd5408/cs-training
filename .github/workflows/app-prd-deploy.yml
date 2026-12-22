@@ -1,0 +1,48 @@
+name: App deploy (prd)
+
+# Production ECS deploy (MEG-347, decisions A and B in D-084).
+# A main push deploys only after the Release tree check in THIS workflow passes:
+# the pushed tree must equal the tree tagged stg-accepted after the STG batch
+# E2E. There is no extra approval step. Product tests already ran on that exact
+# tree on staging. Off until the repository variable APP_DEPLOY_PRD_ENABLED is
+# 'true' (prd resources need separate approval).
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  tree:
+    name: Release tree check (prd deploy gate)
+    if: vars.APP_DEPLOY_PRD_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Run the checker as it was before this push, like release-tree-check.yml.
+          ref: ${{ github.event.before }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Compare the tree with the STG-accepted tag
+        run: python3 .github/scripts/release_tree_check.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  deploy:
+    name: App deploy (prd)
+    needs: tree
+    if: vars.APP_DEPLOY_PRD_ENABLED == 'true' && needs.tree.result == 'success'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/app-deploy.yml
+    with:
+      environment: prd
+    # Without this the called job's Environment secrets arrive empty (actions/runner#4453).
+    # Environment secrets still take precedence over repository secrets of the same name.
+    secrets: inherit
