@@ -15,12 +15,13 @@
 배포 단계([App deploy](../.github/workflows/app-deploy.yml), 재사용 워크플로)는 다음 순서로 돈다.
 
 1. GitHub OIDC로 환경별 배포 역할을 맡는다. 장기 키는 없다.
-2. 커밋의 backend·frontend 운영 이미지(`--target prod`)를 빌드해 그 환경의 ECR 저장소에 커밋 SHA 태그로 올린다. 태그는 덮어쓸 수 없으므로, 다시 실행하면 이미 올린 이미지를 그대로 쓴다.
+2. 커밋의 backend·frontend 운영 이미지(`--target prod`)를 빌드해 그 환경의 ECR 저장소에 커밋 SHA 태그로 올린다. 태그는 덮어쓸 수 없으므로, 다시 실행하면 이미 올린 이미지를 그대로 쓴다. 그래서 화면 플래그(`VITE_*`)를 바꾼 뒤에는 다시 실행이 아니라 새 커밋이 필요하다.
 3. 태스크 정의 패밀리의 최신 버전을 바탕으로 두 이미지만 바꿔 새 버전을 등록한다. Terraform이 바꾼 환경변수·시크릿 키·크기가 이렇게 반영된다.
 4. 등록 전후에 패밀리·실행 역할·태스크 역할·이미지 저장소·시크릿·로그 그룹이 모두 그 환경 것인지 확인한다. 하나라도 다르면 등록하지 않고 멈춘다.
-5. 서비스를 새 버전으로 바꾸고, 태스크 수를 1개 이상으로 올린다(stg를 0개로 멈춰 두었어도 E2E 전에 켜진다).
-6. 서비스가 새 버전 하나만 원하는 수만큼 돌릴 때까지 최대 25분 기다린다. 회로 차단기가 배포를 멈추거나, 다른 배포가 끼어들거나, 시간이 지나면 실패한다.
-7. ALB를 거쳐 smoke를 한다. `/health`가 200 `{"status":"ok"}`와 HSTS 헤더를 내야 한다. stg는 `/api/health`가 비밀번호 없이 401, 우회 헤더(`X-Staging-Access`)로 200이어야 한다. prd는 `/api/health`가 200이어야 한다.
+5. 이 커밋이 아직 브랜치의 최신 커밋인지 GitHub에서 확인한다(등록 전과 서비스 변경 직전 두 번). 아니면 `STALE`로 멈춘다. 옛 실행을 다시 실행하거나, 빌드하는 동안 새 push가 들어온 경우다. 새 push는 자기 실행에서 배포된다. 의도한 되돌리기는 App ops로만 한다.
+6. 서비스를 새 버전으로 바꾸고, 태스크 수를 1개 이상으로 올린다(stg를 0개로 멈춰 두었어도 E2E 전에 켜진다).
+7. 서비스가 새 버전 하나만 원하는 수만큼 돌릴 때까지 최대 25분 기다린다. 회로 차단기가 배포를 멈추거나, 다른 배포가 끼어들거나, 시간이 지나면 실패한다.
+8. ALB에 직접 접속해 smoke를 한다. TLS 이름 확인과 Host는 서비스 주소(`APP_HOST`)로 보내므로, 주소가 아직 다른 곳(전환 전 prd 루트 주소는 Vercel)을 가리켜도 ECS를 확인한다. `/health`가 200 `{"status":"ok"}`와 HSTS 헤더를 내야 한다. stg는 `/api/health`가 비밀번호 없이 401, 우회 헤더(`X-Staging-Access`)로 200이어야 한다. prd는 `/api/health`가 200이어야 한다.
 
 배포 워크플로는 DB 마이그레이션을 실행하지 않는다(D-008). 마이그레이션이 필요한 변경은 배포 전에 사람이 적용한다.
 
@@ -37,13 +38,18 @@
    | Secret | `AWS_DEPLOY_ROLE_ARN` | `terraform output -json deploy_role_arns`의 `stg` |
    | Secret | `APP_PREFIX` | `<owner>-cs-app` (`terraform output ecs_cluster_name`과 같다) |
    | Secret | `APP_HOST` | `terraform output -json hostnames`의 `stg` |
+   | Secret | `ALB_DNS_NAME` | 아래 명령의 결과(`<owner>-cs-app-<숫자>.ap-northeast-2.elb.amazonaws.com`) |
    | Secret | `SITE_BYPASS_TOKEN` | 앱 시크릿에 넣은 `SITE_BYPASS_TOKEN`과 같은 값 |
    | Variable | `AWS_REGION` | `ap-northeast-2` |
    | Variable | `VITE_CS_AGENT_DISABLED`, `VITE_CS_AGENT_WIKI_ENABLED`, `VITE_GUIDES_ENABLED` | Vercel staging의 같은 이름 값. 없으면 만들지 않는다 |
 
-   - `APP_PREFIX`와 `APP_HOST`를 Variable이 아닌 Secret으로 두는 이유: 공개 로그에서 가려진다. 계정 ID는 워크플로가 따로 가린다.
+   - `ALB_DNS_NAME` 확인(`<owner>`를 바꾼다):
+     ```powershell
+     aws elbv2 describe-load-balancers --region ap-northeast-2 --names <owner>-cs-app --query "LoadBalancers[0].DNSName" --output text
+     ```
+   - `APP_PREFIX`·`APP_HOST`·`ALB_DNS_NAME`을 Variable이 아닌 Secret으로 두는 이유: 공개 로그에서 가려진다. 계정 ID와 ARN은 워크플로와 스크립트가 따로 가린다.
    - 화면 플래그(`VITE_*`)는 빌드할 때 화면에 들어간다. 백엔드 짝 플래그(`terraform.tfvars`의 `app_settings`)와 같은 값으로 맞춘다.
-2. 확인: 아래 명령이 이름 4개와 1개 이상을 내야 한다(값은 나오지 않는다).
+2. 확인: 첫 명령은 이름 5개, 둘째 명령은 1개 이상을 내야 한다(값은 나오지 않는다).
    ```powershell
    gh secret list --env app-deploy-stg --repo wnstjd5408/cs-training
    gh variable list --env app-deploy-stg --repo wnstjd5408/cs-training
@@ -56,18 +62,26 @@
 
 - 등록 단계에서 `AccessDenied ... RegisterTaskDefinition`이 나오면 배포 역할의 등록 권한 범위 문제다. infra/README "첫 배포 전에 남은 일"의 대체 방법을 따른다.
 - 서비스가 안정되지 않으면(`did not become stable`, `circuit breaker`) 로그의 ECS 이벤트 요약을 본다. 시크릿 키가 빠졌거나 형식이 틀리면 태스크가 시작하지 않는다(infra/README 5단계). 자세한 컨테이너 로그는 CloudWatch 로그 그룹 `/ecs/<owner>-cs-app-stg`에서 본다.
-- 첫 배포 전에는 되돌릴 버전이 없다. 원인을 고친 뒤 다시 실행(`Re-run failed jobs`)한다.
+- 첫 배포 전에는 되돌릴 버전이 없다. 설정을 고쳤으면 다시 실행(`Re-run failed jobs`)한다. 다시 실행은 그 커밋이 아직 브랜치의 최신일 때만 배포한다. 코드를 고쳤으면 새 커밋을 병합한다.
 
 ## 되돌리기
 
-**App ops**를 실행한다. stg는 `staging`, prd는 `main` 브랜치를 골라야 한다(Environment가 다른 브랜치를 막는다).
+**먼저 해당 브랜치(stg는 `staging`, prd는 `main`)의 병합을 멈춘다.** 다음 병합이 다시 최신 코드를 배포하고, 기다리던 되돌리기는 새 배포가 들어오면 취소된다.
 
-1. Actions → **App ops** → **Run workflow**.
+1. Actions → **App ops** → **Run workflow**. 브랜치는 stg면 `staging`, prd면 `main`을 고른다(Environment가 다른 브랜치를 막는다).
 2. `environment`를 고르고 `action`은 `rollback`.
-3. `revision`을 비우면 지금 도는 버전보다 낮은 버전 가운데, 두 이미지가 모두 커밋 SHA 태그인 가장 최근 버전으로 간다. 특정 버전으로 가려면 번호를 넣는다.
-4. 서비스가 그 버전으로 안정되고 smoke가 통과하면 끝이다.
+3. `revision`을 비우면 이렇게 고른다.
+   - 직전 배포가 실패해 옛 태스크가 아직 돌고 있으면, 그 옛 버전으로 간다.
+   - 아니면 지금 버전보다 낮은 버전 가운데, 두 이미지가 커밋 SHA 태그이고 지금과 이미지가 다른 가장 최근 버전으로 간다. 같은 커밋을 다시 배포해 생긴 버전은 건너뛴다.
+   - 실패 이력은 태스크 정의만으로 알 수 없다. 확실하지 않으면 로그나 ECS 콘솔에서 번호를 확인해 넣는다.
+4. 서비스가 그 버전으로 안정되고 smoke가 통과하면 끝이다. 로그 끝의 `ROLLED_BACK ... revision N`을 확인한다.
 
-되돌리기는 태스크 정의 버전 전체(이미지와 그때의 환경변수·시크릿 키)를 되돌린다. DB는 되돌리지 않는다. 다음 `staging`(또는 `main`) 병합이 다시 최신 코드를 배포하므로, 문제를 고친 커밋이 들어오기 전까지 병합을 멈춘다.
+주의할 점:
+
+- `revision`을 비운 되돌리기를 다시 실행하면 한 버전 더 내려간다. 다시 실행하지 말고 번호를 넣어 새로 실행한다.
+- 배포는 됐는데 smoke만 실패하면 새 버전이 계속 서비스된다. 원인이 앱이면 바로 되돌린다.
+- 되돌리기는 태스크 정의 버전 전체(이미지와 그때의 환경변수·시크릿 키)를 되돌린다. DB는 되돌리지 않는다.
+- 문제를 고친 커밋을 병합하면 다시 정상 배포된다.
 
 ## stg 멈추기·켜기 (비용 절약)
 
@@ -80,8 +94,12 @@
 ## prd를 켤 때 (따로 승인받은 뒤)
 
 1. 앱 기반에 prd를 더한다(infra/README "prd를 더할 때").
-2. Environment `app-deploy-prd`를 만들고 배포 브랜치를 `main`만 허용한다. 승인자는 두지 않는다(D-084).
-3. stg 표와 같은 이름으로 값을 넣는다. `SITE_BYPASS_TOKEN`은 넣지 않는다. 값은 `prd` 키에서 가져온다.
+2. Environment `app-deploy-prd`를 **prd 역할을 만들기 전에** 만들고 배포 브랜치를 `main`만 허용한다. 승인자는 두지 않는다(D-084). 아래 명령이 `main` 한 줄만 내야 한다.
+   ```powershell
+   gh api repos/wnstjd5408/cs-training/environments/app-deploy-prd/deployment-branch-policies --jq '.branch_policies[].name'
+   ```
+   App ops는 `APP_DEPLOY_PRD_ENABLED`가 켜지기 전에는 prd를 받지 않는다. 없는 Environment를 가리키는 실행이 규칙 없는 Environment를 만들지 않게 하려는 것이다.
+3. stg 표와 같은 이름으로 값을 넣는다. `SITE_BYPASS_TOKEN`은 넣지 않는다. 값은 `prd` 키에서 가져온다. `ALB_DNS_NAME`은 stg와 같다(ALB 공유).
 4. 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 만든다. 이때부터 `main` push가 Release tree check를 통과하면 운영에 배포된다.
 
 운영 배포는 STG 묶음 E2E에서 수락한 것과 같은 트리를 `main`에서 다시 빌드한다(D-084). Release tree check가 트리가 같은지 확인하고, 다르면 배포하지 않는다. 제품 테스트는 같은 트리로 `staging`에서 이미 돌았다.
@@ -91,7 +109,7 @@
 저장소가 공개라 Actions 로그도 공개다. 워크플로는 아래를 지킨다. 실패 출력을 이슈나 PR에 옮길 때도 같다.
 
 - 계정 ID: 자격 증명 단계와 ECR 로그인 단계가 가리고, 스크립트도 12자리 숫자를 `<account>`로 바꾼다.
-- owner 접두사와 주소: Secret이라 가려진다.
+- owner 이름과 주소: Secret이라 가려진다. ECS 이벤트에 든 ARN과 owner 이름(대상 그룹 이름 등)은 스크립트가 `<arn>`·`<owner>`로 바꾼 뒤 출력한다.
 - 태스크 정의·서비스 설명 전체, 응답 본문, 우회 값: 스크립트가 출력하지 않는다.
 
 ## 로컬 시험

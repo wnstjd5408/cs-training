@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 import ecs_smoke as s
 
 TOKEN = "t" * 40
+ALB = "tester-cs-app-123456.ap-northeast-2.elb.amazonaws.com"
 OK = json.dumps({"status": "ok"}).encode()
 HSTS = {"strict-transport-security": "max-age=31536000"}
 
@@ -16,9 +17,9 @@ def site(stg=True, health=(200, HSTS, OK), api_open=None, api_bypass=(200, {}, O
     """Return a fake fetch that answers like nginx in front of the app."""
     seen = []
 
-    def fetch(url, headers=None):
-        seen.append((url, dict(headers or {})))
-        path = url.split("cs.example.test", 1)[1]
+    def fetch(host, address, path, headers=None):
+        assert host == "stg.cs.example.test" and address == ALB, (host, address)
+        seen.append((path, dict(headers or {})))
         if path == "/health":
             return health
         if path == "/api/health":
@@ -27,14 +28,15 @@ def site(stg=True, health=(200, HSTS, OK), api_open=None, api_bypass=(200, {}, O
             if api_open is not None:
                 return api_open
             return (401, {}, b"") if stg else (200, {}, OK)
-        raise AssertionError(url)
+        raise AssertionError(path)
 
     fetch.seen = seen
     return fetch
 
 
 def env(deploy_env="stg", **extra):
-    values = {"APP_HOST": "stg.cs.example.test", "DEPLOY_ENV": deploy_env, "SITE_BYPASS_TOKEN": TOKEN}
+    values = {"APP_HOST": "stg.cs.example.test", "ALB_DNS_NAME": ALB, "DEPLOY_ENV": deploy_env,
+              "SITE_BYPASS_TOKEN": TOKEN}
     values.update(extra)
     return values
 
@@ -43,7 +45,7 @@ class SmokeTest(unittest.TestCase):
     def test_stg_passes_with_password_wall_and_bypass(self):
         fetch = site()
         self.assertIn("SMOKE_PASSED stg", s.check(env(), fetch))
-        self.assertTrue(all(url.startswith("https://") for url, _ in fetch.seen))
+        self.assertEqual([p for p, _ in fetch.seen], ["/health", "/api/health", "/api/health"])
 
     def test_stg_fails_when_the_api_is_open_without_credentials(self):
         with self.assertRaisesRegex(s.Stop, "expected 401"):
@@ -74,6 +76,10 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaisesRegex(s.Stop, "APP_HOST"):
             s.check(env(APP_HOST="https://x.test/"), site())
 
+    def test_requires_the_load_balancer_address(self):
+        with self.assertRaisesRegex(s.Stop, "ALB_DNS_NAME"):
+            s.check(env(ALB_DNS_NAME="stg.cs.example.test"), site())
+
     def test_stg_needs_a_well_formed_token(self):
         with self.assertRaisesRegex(s.Stop, "SITE_BYPASS_TOKEN"):
             s.check(env(SITE_BYPASS_TOKEN="short"), site())
@@ -82,11 +88,11 @@ class SmokeTest(unittest.TestCase):
         calls = {"n": 0}
         good = site()
 
-        def flaky(url, headers=None):
+        def flaky(host, address, path, headers=None):
             calls["n"] += 1
             if calls["n"] == 1:
-                raise s.Stop("Transport failed or timed out.")
-            return good(url, headers)
+                raise s.Stop("Transport or TLS failed or timed out.")
+            return good(host, address, path, headers)
 
         with redirect_stdout(io.StringIO()) as out:
             code = s.main(env(), flaky, sleep=lambda _: None)

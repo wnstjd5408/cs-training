@@ -35,6 +35,9 @@ permissions: {}
 jobs:
   ops:
     name: ${{ inputs.action }} ${{ inputs.environment }}
+    # Referencing a missing Environment creates it without branch rules; app-deploy-prd must be
+    # created by hand (main only) before prd is enabled.
+    if: inputs.environment == 'stg' || vars.APP_DEPLOY_PRD_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     environment: app-deploy-${{ inputs.environment }}
@@ -86,5 +89,6 @@ jobs:
         if: inputs.action == 'rollback' || inputs.count == '1'
         env:
           APP_HOST: ${{ secrets.APP_HOST }}
+          ALB_DNS_NAME: ${{ secrets.ALB_DNS_NAME }}
           SITE_BYPASS_TOKEN: ${{ secrets.SITE_BYPASS_TOKEN }}
         run: python3 .github/scripts/ecs_smoke.py

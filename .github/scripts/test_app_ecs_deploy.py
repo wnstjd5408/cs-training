@@ -22,6 +22,7 @@ def env_for(command="deploy", deploy_env="stg", **extra):
     env = {
         "DEPLOY_ENV": deploy_env, "APP_PREFIX": PREFIX, "AWS_REGION": REGION,
         "GITHUB_REF": d.BRANCH[deploy_env], "GITHUB_SHA": SHA, "IMAGE_TAG": SHA,
+        "GITHUB_REPOSITORY": "example/cs", "GH_TOKEN": "x",
     }
     if command == "scale":
         env["DESIRED_COUNT"] = "0"
@@ -72,6 +73,9 @@ class FakeAws:
         self.fail_rollout = False
         self.never_settle = False
         self.linger_old = False
+        self.lag_polls = 0  # polls right after update-service that still show the previous PRIMARY
+        self.previous = None
+        self.override_deployments = None
         self.supersede_with = None
         self.events = [{"message": f"(service x) failed to launch a task in account {ACCOUNT}"}]
         self.mangle_registration = None
@@ -106,8 +110,10 @@ class FakeAws:
             return {"taskDefinition": copy.deepcopy(stored), "tags": payload.get("tags", [])}
         if key == ("ecs", "update-service"):
             if "--task-definition" in option:
+                self.previous = self.current
                 self.current = option["--task-definition"]
                 self.rollout = "IN_PROGRESS"
+                self.override_deployments = None
             self.desired = int(option["--desired-count"])
             self.polls_left = self.settle_polls
             return {}
@@ -118,7 +124,17 @@ class FakeAws:
         raise AssertionError(f"unexpected AWS call {args}")
 
     def describe_services(self):
-        primary = {"status": "PRIMARY", "taskDefinition": self.supersede_with or self.current,
+        if self.override_deployments is not None:
+            running = sum(x.get("runningCount", 0) for x in self.override_deployments)
+            return {"services": [{
+                "serviceName": self.family, "status": "ACTIVE", "taskDefinition": self.current,
+                "desiredCount": self.desired, "runningCount": running, "pendingCount": 0,
+                "deployments": copy.deepcopy(self.override_deployments), "events": self.events}]}
+        shown = self.current
+        if self.lag_polls > 0 and self.previous:
+            self.lag_polls -= 1
+            shown = self.previous
+        primary = {"status": "PRIMARY", "taskDefinition": self.supersede_with or shown,
                    "desiredCount": self.desired, "rolloutState": self.rollout}
         deployments = [primary]
         if self.fail_rollout and self.rollout == "IN_PROGRESS":
@@ -136,7 +152,7 @@ class FakeAws:
         running = primary["runningCount"]
         return {"services": [{
             "serviceName": self.family, "status": "ACTIVE", "taskDefinition": self.current,
-            "desiredCount": self.desired, "runningCount": running, "deployments": deployments,
+            "desiredCount": self.desired, "runningCount": running, "pendingCount": 0, "deployments": deployments,
             "events": self.events,
         }]}
 
@@ -155,10 +171,14 @@ class Clock:
         self.now += seconds
 
 
-def run(command, env, aws):
+def head_at(sha):
+    return lambda env: sha
+
+
+def run(command, env, aws, github=head_at(SHA)):
     clock = Clock()
     with redirect_stdout(io.StringIO()) as out:
-        result = d.run(command, env, aws, sleep=clock.sleep, clock=clock)
+        result = d.run(command, env, aws, sleep=clock.sleep, clock=clock, github=github)
     return result, out.getvalue()
 
 
@@ -266,6 +286,39 @@ class DeployTest(unittest.TestCase):
         with self.assertRaisesRegex(d.Stop, "did not become stable"):
             run("deploy", env_for(), aws)
 
+    def test_refuses_a_commit_that_is_no_longer_the_branch_head(self):
+        aws = FakeAws()
+        with self.assertRaisesRegex(d.Stop, "STALE"):
+            run("deploy", env_for(), aws, github=head_at(OLD_SHA))
+        self.assertEqual(aws.registered, [])
+
+    def test_refuses_when_a_newer_push_arrives_during_the_build(self):
+        heads = iter([SHA, OLD_SHA])
+        aws = FakeAws()
+        with self.assertRaisesRegex(d.Stop, "STALE"):
+            run("deploy", env_for(), aws, github=lambda env: next(heads))
+        self.assertNotIn(("ecs", "update-service"), aws.ops())
+
+    def test_tolerates_a_late_primary_right_after_the_update(self):
+        aws = FakeAws()
+        aws.lag_polls = 2
+        result, _ = run("deploy", env_for(), aws)
+        self.assertIn("DEPLOYED", result)
+
+    def test_failure_events_hide_arns_owner_and_account(self):
+        aws = FakeAws()
+        aws.fail_rollout = True
+        aws.events = [{"message": "(service tester-cs-app-stg) (port 8080) is unhealthy in (target-group "
+                                  f"arn:aws:elasticloadbalancing:{REGION}:{ACCOUNT}:targetgroup/tester-cs-stg/0123abcd) "
+                                  "due to (reason Health checks failed)." + "x" * 150}]
+        with self.assertRaises(d.Stop) as caught:
+            run("deploy", env_for(), aws)
+        message = str(caught.exception)
+        self.assertNotIn("tester", message)
+        self.assertNotIn(ACCOUNT, message)
+        self.assertIn("<arn>", message)
+        self.assertIn("Health checks failed", message)
+
     def test_fails_when_another_deployment_takes_over(self):
         aws = FakeAws()
         aws.supersede_with = aws.arn(7)
@@ -335,6 +388,29 @@ class RollbackTest(unittest.TestCase):
         self.assertEqual(aws.current, aws.arn(2))
         self.assertEqual(aws.registered, [])
 
+    def test_skips_a_revision_with_the_running_images(self):
+        history = released_history()
+        history[3] = task_def(3, tag=SHA)  # a re-run deploy registered the same images again
+        aws = FakeAws(revisions=history, current=4, desired=1)
+        result, _ = run("rollback", env_for("rollback"), aws)
+        self.assertIn("revision 2", result)
+
+    def test_after_a_failed_deploy_returns_to_the_tasks_still_serving(self):
+        aws = FakeAws(revisions=released_history(), current=4, desired=1)
+        aws.override_deployments = [
+            {"status": "PRIMARY", "taskDefinition": aws.arn(4), "rolloutState": "FAILED", "runningCount": 0},
+            {"status": "ACTIVE", "taskDefinition": aws.arn(2), "runningCount": 1},
+        ]
+        result, _ = run("rollback", env_for("rollback"), aws)
+        self.assertIn("revision 2", result)
+
+    def test_after_a_failed_deploy_without_running_tasks_asks_for_a_revision(self):
+        aws = FakeAws(revisions=released_history(), current=4, desired=1)
+        aws.override_deployments = [
+            {"status": "PRIMARY", "taskDefinition": aws.arn(4), "rolloutState": "FAILED", "runningCount": 0}]
+        with self.assertRaisesRegex(d.Stop, "give the revision number"):
+            run("rollback", env_for("rollback"), aws)
+
     def test_explicit_revision(self):
         aws = FakeAws(revisions=released_history(), current=2, desired=1)
         result, _ = run("rollback", env_for("rollback", ROLLBACK_REVISION="4"), aws)
@@ -373,6 +449,13 @@ class ScaleTest(unittest.TestCase):
         self.assertNotIn("--task-definition", update)
         self.assertEqual(aws.current, aws.arn(4))
 
+    def test_scale_to_zero_after_a_failed_deploy(self):
+        aws = FakeAws(revisions=released_history(), current=4, desired=1)
+        aws.override_deployments = [
+            {"status": "PRIMARY", "taskDefinition": aws.arn(4), "rolloutState": "FAILED", "runningCount": 0}]
+        result, _ = run("scale", env_for("scale"), aws)
+        self.assertIn("SCALED stg to 0", result)
+
     def test_scale_up_needs_a_released_build(self):
         aws = FakeAws(current=1, desired=0)
         with self.assertRaisesRegex(d.Stop, "deploy first"):
@@ -393,7 +476,7 @@ class MainTest(unittest.TestCase):
             summary = os.path.join(folder, "summary.md")
             env = env_for(GITHUB_STEP_SUMMARY=summary)
             with redirect_stdout(io.StringIO()) as out:
-                code = d.main(["deploy"], env, aws)
+                code = d.main(["deploy"], env, aws, github=head_at(SHA))
             with open(summary, encoding="utf-8") as stream:
                 written = stream.read()
         self.assertEqual(code, 1)
@@ -405,7 +488,7 @@ class MainTest(unittest.TestCase):
         def broken(*args):
             raise KeyError("boom")
         with redirect_stdout(io.StringIO()) as out:
-            code = d.main(["deploy"], env_for(), broken)
+            code = d.main(["deploy"], env_for(), broken, github=head_at(SHA))
         self.assertEqual(code, 1)
         self.assertIn("unexpected KeyError", out.getvalue())
 

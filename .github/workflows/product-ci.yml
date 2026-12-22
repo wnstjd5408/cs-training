@@ -292,3 +292,6 @@ jobs:
     uses: ./.github/workflows/app-deploy.yml
     with:
       environment: stg
+    # Without this the called job's Environment secrets arrive empty (actions/runner#4453).
+    # Environment secrets still take precedence over repository secrets of the same name.
+    secrets: inherit

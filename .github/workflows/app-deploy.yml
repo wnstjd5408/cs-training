@@ -82,10 +82,14 @@ jobs:
           for component in backend frontend; do
             repo="$REGISTRY/$APP_PREFIX-$DEPLOY_ENV-$component"
             # Tags are immutable: a rerun reuses the image this commit already pushed.
-            if aws ecr describe-images --repository-name "$APP_PREFIX-$DEPLOY_ENV-$component" \
-                 --image-ids imageTag="$IMAGE_TAG" > /dev/null 2>&1; then
-              echo "$component: image for this commit already exists, skipping build."
+            # Changed VITE_* variables therefore need a new commit, not a rerun.
+            if error=$(aws ecr describe-images --repository-name "$APP_PREFIX-$DEPLOY_ENV-$component" \
+                         --image-ids imageTag="$IMAGE_TAG" 2>&1 > /dev/null); then
+              echo "::notice::$component: this commit's image already exists; reusing it (VITE_* changes need a new commit)."
               continue
+            elif ! grep -q ImageNotFoundException <<< "$error"; then
+              echo "::error::$component: could not check ECR for this commit's image (output withheld from the public log)."
+              exit 1
             fi
             args=()
             if [ "$component" = frontend ]; then
@@ -100,10 +104,13 @@ jobs:
           done
 
       - name: Register the new revision and wait for the service
+        env:
+          GH_TOKEN: ${{ github.token }} # read-only: refuse a commit that is no longer the branch head
         run: python3 .github/scripts/ecs_deploy.py deploy
 
       - name: Smoke test through the load balancer
         env:
           APP_HOST: ${{ secrets.APP_HOST }}
+          ALB_DNS_NAME: ${{ secrets.ALB_DNS_NAME }}
           SITE_BYPASS_TOKEN: ${{ secrets.SITE_BYPASS_TOKEN }}
         run: python3 .github/scripts/ecs_smoke.py
