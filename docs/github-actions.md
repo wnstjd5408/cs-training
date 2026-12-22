@@ -13,6 +13,9 @@ Staging 보호의 설정안·MEG-168 제품 CI 의존성·관리자 적용 및 �
 | GitHub Actions: Release tree check | main 대상 PR(`pull_request_target`)과 main push | 후보 브랜치·STG 수락 태그·전체 트리 일치 | STG E2E의 실제 내용, 필수 검사·Deployment Checks 연결(사람 설정) |
 | GitHub Actions: Infra CD | `main`의 지정된 Terraform 파일 변경 push 또는 수동 실행 | Terraform plan, 변경이 있으면 승인 절차 후 저장된 plan 적용 | 프론트·백엔드 배포 및 API 정상 동작 |
 | GitHub Actions: DB Backup | 매주 월요일 03:00 KST 예약 실행 또는 수동 실행 | 운영 DB 덤프와 이미지 파일을 비공개 S3 버킷에 업로드, 이미지 파일·표 행 대조 | 백업 내용의 복원 가능성(복원 시험은 사람이 따로 한다) |
+| GitHub Actions: App deploy (stg) | `staging` push 뒤 같은 실행의 `Product CI` 성공, 저장소 변수 `APP_DEPLOY_STG_ENABLED`가 `true` | 운영 이미지 빌드·ECR push, ECS 새 버전 등록과 안정 대기, `/health`·`/api/health` smoke ([AWS 앱 배포](app-deploy.md)) | DB 마이그레이션, 화면·로그인·AI 동작(E2E는 따로 한다) |
+| GitHub Actions: App deploy (prd) | `main` push 뒤 같은 워크플로의 Release tree check 통과, 저장소 변수 `APP_DEPLOY_PRD_ENABLED`가 `true` | stg와 같은 배포 단계를 운영에. 승인 단계 없음(D-084) | 위와 같다 |
+| GitHub Actions: App ops | 수동 실행 | ECS 이전 버전으로 되돌리기, stg 태스크 수 0·1 | DB 되돌리기 |
 | Vercel Git integration | 연결된 브랜치의 배포 이벤트와 프로젝트 설정 | Vercel 빌드·배포 | GitHub Actions 제품 테스트 실행, 런타임 헬스체크 성공 |
 
 Vercel의 PR 배포 상태나 봇 댓글은 Vercel 연동에서 제공한다. 이 저장소에는 Vercel CLI로 앱을 배포하는 GitHub Actions 워크플로가 없다. Production·Staging 구성과 헬스체크 절차는 [배포 가이드](deployment-guide.md)를 따른다.
@@ -74,6 +77,10 @@ PR 검사는 `pull_request_target`이라 PR의 기준(base) 커밋에 있는 wor
 동시 실행 그룹은 `infra-cd`이며 진행 중인 실행을 새 실행이 취소하지 않도록 설정되어 있다. 각 작업의 제한 시간은 20분이다. 상태가 달라져 저장된 plan을 적용할 수 없으면 실패를 조사하고 새 plan과 승인을 거친다.
 
 Environment에서 사용하는 비밀값 이름은 `AWS_ROLE_ARN`, `TF_STATE_BUCKET`, `TF_VARS_JSON`이다. 값·계정 식별자·전체 Terraform 출력·plan 파일을 공개 로그나 PR에 붙이지 않는다. 워크플로는 요약과 리소스 주소를 출력하고 plan을 공개 아티팩트 대신 비공개 버킷에 보관한다. 설정·운영 상세는 [인프라 가이드](../infra/README.md)의 “CD로 적용” 절을 따른다.
+
+## AWS 앱 배포 (MEG-347)
+
+`App deploy (stg)`·`App deploy (prd)`·`App ops`는 [AWS 앱 배포](app-deploy.md)에 설정·켜는 순서·되돌리기를 적었다. 배포 역할은 GitHub Environment `app-deploy-<env>`에서 온 토큰만 믿으므로, 각 Environment의 배포 브랜치 규칙(stg는 `staging`, prd는 `main`)이 필수다. 두 배포 모두 저장소 변수로 꺼 둔 채 병합했다. stg 배포는 `needs: product-ci`로, prd 배포는 같은 워크플로의 `tree` 작업으로 막는다. 다른 워크플로의 검사 이름에 기대지 않는다.
 
 ## DB Backup
 

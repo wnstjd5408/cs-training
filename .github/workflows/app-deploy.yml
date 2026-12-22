@@ -1,0 +1,109 @@
+name: App deploy
+
+# Reusable ECS deploy (MEG-347). Callers gate it:
+# - Product tests → job "App deploy (stg)": staging push after Product CI succeeds.
+# - App deploy (prd): main push after the Release tree check in the same workflow.
+# Builds the commit's production images, pushes them to this environment's ECR
+# repositories with the commit SHA as the tag, registers a new revision of the
+# family's latest task definition with only the images changed, waits until the
+# service runs only that revision, then smoke-tests through the load balancer.
+# Never runs database migrations (D-008). Public log: account ID, owner prefix
+# and host stay masked (they are Environment secrets or masked below).
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: stg or prd
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: Deploy ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # The deploy role trusts only this Environment; its branch rule (staging for stg, main for prd) is required.
+    environment: app-deploy-${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    # One deploy, rollback or scale per environment at a time; never cancel a rollout midway.
+    concurrency:
+      group: app-deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      DEPLOY_ENV: ${{ inputs.environment }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      APP_PREFIX: ${{ secrets.APP_PREFIX }}
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - name: Check the environment and branch
+        run: |
+          case "$DEPLOY_ENV:$GITHUB_REF" in
+            stg:refs/heads/staging|prd:refs/heads/main) ;;
+            *) echo "::error::$DEPLOY_ENV may not deploy from $GITHUB_REF"; exit 1 ;;
+          esac
+          if [ -z "$APP_PREFIX" ] || [ -z "$AWS_REGION" ]; then
+            echo "::error::Environment secret APP_PREFIX or variable AWS_REGION is missing (docs/app-deploy.md)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: app-deploy-${{ inputs.environment }}-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Log in to ECR
+        id: ecr
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          echo "::add-mask::$account"
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry" > /dev/null
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push the production images
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          VITE_CS_AGENT_DISABLED: ${{ vars.VITE_CS_AGENT_DISABLED }}
+          VITE_CS_AGENT_WIKI_ENABLED: ${{ vars.VITE_CS_AGENT_WIKI_ENABLED }}
+          VITE_GUIDES_ENABLED: ${{ vars.VITE_GUIDES_ENABLED }}
+        run: |
+          for component in backend frontend; do
+            repo="$REGISTRY/$APP_PREFIX-$DEPLOY_ENV-$component"
+            # Tags are immutable: a rerun reuses the image this commit already pushed.
+            if aws ecr describe-images --repository-name "$APP_PREFIX-$DEPLOY_ENV-$component" \
+                 --image-ids imageTag="$IMAGE_TAG" > /dev/null 2>&1; then
+              echo "$component: image for this commit already exists, skipping build."
+              continue
+            fi
+            args=()
+            if [ "$component" = frontend ]; then
+              args+=(--build-arg "VITE_CS_AGENT_DISABLED=$VITE_CS_AGENT_DISABLED"
+                     --build-arg "VITE_CS_AGENT_WIKI_ENABLED=$VITE_CS_AGENT_WIKI_ENABLED"
+                     --build-arg "VITE_GUIDES_ENABLED=$VITE_GUIDES_ENABLED")
+            fi
+            docker build --pull --provenance=false --platform linux/amd64 --target prod \
+              "${args[@]}" --tag "$repo:$IMAGE_TAG" "$component"
+            docker push --quiet "$repo:$IMAGE_TAG" > /dev/null
+            echo "$component: pushed."
+          done
+
+      - name: Register the new revision and wait for the service
+        run: python3 .github/scripts/ecs_deploy.py deploy
+
+      - name: Smoke test through the load balancer
+        env:
+          APP_HOST: ${{ secrets.APP_HOST }}
+          SITE_BYPASS_TOKEN: ${{ secrets.SITE_BYPASS_TOKEN }}
+        run: python3 .github/scripts/ecs_smoke.py

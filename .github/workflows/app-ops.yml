@@ -1,0 +1,90 @@
+name: App ops
+
+# Manual ECS operations (MEG-347): roll back to an earlier task definition
+# revision, or stop/start the stg service to save cost. Run it from the branch
+# the Environment allows (staging for stg, main for prd); the deploy role
+# trusts only that Environment. Shares the deploy concurrency group, so it
+# waits for a running deploy instead of racing it.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment
+        type: choice
+        options: [stg, prd]
+        required: true
+      action:
+        description: rollback (previous released revision, or the one below) / scale (stg only)
+        type: choice
+        options: [rollback, scale]
+        required: true
+      revision:
+        description: rollback only — revision number; empty = newest released revision below the running one
+        type: string
+        required: false
+        default: ''
+      count:
+        description: scale only — task count (0 stops stg, 1 starts it)
+        type: choice
+        options: ['0', '1']
+        required: false
+        default: '0'
+
+permissions: {}
+
+jobs:
+  ops:
+    name: ${{ inputs.action }} ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: app-deploy-${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: app-deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      DEPLOY_ENV: ${{ inputs.environment }}
+      ACTION: ${{ inputs.action }}
+      ROLLBACK_REVISION: ${{ inputs.revision }}
+      DESIRED_COUNT: ${{ inputs.count }}
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      APP_PREFIX: ${{ secrets.APP_PREFIX }}
+    steps:
+      - name: Check the inputs
+        run: |
+          case "$DEPLOY_ENV:$GITHUB_REF" in
+            stg:refs/heads/staging|prd:refs/heads/main) ;;
+            *) echo "::error::Run $DEPLOY_ENV operations from its branch (staging for stg, main for prd)."; exit 1 ;;
+          esac
+          case "$ACTION" in rollback|scale) ;; *) echo "::error::Unknown action."; exit 1 ;; esac
+          if [ -z "$APP_PREFIX" ] || [ -z "$AWS_REGION" ]; then
+            echo "::error::Environment secret APP_PREFIX or variable AWS_REGION is missing (docs/app-deploy.md)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: app-ops-${{ inputs.environment }}-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Run the operation and wait for the service
+        run: python3 .github/scripts/ecs_deploy.py "$ACTION"
+
+      - name: Smoke test through the load balancer
+        # Nothing answers after scaling to 0.
+        if: inputs.action == 'rollback' || inputs.count == '1'
+        env:
+          APP_HOST: ${{ secrets.APP_HOST }}
+          SITE_BYPASS_TOKEN: ${{ secrets.SITE_BYPASS_TOKEN }}
+        run: python3 .github/scripts/ecs_smoke.py
