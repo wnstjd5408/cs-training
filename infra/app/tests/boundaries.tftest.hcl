@@ -219,26 +219,38 @@ run "aurora_port_boundaries" {
     error_message = "Each outbound 5432 rule belongs to its own task security group."
   }
 
-  # A rule added later under another resource name would not be covered by the asserts above. Count them in the file:
-  # exactly two rules sit on the cluster group, exactly two point at it, and 5432 is written only as local.db_port.
+  # A rule added later under another resource name, in any file, would not be covered by the asserts above.
+  # So count the source of EVERY .tf file in this folder (comment lines excluded). A rule that reaches the cluster
+  # group through a local or opens 5432 to a CIDR has to add a rule resource, a reference to the cluster group or a
+  # port number, and each of those changes one of these counts.
   assert {
     condition = (
-      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*data\\.aws_security_group\\.nrag_cluster\\.id\\s*$", file("${path.module}/network.tf"))) == 2 &&
-      length(regexall("(?m)^\\s*referenced_security_group_id\\s*=\\s*data\\.aws_security_group\\.nrag_cluster\\.id\\s*$", file("${path.module}/network.tf"))) == 2 &&
-      length(regexall("local\\.db_port", file("${path.module}/network.tf"))) == 8 &&
-      length(flatten([for f in fileset(path.module, "*.tf") : regexall("nrag_cluster\\.id", file("${path.module}/${f}"))])) == 4 &&
-      length(flatten([for f in fileset(path.module, "*.tf") : regexall("(?m)^[^#\\n]*5432", file("${path.module}/${f}"))])) == 1
+      # Rule resources of any kind: 5 inbound, 4 outbound, no legacy rule resource and no inline rule block.
+      length(regexall("(?m)^[^#\\n]*\"aws_vpc_security_group_ingress_rule\"", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 5 &&
+      length(regexall("(?m)^[^#\\n]*\"aws_vpc_security_group_egress_rule\"", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 4 &&
+      length(regexall("(?m)^[^#\\n]*aws_security_group_rule|^\\s*(ingress|egress)\\s*[{=]", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 0
     )
-    error_message = "network.tf must hold exactly the four 5432 rules; no other file may reference the cluster security group or the port."
+    error_message = "Security group rule count changed in infra/app: expected 5 inbound and 4 outbound rule resources and no inline or legacy rules."
+  }
+
+  assert {
+    condition = (
+      # The cluster group is named 5 times: its data source and the four rules (two on it, two pointing at it).
+      length(regexall("(?m)^[^#\\n]*nrag_cluster", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 5 &&
+      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*data\\.aws_security_group\\.nrag_cluster\\.id\\s*$", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 2 &&
+      length(regexall("(?m)^\\s*referenced_security_group_id\\s*=\\s*data\\.aws_security_group\\.nrag_cluster\\.id\\s*$", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 2 &&
+      # The port is written once (the local) and used 8 times (from and to of the four rules).
+      length(regexall("(?m)^[^#\\n]*5432", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 1 &&
+      length(regexall("(?m)^[^#\\n]*db_port", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 9
+    )
+    error_message = "Only the four rules in network.tf may reference the cluster security group or port 5432; no file may reach them another way."
   }
 
   # The DB job group has no inbound rule, and the app group still accepts only nginx from the ALB.
   assert {
     condition = (
-      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*aws_security_group\\.db_job\\.id\\s*$", file("${path.module}/network.tf"))) == 1 &&
-      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*aws_security_group\\.app\\.id\\s*$", file("${path.module}/network.tf"))) == 3 &&
-      length(regexall("resource \"aws_vpc_security_group_ingress_rule\"", file("${path.module}/network.tf"))) == 5 &&
-      length(regexall("resource \"aws_vpc_security_group_egress_rule\"", file("${path.module}/network.tf"))) == 4
+      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*aws_security_group\\.db_job\\.id\\s*$", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 1 &&
+      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*aws_security_group\\.app\\.id\\s*$", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 3
     )
     error_message = "Rule count changed: DB job group has one outbound rule only; app group has ALB inbound, HTTPS out and 5432 to the cluster."
   }
