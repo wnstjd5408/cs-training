@@ -147,11 +147,20 @@ variable "app_settings" {
         for k in keys(settings) : contains([
           "SUPABASE_URL", "NOTE_IMAGE_BUCKET", "GLOSSARY_IMAGE_BUCKET",
           "AI_DAILY_BUDGET_USD", "AI_MONTHLY_BUDGET_USD", "AI_INPUT_USD_PER_MTOK", "AI_OUTPUT_USD_PER_MTOK",
-          "CS_AGENT_DISABLED", "CS_AGENT_WIKI_ENABLED", "CS_AGENT_NOTE_HYBRID_ENABLED",
+          "CS_AGENT_DISABLED", "CS_AGENT_WIKI_ENABLED", "CS_AGENT_NOTE_HYBRID_ENABLED", "IMAGE_STORAGE",
         ], k)
       ])
     ])
     error_message = "app_settings에는 허용한 이름만 쓴다(variables.tf 참고). 비밀값은 앱 시크릿에 넣는다."
+  }
+
+  # 선택 값이다. 없거나 비면 앱이 Supabase를 쓴다. 모르는 값이면 앱이 시작하지 않으므로 plan에서 먼저 막는다
+  # (backend/app/config.py image_storage).
+  validation {
+    condition = alltrue([
+      for env, settings in var.app_settings : contains(["", "supabase", "s3"], trimspace(lookup(settings, "IMAGE_STORAGE", "")))
+    ])
+    error_message = "IMAGE_STORAGE는 supabase 또는 s3다."
   }
 
   # 앱은 stg·prd에서 아래 값이 없으면 시작하지 않는다(backend/app/config.py REQUIRED_WHEN_DEPLOYED).

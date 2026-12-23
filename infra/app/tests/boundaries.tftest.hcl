@@ -497,6 +497,54 @@ run "reject_placeholder_setting" {
   expect_failures = [var.app_settings]
 }
 
+# IMAGE_STORAGE is optional: the default app_settings above do not set it and still plan.
+run "image_storage_reaches_the_backend" {
+  command = apply
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        IMAGE_STORAGE          = "s3"
+      }
+    }
+  }
+
+  assert {
+    condition = contains([
+      for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.environment if c.name == "backend"
+    ][0], { name = "IMAGE_STORAGE", value = "s3" })
+    error_message = "The backend must receive IMAGE_STORAGE from app_settings."
+  }
+}
+
+run "reject_unknown_image_storage" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        IMAGE_STORAGE          = "S3"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
 run "reject_unknown_environment" {
   command = plan
 
