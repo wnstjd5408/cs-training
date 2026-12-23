@@ -1,6 +1,6 @@
 """E01~E03·E24 계정: 로그인, 로그아웃, 내 상태, 운영자 발급 (API spec v0.2 2.2·2.4, 1.2).
 
-로그인은 FastAPI가 Supabase Auth를 대신 부른다. 브라우저는 세션 쿠키만 가진다(D-007, D-032).
+로그인은 FastAPI가 인증 공급자(Supabase Auth 또는 Cognito)를 대신 부른다. 브라우저는 세션 쿠키만 가진다(D-007, D-032).
 """
 
 import logging
@@ -15,7 +15,9 @@ from app.auth import (
 )
 from app.auth_provider import (
     AccountInputRejected, AuthCreationUncertain, AuthProvider, AuthRateLimited, AuthSession, EmailExists, SessionTokens,
+    cleanup_id_of,
 )
+from app.cognito_auth import CognitoAuthProvider
 from app.config import SESSION_COOKIE
 from app.errors import FIELD_MESSAGES, ApiError, request_id_of
 from app.net import client_ip, ip_bucket
@@ -28,6 +30,9 @@ logger = logging.getLogger("app.accounts")
 
 router = APIRouter(prefix="/api")
 
+# 새 비밀번호의 최소 길이. 문자 종류는 강제하지 않는다(MEG-303 결정, 2026-12-23). 기존 비밀번호에는 적용되지 않는다.
+MIN_PASSWORD_LENGTH = 8
+
 
 class CreateAccountRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -37,7 +42,10 @@ class CreateAccountRequest(BaseModel):
 
     @field_validator("initial_password")
     @classmethod
-    def password_bytes(cls, value: str) -> str:
+    def password_length(cls, value: str) -> str:
+        # 빈 값은 위의 min_length가 required로 알린다. 짧은 값은 out_of_range가 된다(errors.py).
+        if len(value) < MIN_PASSWORD_LENGTH:
+            raise PydanticCustomError("string_too_short", "Password is too short", {"min_length": MIN_PASSWORD_LENGTH})
         # Auth의 bcrypt 한계는 문자 수가 아닌 UTF-8 바이트 수다. 조용한 잘림을 막는다.
         if len(value.encode("utf-8")) > 72:
             raise PydanticCustomError("string_too_long", "Password exceeds byte limit")
@@ -78,11 +86,12 @@ def create_account(
     try:
         supabase.create_member_profile(user_id, body.display_name)
     except Exception:  # Auth 생성 이후의 DB 오류는 연결 장애도 500이다(S12).
+        cleanup_id = cleanup_id_of(user_id)
         try:
-            auth.delete_auth_user(user_id)
+            auth.delete_auth_user(cleanup_id)
         except Exception:
             # 운영자가 대시보드에서 정리할 id만 남긴다. 이메일·비밀번호·외부 오류는 기록하지 않는다.
-            logger.error("request_id=%s stage=auth cleanup_failed auth_user_id=%s", request_id_of(request), user_id)
+            logger.error("request_id=%s stage=auth cleanup_failed auth_user_id=%s", request_id_of(request), cleanup_id)
         raise ApiError("internal_error", stage="db") from None
     return {"id": user_id, "role": "member"}
 
@@ -119,8 +128,14 @@ def _end_browser_session(request: Request, auth: AuthProvider) -> None:
     """이 요청의 세션 쿠키가 가리키는 Auth 세션을 끊는다. Auth 오류는 그대로 올린다.
 
     액세스 토큰이 만료됐으면 리프레시 쿠키로 갱신해서 얻은 토큰으로 끊는다. 리프레시 토큰이 Auth에
-    살아 남지 않게 한다.
+    살아 남지 않게 한다. Cognito는 리프레시 토큰으로 바로 끊는다. 먼저 갱신하면 쿠키에 있던 옛 토큰이 회전 유예
+    시간(60초) 동안 살아 있어, 복사해 둔 쿠키로 로그아웃한 세션을 이어 갈 수 있다.
     """
+    if isinstance(auth, CognitoAuthProvider):
+        auth.revoke_session(SessionTokens(
+            access_token=request.cookies.get(SESSION_COOKIE), refresh_token=refresh_token_to_revoke(request)
+        ))
+        return
     access_token = request.cookies.get(SESSION_COOKIE)
     if access_token and auth.revoke_session(
         SessionTokens(access_token=access_token, refresh_token=refresh_token_to_revoke(request))
