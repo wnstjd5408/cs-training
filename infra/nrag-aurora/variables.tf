@@ -79,11 +79,55 @@ variable "alert_email" {
   sensitive   = true
 }
 
-# A9: 백업 보존 1일. 벡터는 Supabase에서 다시 만들 수 있는 사본이다.
+# MEG-358: 시점 복구(PITR) 7일. 원본 DB를 이 클러스터로 옮기기 전에 복구 계약(MEG-329)에 맞춘다.
 variable "backup_retention_days" {
-  description = "자동 백업 보존 일수(A9)"
+  description = "자동 백업 보존 일수(시점 복구 기간)"
   type        = number
-  default     = 1
+  default     = 7
+
+  validation {
+    condition     = var.backup_retention_days >= 7 && var.backup_retention_days <= 35
+    error_message = "backup_retention_days는 7 이상 35 이하다. 복구 계약(MEG-329)이 시점 복구 7일을 요구한다."
+  }
+}
+
+# MEG-358: 이 파라미터를 정하면 기본값이 통째로 바뀐다. 적용 전에 지금 값을 조회해(README "원본 DB 준비") 이미 있는 라이브러리를 빠뜨리지 않는다.
+variable "shared_preload_libraries" {
+  description = "클러스터 파라미터 shared_preload_libraries에 넣을 라이브러리. 바꾸면 writer를 재시작해야 반영된다."
+  type        = list(string)
+  default     = ["pg_stat_statements", "pg_cron"]
+
+  validation {
+    condition     = contains(var.shared_preload_libraries, "pg_cron") && alltrue([for l in var.shared_preload_libraries : can(regex("^[a-z][a-z0-9_]*$", l))])
+    error_message = "shared_preload_libraries에는 pg_cron이 있어야 하고, 이름은 소문자·숫자·밑줄만 쓴다(공백 없이)."
+  }
+}
+
+# MEG-327 D2: AWS Backup 주간 백업을 8개 남긴다. 7일 간격 × 8 = 56일인데, 딱 56일이면 8주 전 백업이
+# 새 백업이 끝나기 전에 만료돼 잠깐 7개가 된다. 이틀 여유를 둔다(매주 새 백업 뒤 이틀 동안은 9개다).
+# 그 주 백업이 실패하면 이 여유로도 7개가 된다.
+variable "weekly_backup_retention_days" {
+  description = "주간 백업 보관 일수(기본 58일 = 8개 + 이틀 여유)"
+  type        = number
+  default     = 58
+
+  validation {
+    condition     = var.weekly_backup_retention_days >= 57
+    error_message = "weekly_backup_retention_days는 57 이상이다(주간 백업 8개를 항상 남긴다, MEG-327 D2)."
+  }
+}
+
+# 기본은 일요일 10:00 KST(01:00 UTC)다. 서울 리전의 기본 자동 백업·유지 관리 시간대로 알려진 13:00~21:00 UTC를 피했다
+# (이 구간은 문서로 다시 확인하지 않았다). 실제 시간대와 겹치면 이 값을 옮긴다(README "원본 DB 준비").
+variable "weekly_backup_schedule" {
+  description = "주간 백업 시각(Asia/Seoul 기준 AWS cron). 기본은 일요일 10:00."
+  type        = string
+  default     = "cron(0 10 ? * SUN *)"
+
+  validation {
+    condition     = can(regex("^cron\\([0-9]+ [0-9]+ \\? \\* (SUN|MON|TUE|WED|THU|FRI|SAT) \\*\\)$", var.weekly_backup_schedule))
+    error_message = "weekly_backup_schedule은 요일 하나를 정한 주 1회 cron이어야 한다. 예: cron(0 10 ? * SUN *)"
+  }
 }
 
 # 새 VPC 대역. 다른 VPC와 피어링하지 않으므로 겹쳐도 동작에는 문제가 없다. 콘솔에서 구분하기 쉽게 따로 둔다.
