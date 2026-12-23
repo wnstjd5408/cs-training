@@ -70,10 +70,30 @@ def test_schemas_differ_only_as_allowed(old, new):
     assert not unexpected and not unused, schema_catalog.describe(unexpected, unused)
 
 
+def wrong_rls(catalog, expected):
+    """RLS 값이 기대와 다른 표. 양쪽 값이 같으면 차이가 없어 비교로는 드러나지 않으므로 폴더마다 따로 본다."""
+    return {name: catalog.get(("rls", name)) for name in names(catalog, "table") if catalog.get(("rls", name)) != expected}
+
+
 def test_every_supabase_table_has_rls_enabled(old):
-    """양쪽 모두 꺼져 있으면 비교로는 드러나지 않는다. 운영 중인 Supabase에서는 RLS가 보안 기본값이다."""
-    assert names(old, "rls") == names(old, "table")
-    assert {name: old["rls", name] for name in names(old, "rls") if old["rls", name] != "on"} == {}
+    """운영 중인 Supabase에서는 RLS가 보안 기본값이다."""
+    assert wrong_rls(old, "on") == {}
+
+
+def test_no_aurora_table_has_rls_enabled(new):
+    """앱 역할은 BYPASSRLS가 없어, 정책 없이 RLS를 켜면 오류 없이 0행을 받는다."""
+    assert wrong_rls(new, "off") == {}
+
+
+@pytest.mark.parametrize(("change", "value"), [("enable", "on"), ("force", "off forced")])
+def test_rls_turned_on_in_aurora_is_detected(aurora_db, change, value):
+    new = schema_catalog.snapshot(CONTAINER, aurora_db, f"alter table public.notes {change} row level security;")
+    assert wrong_rls(new, "off") == {"notes": value}
+
+
+def test_rls_missing_in_supabase_is_detected(supabase_db):
+    old = schema_catalog.snapshot(CONTAINER, supabase_db, "alter table public.notes disable row level security;")
+    assert wrong_rls(old, "on") == {"notes": "off"}
 
 
 CHANGES = [
@@ -126,12 +146,6 @@ def test_the_same_change_in_both_folders_passes(supabase_db, aurora_db):
                                   + change.format(app=schema_support.APP_ROLE))
     unexpected, unused = schema_catalog.compare(old, new, schema_catalog.load_allowlist())
     assert not unexpected and not unused, schema_catalog.describe(unexpected, unused)
-
-
-def test_enabling_rls_in_aurora_is_reported(aurora_db, old):
-    new = schema_catalog.snapshot(CONTAINER, aurora_db, "alter table public.notes force row level security;")
-    unexpected, _ = schema_catalog.compare(old, new, schema_catalog.load_allowlist())
-    assert ("rls", "notes", "on", "off forced") in unexpected
 
 
 def test_allowlist_entry_without_a_matching_difference_is_reported(old, new):
