@@ -165,23 +165,6 @@ def test_other_client_errors_on_data_calls_are_config_errors(status):
         client_with(handler).rpc("rate_limit_hit", {})
 
 
-# 저장 키 해시: secret key로 서명한 HMAC
-def test_keyed_hash_is_stable_and_hides_the_input():
-    client = client_with(lambda r: httpx.Response(200, json=[]))
-
-    one = client.keyed_hash("203.0.113.1")
-
-    assert one == client.keyed_hash("203.0.113.1")
-    assert one != client.keyed_hash("203.0.113.2")
-    assert "203.0.113.1" not in one and len(one) == 32
-
-
-def test_keyed_hash_depends_on_the_secret_key():
-    other = SupabaseClient("https://project.supabase.co", "another-secret", httpx.Client())
-
-    assert client_with(lambda r: httpx.Response(200)).keyed_hash("x") != other.keyed_hash("x")
-
-
 def test_valid_shape_but_oversized_token_is_rejected_without_a_request():
     calls = []
     token = "a" * 2000 + "." + "b" * 2000 + "." + "c" * 200  # 각 구간은 상한 안이지만 전체가 4096자를 넘는다

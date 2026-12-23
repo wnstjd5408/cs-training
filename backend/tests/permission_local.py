@@ -21,6 +21,7 @@ from app.ai_explain import AiRuntime, get_ai_runtime
 from app.ai_ledger import SupabaseLedgerStore
 from app.config import REFRESH_COOKIE, SESSION_COOKIE
 from app.main import app
+from app.signing import keyed_hash
 from app.supabase import SupabaseClient, get_supabase
 from scripts import local_backend
 
@@ -181,7 +182,7 @@ class LocalMatrix:
                 # cookie beyond the application's maximum lifetime. No clock/auth mock.
                 refresh = self.cookies["member"][REFRESH_COOKIE].split(".", 2)[2]
                 client.cookies.set(REFRESH_COOKIE, session.encode_refresh_cookie(
-                    self.db.keyed_hash, refresh, int(session.now()) - 1))
+                    keyed_hash, refresh, int(session.now()) - 1))
             yield client
 
     def renew(self, role):
@@ -189,7 +190,7 @@ class LocalMatrix:
         assert auth is not None, "fixture Auth session issuance failed"
         self.cookies[role] = {
             SESSION_COOKIE: auth.access_token,
-            REFRESH_COOKIE: session.encode_refresh_cookie(self.db.keyed_hash, auth.refresh_token, session.new_deadline()),
+            REFRESH_COOKIE: session.encode_refresh_cookie(keyed_hash, auth.refresh_token, session.new_deadline()),
         }
 
     def prepare_request(self, endpoint, role, *, foreign=False, private=False):
