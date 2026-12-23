@@ -746,7 +746,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    Remove-Item plan.tfplan
    ```
 5. 앱 시크릿 값을 넣는다. 값은 저장소 밖 임시 파일로 넣고 바로 지운다. 키는 아래 셋이다(stg). prd는 `SUPABASE_SECRET_KEY`만 넣는다.
-   - `SUPABASE_SECRET_KEY`: stg Supabase의 secret key. 지금 Vercel staging 값과 같은 것을 쓴다.
+   - `SUPABASE_SECRET_KEY`: stg Supabase의 secret key(`sb_secret_`로 시작). 지금 Vercel staging 값과 같은 것을 쓴다. 공개 키(`sb_publishable_`)를 넣으면 태스크는 시작하지만 DB 함수 호출이 거부돼 노트 목록 등이 500(`SupabaseConfigError`)이 된다(MEG-348).
    - `SITE_PASSWORD`: 스테이징 공용 비밀번호. 한 줄, 16~128자(사용자 이름은 `cs`).
    - `SITE_BYPASS_TOKEN`: 노트 동기화 우회 값. 한 줄, 32~128자의 `A-Z a-z 0-9 _ -`.
    ```powershell
@@ -756,6 +756,10 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    Remove-Item "$env:TEMP\cs-app-stg.json"
    ```
    키가 하나라도 없으면 ECS가 태스크를 시작하지 않는다. nginx는 형식이 틀린 값이면 시작하지 않는다(MEG-344).
+   시크릿은 태스크가 시작할 때만 읽는다. 값을 바꾼 뒤에는 같은 태스크 정의로 태스크를 새로 띄운다. 태스크 정의 버전은 바뀌지 않아 배포 파이프라인과 겹치지 않는다.
+   ```powershell
+   aws ecs update-service --region ap-northeast-2 --cluster <owner>-cs-app --service <owner>-cs-app-stg --force-new-deployment --query "service.deployments[0].rolloutState"
+   ```
 6. 적용 뒤 읽기 전용으로 확인한다. 모의 시험은 이 폴더 밖에서 더한 규칙·경로를 보지 못하므로 아래로 본다.
    ```powershell
    $o   = "<owner>"
@@ -771,11 +775,15 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    `terraform plan`도 `db_subnets_have_no_internet_route` 검사로 기본 라우팅 테이블의 인터넷 경로를 경고한다.
 7. 배포 역할 ARN 등을 GitHub Environment에 넣고 배포를 켠다. 절차는 [AWS 앱 배포](../docs/app-deploy.md)의 "사람이 할 설정"을 따른다(MEG-347). 첫 배포 전까지 서비스는 태스크 0개이고, 태스크 정의의 이미지 태그 `bootstrap`은 아직 없다.
 
-**첫 배포 전에 남은 일**
+**첫 stg 배포에서 확인한 것** (2026-12-22, MEG-347·MEG-348)
 
 - 배포 워크플로는 자기 환경 패밀리의 최신 버전을 바탕으로 두 이미지(backend·frontend)를 바꿔 새 버전을 등록한다. 그래야 Terraform으로 바꾼 환경변수·시크릿 키·크기가 다음 배포에 반영된다. 등록 전에 실행·태스크 역할 ARN이 자기 환경 것인지 확인한다.
-- 배포 역할의 태스크 정의 등록은 자기 패밀리 ARN으로 좁혔다. AWS 서비스 권한 참조는 이를 지원한다고 적지만, ECS 개발자 안내서에는 `"Resource": "*"` 예시가 있다. 첫 배포(6·7번 이슈)에서 `AccessDenied`가 나면 등록 문장만 `*`로 되돌리고, 워크플로의 역할 ARN 확인을 필수로 둔다.
-- 실행 역할로 첫 태스크가 실제로 시작되는지는 7번 이슈에서 확인한다.
+- 배포 역할의 태스크 정의 등록을 자기 패밀리 ARN으로 좁힌 권한으로 등록과 서비스 변경이 됐다.
+- 실행 역할로 첫 태스크가 시작됐고, 태스크 역할로 Bedrock 호출이 됐다.
+- 태스크 공인 IP로는 바로 접속할 수 없다(ALB에서 오는 연결만 허용).
+- ALB는 사용자가 보낸 `X-Forwarded-For`가 두 줄이어도 한 줄로 합친 뒤 실제 주소를 덧붙인다. 그래서 앱은 위조 값과 상관없이 실제 주소로 로그인 제한을 센다.
+- 5MB가 넘는 요청은 길이를 알리든 안 알리든 413으로 끝난다(502가 아니다).
+- 태스크를 바꿀 때 옛 태스크는 ALB 연결 비우기(120초)를 마친 뒤 종료된다.
 
 **prd를 더할 때** (따로 승인받은 뒤): GitHub Environment `app-deploy-prd`를 만들어 `main`만 허용하고, `terraform.tfvars`에 `environments = ["stg", "prd"]`와 `app_settings.prd`를 넣은 뒤 plan·apply한다. 루트 주소는 전환 이슈(9번)까지 Vercel을 가리킨다.
 
