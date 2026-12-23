@@ -20,6 +20,9 @@ mock_provider "aws" {
   mock_data "aws_route_table" {
     defaults = { routes = [] }
   }
+  mock_data "aws_security_group" {
+    defaults = { id = "sg-0000000000000c1u5" }
+  }
   mock_resource "aws_acm_certificate" {
     defaults = {
       arn = "arn:aws:acm:ap-northeast-2:000000000000:certificate/mock"
@@ -117,7 +120,7 @@ run "network_boundaries" {
       aws_vpc_security_group_egress_rule.app_https.from_port == 443 &&
       aws_vpc_security_group_egress_rule.app_https.to_port == 443
     )
-    error_message = "App tasks may only open TCP 443 connections."
+    error_message = "App tasks may only open TCP 443 connections to the internet (5432 to the cluster is checked in aurora_port_boundaries)."
   }
 
   assert {
@@ -162,6 +165,88 @@ run "network_boundaries" {
   assert {
     condition     = toset(aws_lb.main.subnets) == toset(aws_subnet.alb[*].id) && toset(aws_lb.main.security_groups) == toset([aws_security_group.alb.id]) && !aws_lb.main.internal
     error_message = "The public ALB lives in the ALB subnets with only the ALB security group."
+  }
+}
+
+# MEG-358 AC-2: PostgreSQL (5432) on the Aurora cluster is reachable only from the app task and one-off DB job
+# security groups, never from the internet or any CIDR. infra/nrag-aurora declares no rule on that group
+# (its own test checks that), so the rules below are all the 5432 rules Terraform manages.
+run "aurora_port_boundaries" {
+  command = apply
+
+  assert {
+    condition = (
+      aws_security_group.app.id != aws_security_group.db_job.id &&
+      aws_security_group.app.id != data.aws_security_group.nrag_cluster.id &&
+      aws_security_group.db_job.id != data.aws_security_group.nrag_cluster.id
+    )
+    error_message = "Test setup: mocked security group ids must differ."
+  }
+
+  assert {
+    condition = {
+      for r in [aws_vpc_security_group_ingress_rule.cluster_from_app, aws_vpc_security_group_ingress_rule.cluster_from_db_job] :
+      r.referenced_security_group_id => "${r.security_group_id}|${r.ip_protocol}|${r.from_port}|${r.to_port}"
+      } == {
+      (aws_security_group.app.id)    = "${data.aws_security_group.nrag_cluster.id}|tcp|5432|5432"
+      (aws_security_group.db_job.id) = "${data.aws_security_group.nrag_cluster.id}|tcp|5432|5432"
+    }
+    error_message = "The cluster accepts TCP 5432 only, from the app and DB job security groups."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in [aws_vpc_security_group_ingress_rule.cluster_from_app, aws_vpc_security_group_ingress_rule.cluster_from_db_job] :
+      r.cidr_ipv4 == null && r.cidr_ipv6 == null && r.prefix_list_id == null
+    ])
+    error_message = "5432 must never be opened to a CIDR (including 0.0.0.0/0), an IPv6 range or a prefix list."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in [aws_vpc_security_group_egress_rule.app_to_cluster, aws_vpc_security_group_egress_rule.db_job_to_cluster] :
+      r.referenced_security_group_id == data.aws_security_group.nrag_cluster.id && r.ip_protocol == "tcp" &&
+      r.from_port == 5432 && r.to_port == 5432 && r.cidr_ipv4 == null && r.cidr_ipv6 == null && r.prefix_list_id == null
+    ])
+    error_message = "Outbound 5432 goes only to the cluster security group."
+  }
+
+  assert {
+    condition = (
+      aws_vpc_security_group_egress_rule.app_to_cluster.security_group_id == aws_security_group.app.id &&
+      aws_vpc_security_group_egress_rule.db_job_to_cluster.security_group_id == aws_security_group.db_job.id
+    )
+    error_message = "Each outbound 5432 rule belongs to its own task security group."
+  }
+
+  # A rule added later under another resource name would not be covered by the asserts above. Count them in the file:
+  # exactly two rules sit on the cluster group, exactly two point at it, and 5432 is written only as local.db_port.
+  assert {
+    condition = (
+      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*data\\.aws_security_group\\.nrag_cluster\\.id\\s*$", file("${path.module}/network.tf"))) == 2 &&
+      length(regexall("(?m)^\\s*referenced_security_group_id\\s*=\\s*data\\.aws_security_group\\.nrag_cluster\\.id\\s*$", file("${path.module}/network.tf"))) == 2 &&
+      length(regexall("local\\.db_port", file("${path.module}/network.tf"))) == 8 &&
+      length(flatten([for f in fileset(path.module, "*.tf") : regexall("nrag_cluster\\.id", file("${path.module}/${f}"))])) == 4 &&
+      length(flatten([for f in fileset(path.module, "*.tf") : regexall("(?m)^[^#\\n]*5432", file("${path.module}/${f}"))])) == 1
+    )
+    error_message = "network.tf must hold exactly the four 5432 rules; no other file may reference the cluster security group or the port."
+  }
+
+  # The DB job group has no inbound rule, and the app group still accepts only nginx from the ALB.
+  assert {
+    condition = (
+      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*aws_security_group\\.db_job\\.id\\s*$", file("${path.module}/network.tf"))) == 1 &&
+      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*aws_security_group\\.app\\.id\\s*$", file("${path.module}/network.tf"))) == 3 &&
+      length(regexall("resource \"aws_vpc_security_group_ingress_rule\"", file("${path.module}/network.tf"))) == 5 &&
+      length(regexall("resource \"aws_vpc_security_group_egress_rule\"", file("${path.module}/network.tf"))) == 4
+    )
+    error_message = "Rule count changed: DB job group has one outbound rule only; app group has ALB inbound, HTTPS out and 5432 to the cluster."
+  }
+
+  # The description cannot change later without replacing the group, and the name is what issue 3 looks up.
+  assert {
+    condition     = aws_security_group.db_job.name == "test-owner-cs-app-db-job" && aws_security_group.db_job.vpc_id == data.aws_vpc.main.id
+    error_message = "The DB job security group lives in the Aurora VPC with the owner prefix."
   }
 }
 

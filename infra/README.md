@@ -25,9 +25,9 @@ AWS 계정의 비용 경보, 감사 로그, 감사 이벤트 알림을 Terraform
 | `github-oidc/` | GitHub OIDC 공급자, IAM 역할 `<owner>-infra-plan`·`<owner>-infra-apply` | 글로벌 | 새로 만듦. CD 전용이며 상태 파일이 따로다. CD가 아니라 사람이 로컬에서 적용한다 |
 | `vercel-oidc/` | Vercel OIDC 공급자(team issuer), IAM 역할 `<owner>-vercel-bedrock-prd`·`<owner>-vercel-bedrock-preview`와 Bedrock 호출 정책, NRAG 질의 정책 `nrag-query`(`nrag.tf`) | 글로벌(호출 리전 ap-northeast-1, NRAG는 ap-northeast-2) | 새로 만듦(MEG-119, NRAG는 MEG-306). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "Vercel OIDC 역할"·"NRAG 앱·동기화 권한" 절 참고 |
 | `db-backup/` | 백업 버킷 `<owner>-cs-learning-db-backup`(공개 차단·SSE-S3·TLS 강제·버전 관리·수명 주기), IAM 역할 `<owner>-db-backup`과 업로드 정책 | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-94). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "DB·이미지 백업" 절 참고 |
-| `nrag-aurora/` | VPC `<owner>-nrag-aurora`(사설 서브넷 2개, 인바운드 없는 보안 그룹), Aurora PostgreSQL Serverless v2 클러스터 `<owner>-nrag-aurora`·writer 1대·파라미터 그룹, 시크릿 `<owner>-nrag-{reader,writer}-{stg,prd}`, ACU 경보·SNS 토픽 `<owner>-nrag-aurora-alerts` | ap-northeast-2 | 새로 만듦(MEG-306). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. DB 안의 스키마는 `nrag-db/`. "NRAG Aurora" 절 참고 |
+| `nrag-aurora/` | VPC `<owner>-nrag-aurora`(사설 서브넷 2개, 이 폴더에서는 규칙을 두지 않는 보안 그룹), Aurora PostgreSQL Serverless v2 클러스터 `<owner>-nrag-aurora`·writer 1대·파라미터 그룹, 시크릿 `<owner>-nrag-{reader,writer}-{stg,prd}`, ACU 경보·SNS 토픽 `<owner>-nrag-aurora-alerts`, 원본 DB 로그인 역할 시크릿 `<owner>-cs-db-{owner,authenticator,backup}-{stg,prd}`, AWS Backup 볼트·계획 `<owner>-nrag-aurora-weekly`와 역할 `<owner>-nrag-aurora-backup` | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-306, 원본 DB 준비는 MEG-358). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. DB 안의 스키마는 `nrag-db/`. "NRAG Aurora" 절 참고 |
 | `nrag-sync/` | IAM 역할 `<owner>-nrag-sync-stg`·`<owner>-nrag-sync-prd`(GitHub OIDC)와 동기화 정책 | 글로벌(조회·호출 리전 ap-northeast-2) | 새로 만듦(MEG-306). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "NRAG 앱·동기화 권한" 절 참고 |
-| `app/` | `nrag-aurora` VPC 안의 인터넷 게이트웨이·공개 서브넷 4개·보안 그룹 2개, Route 53 호스팅 영역, ACM 인증서, ALB `<owner>-cs-app`, ECR `<owner>-cs-app-<env>-{backend,frontend}`, ECS 클러스터·서비스, 로그 그룹, 시크릿 `<owner>-cs-app-<env>`, IAM 역할 `<owner>-cs-app-<env>-{execution,task,deploy}` | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-345). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 기반" 절 참고 |
+| `app/` | `nrag-aurora` VPC 안의 인터넷 게이트웨이·공개 서브넷 4개·보안 그룹 3개(ALB·앱·DB 작업)와 Aurora 5432 규칙 4개, Route 53 호스팅 영역, ACM 인증서, ALB `<owner>-cs-app`, ECR `<owner>-cs-app-<env>-{backend,frontend}`, ECS 클러스터·서비스, 로그 그룹, 시크릿 `<owner>-cs-app-<env>`, IAM 역할 `<owner>-cs-app-<env>-{execution,task,deploy}` | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-345). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 기반" 절 참고 |
 | `app-images/` | 이미지 버킷 `<owner>-cs-learning-{note,glossary}-images-<env>`(공개 차단·SSE-S3·TLS 강제·버전 관리·14일 보관), `app/` 태스크 역할에 붙이는 이미지 권한 정책 `app-images` | ap-northeast-2(정책은 글로벌) | 새로 만듦(MEG-349). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 이미지 버킷" 절 참고 |
 
 `imports.tf`의 `import` 블록이 콘솔 리소스를 상태로 가져온다. 가져온 리소스는 `plan`에서 변경·삭제가 0건이어야 한다.
@@ -413,11 +413,12 @@ CS Agent가 노트 문단을 의미로 찾을 때 쓰는 벡터 저장소다. �
 **구성**
 
 - 클러스터: Aurora PostgreSQL 17.9(pgvector 0.8.1), Serverless v2 0.5~2 ACU, 자동 일시정지 없음, writer 1대. 엔진 마이너 버전 자동 업그레이드와 유료 연장 지원은 끈다(A3·A4).
-- 접속: RDS Data API만 쓴다(A1). Vercel 함수는 VPC에 사설로 붙지 못해서 공개 HTTPS인 Data API로 부른다. 그래서 이 폴더는 인터넷 게이트웨이·NAT를 만들지 않고 보안 그룹에 규칙을 두지 않는다. 네트워크 시간 과금도 없다. `app/`(MEG-345)이 같은 VPC에 인터넷 게이트웨이와 앱용 공개 서브넷을 더하지만, DB 서브넷은 기본 라우팅 테이블을 써서 인터넷 경로가 없다.
+- 접속: 노트 검색은 RDS Data API만 쓴다(A1). Vercel 함수는 VPC에 사설로 붙지 못해서 공개 HTTPS인 Data API로 부른다. 그래서 이 폴더는 인터넷 게이트웨이·NAT를 만들지 않고 보안 그룹에 규칙을 두지 않는다. 원본 DB용 5432 규칙은 `app/`이 더한다(아래 "원본 DB 준비"). 네트워크 시간 과금도 없다. `app/`(MEG-345)이 같은 VPC에 인터넷 게이트웨이와 앱용 공개 서브넷을 더하지만, DB 서브넷은 기본 라우팅 테이블을 써서 인터넷 경로가 없다.
 - DB: 클러스터 하나에 `nrag_stg`·`nrag_prd` 둘(A2). 다른 환경 DB에는 접속 권한이 없다.
 - DB 사용자와 시크릿: 환경마다 질의용 `nrag_reader_<env>`(SELECT만)와 동기화용 `nrag_writer_<env>`(SELECT·INSERT·DELETE)를 둔다. Data API는 시크릿으로 DB 사용자를 고르므로, 시크릿 ARN을 나눠 IAM에서 환경·용도별로 권한을 준다. Terraform은 빈 시크릿만 만들고 값은 사람이 `nrag-db/set-password.ps1`로 넣는다. 그래서 상태 파일에 비밀번호가 남지 않는다. 마스터 비밀번호는 RDS가 관리하는 시크릿에 있고 스키마 적용에만 쓴다.
 - 비밀번호 암호화: Data API는 scram-sha-256으로 저장된 비밀번호만 받는다. 클러스터 파라미터 그룹이 `password_encryption`을 `scram-sha-256`으로 고정한다.
-- 백업과 삭제 보호: 백업 1일, 삭제 보호 켬, 마지막 스냅숏 없음(A9). 벡터는 Supabase 노트에서 다시 만드는 사본이다.
+- 백업과 삭제 보호: 시점 복구 7일, 삭제 보호 켬, 지울 때 최종 스냅숏 `<owner>-nrag-aurora-final`을 남긴다. AWS Backup이 주 1회 백업해 8개(56일)를 보관한다(MEG-358, MEG-327 D2). MEG-358 전에는 백업 1일에 최종 스냅숏이 없었다(A9).
+- 클러스터 파라미터: `password_encryption`과 `shared_preload_libraries`(`pg_stat_statements,pg_cron`)를 정한다. 뒤의 것은 재시작해야 반영된다(아래 "원본 DB 준비").
 - 경보: `ServerlessDatabaseCapacity` 최댓값이 1 ACU를 넘는 상태가 30분(5분 × 6) 이어지면 SNS로 메일을 보낸다. 내려오면 OK 메일도 온다. 경보를 만든 직후 첫 평가에서도 OK 알림이 한 번 나가는데, 보통 구독 확인 전이라 메일로 오지 않는다.
 
 **비용 (서울, 2026-12 기준 추정)**
@@ -427,7 +428,9 @@ CS Agent가 노트 문단을 의미로 찾을 때 쓰는 벡터 저장소다. �
 | 0.5 ACU 상시 | 약 USD 73 |
 | 시크릿 5개(마스터 1, 사용자 4) | 약 USD 2 |
 | 저장 공간·I/O·Data API 호출(노트 685문단 규모) | USD 1 미만 |
-| **합계** | **약 USD 75** |
+| 원본 DB 로그인 역할 시크릿 6개(MEG-358) | 약 USD 2.4 |
+| 주간 백업 8개와 7일 시점 복구의 백업 저장 공간(MEG-358, DB 5GB 이하로 가정) | USD 1 미만 |
+| **합계** | **약 USD 79** |
 | 최악(2 ACU로 한 달 내내) | 약 USD 292 |
 
 전체 비용은 `budget.tf`의 월 예산 경보가 본다. 쓰지 않는 기간에는 아래 "정리" 순서로 지운다. 클러스터를 멈춰도(stop) 7일 뒤 AWS가 자동으로 다시 켠다.
@@ -443,7 +446,7 @@ Infra CD는 이 폴더를 실행하지 않는다. AI는 `plan`·`apply`·스키�
    terraform init "-backend-config=../backend.hcl"
    terraform plan "-out=plan.tfplan"
    ```
-   `Plan: 16 to add, 0 to change, 0 to destroy.`가 나와야 한다(VPC 1, 기본 보안 그룹 1, 서브넷 2, DB 서브넷 그룹 1, 보안 그룹 1, 파라미터 그룹 1, 클러스터 1, 인스턴스 1, 시크릿 4, SNS 토픽 1, 구독 1, 경보 1). 개수가 다르면 적용하지 말고 PR에 알린다.
+   처음 만들 때는 `Plan: 27 to add, 0 to change, 0 to destroy.`가 나와야 한다(VPC 1, 기본 보안 그룹 1, 서브넷 2, DB 서브넷 그룹 1, 보안 그룹 1, 파라미터 그룹 1, 클러스터 1, 인스턴스 1, 시크릿 10, SNS 토픽 1, 구독 1, 경보 1, 백업 볼트 1, 백업 역할 1, 정책 연결 1, 백업 계획 1, 백업 대상 1). 개수가 다르면 적용하지 말고 PR에 알린다. 이미 적용한 클러스터에 MEG-358만 더할 때의 개수는 아래 "원본 DB 준비"에 있다.
 2. 적용한다. 클러스터와 인스턴스를 만드는 데 10~15분 걸린다. **이 시점부터 과금된다.**
    ```powershell
    terraform apply plan.tfplan
@@ -515,24 +518,152 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
 - Data API가 RDS 관리형 마스터 시크릿을 그대로 받는지.
 - `ALTER ROLE … PASSWORD` 문장이 CloudTrail 데이터 이벤트나 PostgreSQL 로그에 남는지. 이 클러스터는 로그를 CloudWatch로 보내지 않고, 이 계정의 트레일은 관리 이벤트만 기록한다. 다만 `ALTER ROLE`이 실패하면 PostgreSQL은 기본 설정에서 실패한 문장을 비밀번호째 오류 로그(RDS 콘솔의 로그)에 남긴다. `set-password.ps1`은 가장 흔한 원인(사용자 없음)을 먼저 확인해 막는다. `set-password.ps1`의 1단계가 실패했으면 원인을 고친 뒤 다시 실행해 비밀번호를 바꾸고, 그 로그는 이슈나 PR에 옮기지 않는다.
 
+**원본 DB 준비 (MEG-358, 사람, 승인 뒤)**
+
+앱의 원본 DB를 이 클러스터로 옮기기 전에 백업, `pg_cron`, 5432 경로, DB 로그인 역할 시크릿을 준비한다. 설계는 MEG-327 "Aurora 이전 설계 보고서 v1" 4절과 6절 2번이다. **적용과 재시작은 사람이 승인한 뒤에 한다.** 이 변경만으로는 앱 동작이 바뀌지 않는다. DB 역할·스키마(3번 이슈)와 PostgREST(4번 이슈)는 들어 있지 않다.
+
+| 바뀌는 것 | 폴더 | 내용 |
+|---|---|---|
+| 시점 복구 | `nrag-aurora/` | 자동 백업 보존 1일 → 7일 |
+| 최종 스냅숏 | `nrag-aurora/` | 클러스터를 지울 때 `<owner>-nrag-aurora-final` 스냅숏을 남긴다 |
+| `pg_cron` | `nrag-aurora/` | 클러스터 파라미터 `shared_preload_libraries = pg_stat_statements,pg_cron`. **writer를 재시작해야 반영된다** |
+| 주간 백업 | `nrag-aurora/` | AWS Backup 볼트·계획 `<owner>-nrag-aurora-weekly`, 역할 `<owner>-nrag-aurora-backup`. 일요일 04:00(KST)에 이 클러스터만 백업하고 56일(8개) 보관한다 |
+| 시크릿 | `nrag-aurora/` | 빈 시크릿 `<owner>-cs-db-{owner,authenticator,backup}-{stg,prd}` 6개 |
+| 5432 규칙 | `app/` | 보안 그룹 `<owner>-cs-app-db-job`과 규칙 4개 |
+
+- **5432 경계:** 클러스터 보안 그룹은 앱 태스크 보안 그룹(`<owner>-cs-app-app`)과 일회성 DB 작업 보안 그룹(`<owner>-cs-app-db-job`)에서 오는 TCP 5432만 받는다. CIDR로는 열지 않는다. 두 그룹은 나가는 5432도 클러스터 보안 그룹으로만 연다.
+- **규칙을 `app/`에 둔 까닭:** `app/`은 이미 `nrag-aurora/`의 VPC와 클러스터를 이름으로 조회한다. `nrag-aurora/`가 앱 보안 그룹을 조회하면 두 폴더가 서로를 먼저 적용해야 하는 관계가 된다. 그래서 클러스터 쪽 인바운드 규칙까지 `app/`이 갖는다. `nrag-aurora/main.tf`의 클러스터 보안 그룹에는 인라인 규칙을 넣지 않는다. 넣으면 `app/`이 더한 규칙을 지운다.
+- **보안 그룹 설명 문구:** 클러스터 보안 그룹의 설명은 `no inbound, Data API only`인 채로 둔다. 이름이나 설명을 바꾸면 Terraform이 그룹을 새로 만들려고 한다.
+- **DB 작업 보안 그룹:** 그룹과 5432 규칙만 여기서 만든다. 이 그룹을 쓰는 작업 정의, 이미지·로그·시크릿용 443 규칙은 3번 이슈가 더한다. 쓰는 태스크가 없는 동안 과금은 없다.
+- **환경 구분:** 앱 보안 그룹은 stg와 prd가 함께 쓴다. 보안 그룹으로는 환경을 나누지 못하고, DB 역할과 DB 접속 권한이 나눈다(`db/README.md`).
+- **시크릿을 읽는 쪽:** 이 변경은 어느 역할에도 읽기 권한을 주지 않는다. 권한은 쓰는 이슈가 준다.
+
+  | 시크릿 | DB 역할 | 읽을 쪽(예정) |
+  |---|---|---|
+  | `<owner>-cs-db-owner-<env>` | `cs_owner_<env>` | 일회성 DB 작업의 실행 역할(3번, 마이그레이션 적용) |
+  | `<owner>-cs-db-authenticator-<env>` | `cs_authenticator_<env>` | 앱 실행 역할 `<owner>-cs-app-<env>-execution`(4번, PostgREST 컨테이너) |
+  | `<owner>-cs-db-backup-<env>` | `cs_backup_<env>` | 일회성 DB 작업의 실행 역할(3번, 덤프와 대조) |
+
+  값은 사람이 넣는다. DB 역할을 만든 뒤(`db/migrations/cluster/00_roles.sql`) 비밀번호를 정해야 하므로 넣는 절차는 3번 이슈에서 정한다. Terraform은 시크릿 값을 만들지 않아 상태 파일에 비밀번호가 남지 않는다.
+- **백업 역할 권한:** AWS 관리형 정책 `AWSBackupServiceRolePolicyForBackup`을 붙인다. 이 정책은 리소스를 좁히지 않는다. 백업 대상은 계획의 대상 지정이 클러스터 ARN 하나로 정한다. 복원 정책은 붙이지 않았다. 복원 시험은 7번 이슈에서 한다.
+- **비용(추정):** 시크릿 6개 약 USD 2.4, 백업 저장 공간 USD 1 미만(DB 5GB 이하 가정)으로 월 약 USD 3~4가 늘어난다. 보안 그룹·규칙·볼트·계획은 과금이 없다. 실제 금액은 적용 뒤 청구서에서 확인한다.
+- **시험:** `nrag-aurora/tests/backup.tftest.hcl`과 `app/tests/boundaries.tftest.hcl`의 `aurora_port_boundaries`가 모의 공급자로 확인한다. AWS를 부르지 않는다. 실제 plan에 교체가 없는지와 백업 작업이 성공하는지는 아래 절차에서 사람이 확인한다.
+
+저장소 루트에서 시작한다. `$o`는 owner다.
+
+1. **지금 값을 확인한다(읽기 전용).** `shared_preload_libraries`를 정하면 기본값이 통째로 바뀐다. 지금 값에 `pg_stat_statements` 말고 다른 라이브러리가 있으면 `nrag-aurora/terraform.tfvars`의 `shared_preload_libraries`에 그것까지 넣는다. 기본값이 `pg_stat_statements`라는 것은 문서 검색으로만 확인했고 이 클러스터에서 조회하지는 않았다.
+   ```powershell
+   $o = "<owner>"
+   aws rds describe-db-cluster-parameters --region ap-northeast-2 --db-cluster-parameter-group-name "$o-nrag-aurora-pg17" --query "Parameters[?ParameterName=='shared_preload_libraries'].[ParameterValue,Source,ApplyType]" --output text
+   # 자동 백업 시간대와 유지 관리 시간대(UTC). 주간 백업은 토요일 19:00~20:00 UTC에 시작한다.
+   aws rds describe-db-clusters --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora" --query "DBClusters[0].[PreferredBackupWindow,PreferredMaintenanceWindow]" --output text
+   # AWS Backup이 이 리전에서 Aurora를 다루도록 켜져 있어야 한다. True여야 한다.
+   aws backup describe-region-settings --region ap-northeast-2 --query "ResourceTypeOptInPreference.Aurora"
+   ```
+   - 두 시간대 가운데 하나가 토요일 19:00~20:00 UTC와 겹치면 `weekly_backup_schedule`을 다른 시각으로 정한다. 겹칠 때 Aurora 백업이 실패하는지는 확인하지 못했다(RDS 인스턴스에는 이 제한이 있다).
+   - 마지막 값이 `False`면 적용해도 백업이 만들어지지 않는다. 계정 전체 설정이므로 직접 바꾸지 말고 계정 담당자와 먼저 정한다.
+2. **`nrag-aurora/`의 plan을 확인한다.**
+   ```powershell
+   cd infra\nrag-aurora
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `Plan: 11 to add, 2 to change, 0 to destroy.`가 나와야 한다.
+   - add 11: 시크릿 6, 백업 볼트 1, 백업 역할 1, 정책 연결 1, 백업 계획 1, 백업 대상 1.
+   - change 2(제자리 변경): 클러스터(`backup_retention_period` 1 → 7, `skip_final_snapshot` true → false, `final_snapshot_identifier` 추가), 파라미터 그룹(`shared_preload_libraries` 추가).
+   - **destroy나 교체(`-/+`, `must be replaced`)가 하나라도 있으면 적용하지 말고 PR에 알린다(AC-1).** 클러스터·writer·보안 그룹·파라미터 그룹·기존 시크릿 4개가 그 대상이면 안 된다.
+3. **적용한다.** 이 단계는 DB를 멈추지 않는다. 파라미터는 재시작 대기 상태로 남는다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   terraform plan    # No changes.여야 한다
+   aws rds describe-db-clusters --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora" --query "DBClusters[0].[BackupRetentionPeriod,DBClusterMembers[0].DBClusterParameterGroupStatus]" --output text
+   ```
+   마지막 명령이 `7`과 `pending-reboot`을 내야 한다.
+4. **writer를 재시작한다(따로 승인받은 시각에).**
+   - **영향:** writer가 한 대라 재시작하는 동안 DB 접속과 Data API 호출이 모두 실패한다. 그동안 CS Agent의 노트 의미 검색은 키워드 검색으로 대체된다. 걸리는 시간은 재 보지 않았으므로 아래 명령으로 잰다.
+   - **피할 시간:** 노트 동기화 워크플로가 도는 시간. 재시작과 겹치면 그 실행이 실패하고, 다음 실행에서 다시 맞춰진다.
+   ```powershell
+   Measure-Command {
+     aws rds reboot-db-instance --region ap-northeast-2 --db-instance-identifier "$o-nrag-aurora-writer" --query DBInstance.DBInstanceStatus
+     aws rds wait db-instance-available --region ap-northeast-2 --db-instance-identifier "$o-nrag-aurora-writer"
+   } | Select-Object TotalSeconds
+   aws rds describe-db-clusters --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora" --query "DBClusters[0].DBClusterMembers[0].DBClusterParameterGroupStatus" --output text   # in-sync
+   $cluster = terraform output -raw cluster_arn
+   $master  = terraform output -raw master_secret_arn
+   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql "SHOW shared_preload_libraries" --query "records[0][0].stringValue" --output text
+   ```
+   마지막 명령의 결과에 `pg_cron`이 있어야 한다. 확장 설치(`CREATE EXTENSION pg_cron`)와 예약은 `db/migrations/cluster/02_purge_schedule.sql`이 하고, 3번 이슈에서 적용한다.
+5. **노트 검색이 그대로 되는지 확인한다(AC-3).**
+   ```powershell
+   cd ..\nrag-db
+   $common = @{ Owner = $o; ClusterArn = $cluster; SecretArn = $master }
+   foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -Database "nrag_$e" @common }
+   ```
+   pgvector 버전, 열, 권한이 위 "스키마 적용"의 표와 같고 행 수가 재시작 전과 같아야 한다. 그다음 노트 동기화 워크플로를 한 번 실행해 성공하는지, stg에서 CS Agent 질의가 의미 검색으로 답하는지 본다.
+6. **`app/`의 plan을 확인하고 적용한다.** `infra/app`을 apply하기 전에 앱 시크릿에 넣어야 하는 값("앱 기반" 5단계)이 빠지지 않았는지 먼저 본다.
+   ```powershell
+   cd ..\app
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   이 변경만이면 `Plan: 5 to add, 0 to change, 0 to destroy.`다(보안 그룹 1, 규칙 4). 아직 적용하지 않은 다른 변경이 있으면 그만큼 더 나온다. **기존 보안 그룹(`-alb`, `-app`)의 교체나 삭제가 있으면 적용하지 않는다(AC-1).**
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   ```
+7. **5432 규칙을 읽기 전용으로 확인한다(AC-2).** 모의 시험은 이 폴더 밖에서 손으로 더한 규칙을 보지 못한다.
+   ```powershell
+   $sg = aws ec2 describe-security-groups --region ap-northeast-2 --filters "Name=group-name,Values=$o-nrag-aurora-cluster" --query "SecurityGroups[0].GroupId" --output text
+   aws ec2 describe-security-group-rules --region ap-northeast-2 --filters "Name=group-id,Values=$sg" --query "SecurityGroupRules[].[IsEgress,IpProtocol,FromPort,ToPort,CidrIpv4,CidrIpv6,ReferencedGroupInfo.GroupId]" --output text
+   ```
+   두 줄만 나와야 한다. 둘 다 `False tcp 5432 5432 None None sg-…`이고, 끝의 그룹 ID는 `$o-cs-app-app`과 `$o-cs-app-db-job`의 것이어야 한다. CIDR이 있는 줄이나 다른 포트가 있으면 PR에 알린다.
+8. **두 폴더에서 `terraform plan`이 `No changes.`인지 본다.** `nrag-aurora/`의 plan이 클러스터 보안 그룹의 규칙을 지우려 하면 적용하지 말고 PR에 알린다.
+9. **첫 주간 백업을 확인한다.** 다음 일요일 04:00(KST) 뒤에 아래 명령이 `COMPLETED` 한 줄을 내야 한다. 기다리지 않고 역할 권한을 확인하려면 AWS Backup 콘솔에서 이 볼트로 주문형 백업을 한 번 만든다(역할은 `<owner>-nrag-aurora-backup`, 보관 56일).
+   ```powershell
+   aws backup list-recovery-points-by-backup-vault --region ap-northeast-2 --backup-vault-name "$o-nrag-aurora-weekly" --query "RecoveryPoints[].[CreationDate,Status]" --output text
+   ```
+
+**원본 DB 준비 되돌리기**
+
+원본 DB를 옮기기 전(3·4번 이슈 적용 전)에만 그대로 되돌릴 수 있다. 되돌리는 코드 변경은 PR로 올리고 사람이 적용한다.
+
+| 되돌릴 것 | 방법 | 주의 |
+|---|---|---|
+| 5432 규칙 | `app/`에서 규칙 4개와 `db_job` 그룹을 뺀 코드로 apply(`5 to destroy`) | PostgREST나 DB 작업이 쓰고 있으면 접속이 끊긴다 |
+| `pg_cron` 파라미터 | `shared_preload_libraries` 블록을 뺀 코드로 apply한 뒤 writer를 다시 재시작한다 | 먼저 `cron.unschedule`로 예약을 지우고 `DROP EXTENSION pg_cron`을 한다. 재시작 동안 4단계와 같은 영향이 있다 |
+| 백업 보존 7일 | 값을 낮춘 코드로 apply(제자리 변경) | 낮춘 날수보다 오래된 시점으로는 복구할 수 없게 된다. 변수 검사가 7 미만을 막으므로 검사도 함께 고쳐야 한다 |
+| 주간 백업 | 볼트의 복구 지점을 먼저 지우고 `backup.tf`를 뺀 코드로 apply | 볼트는 복구 지점이 남아 있으면 지워지지 않는다. 지운 백업은 되살릴 수 없다 |
+| 시크릿 6개 | `main.tf`의 `prevent_destroy`를 로컬에서만 지우고 apply | 7일 복구 기간 동안 같은 이름으로 다시 만들 수 없다 |
+
 **정리 (사람)**
 
 두 장치가 실수로 지우는 것을 막는다. `app/`을 적용했다면 그 폴더부터 지운다("정리(삭제) 방법" 7단계). 같은 VPC에 서브넷과 게이트웨이가 있어 VPC를 지울 수 없다. 동기화 작업과 앱의 Aurora 경로를 먼저 끈다. 그다음 "NRAG 앱·동기화 권한" 절의 "되돌리기"대로 권한을 먼저 걷는다. 클러스터·시크릿이 사라지면 `nrag-sync/`와 `vercel-oidc/`의 plan이 이름 조회에서 실패하기 때문이다.
 
-- **`prevent_destroy`:** `main.tf`의 클러스터·writer 인스턴스·사용자 시크릿에 있다. 이것이 있으면 `terraform destroy`가 plan 단계에서 멈추고 아무것도 지우지 않는다. 지울 때만 `main.tf`에서 `lifecycle { prevent_destroy = true }` 블록 3개를 로컬에서 지운다. 이 수정은 커밋하지 않는다.
+- **`prevent_destroy`:** `main.tf`의 클러스터·writer 인스턴스·사용자 시크릿(NRAG, 원본 DB 로그인 역할)에 있다. 이것이 있으면 `terraform destroy`가 plan 단계에서 멈추고 아무것도 지우지 않는다. 지울 때만 `main.tf`에서 `lifecycle { prevent_destroy = true }` 블록 4개를 로컬에서 지운다. 이 수정은 커밋하지 않는다.
 - **클러스터 삭제 보호:** 클러스터만 막고 인스턴스는 막지 않는다(AWS 문서 "Deleting Aurora DB clusters and DB instances"). 그래서 위 `prevent_destroy`를 함께 둔다. 아래 첫 명령으로 끈다.
+
+- **주간 백업 볼트:** 복구 지점이 남아 있으면 볼트가 지워지지 않아 `destroy`가 중간에 멈춘다. 보관할 백업이 없는지 확인하고 AWS Backup 콘솔에서 볼트 `<owner>-nrag-aurora-weekly`의 복구 지점을 먼저 모두 지운다. **지운 백업은 되살릴 수 없다.**
 
 저장소 루트에서 시작한다.
 
 ```powershell
 cd infra\nrag-aurora
 $o = "<owner>"
-terraform plan -destroy   # prevent_destroy 블록을 지운 뒤. 16 to destroy여야 한다
+aws backup list-recovery-points-by-backup-vault --region ap-northeast-2 --backup-vault-name "$o-nrag-aurora-weekly" --query "length(RecoveryPoints)"   # 0이어야 한다
+terraform plan -destroy   # prevent_destroy 블록을 지운 뒤. 27 to destroy여야 한다
 aws rds modify-db-cluster --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora" --no-deletion-protection --apply-immediately --query DBCluster.DeletionProtection
 terraform destroy
 ```
 
-`plan -destroy`가 `prevent_destroy` 오류로 멈추면 삭제 보호를 끄지 않는다. 블록을 먼저 지우고 다시 확인한다. 삭제 보호를 끄는 명령은 `false`를 출력해야 한다. `destroy`는 마지막 줄이 `Destroy complete! Resources: 16 destroyed.`여야 하고 10분 넘게 걸릴 수 있다. 마지막 스냅숏은 만들지 않고 자동 백업도 함께 지워진다.
+`plan -destroy`가 `prevent_destroy` 오류로 멈추면 삭제 보호를 끄지 않는다. 블록을 먼저 지우고 다시 확인한다. 삭제 보호를 끄는 명령은 `false`를 출력해야 한다. `destroy`는 마지막 줄이 `Destroy complete! Resources: 27 destroyed.`여야 하고 10분 넘게 걸릴 수 있다.
+
+클러스터를 지울 때 최종 스냅숏 `<owner>-nrag-aurora-final`이 생기고 자동 백업은 함께 지워진다. 이 스냅숏은 Terraform이 관리하지 않아 `destroy` 뒤에도 남고 저장 공간이 과금된다. 같은 이름의 스냅숏이 이미 있으면 클러스터 삭제가 실패한다. 데이터를 보관할 필요가 없어지면 직접 지운다.
+
+```powershell
+aws rds describe-db-cluster-snapshots --region ap-northeast-2 --db-cluster-snapshot-identifier "$o-nrag-aurora-final" --query "DBClusterSnapshots[].[DBClusterSnapshotIdentifier,SnapshotCreateTime]" --output text
+aws rds delete-db-cluster-snapshot --region ap-northeast-2 --db-cluster-snapshot-identifier "$o-nrag-aurora-final" --query DBClusterSnapshot.Status   # 되돌릴 수 없다
+```
 
 끝나면 `main.tf`를 되돌린다(`git checkout -- main.tf`).
 
@@ -541,6 +672,7 @@ terraform destroy
 ```powershell
 # 1) 서울에서 삭제 예정 상태인 이 주인의 NRAG 시크릿 전체 ARN을 확인한다(DeletedDate가 있어야 한다)
 aws secretsmanager list-secrets --region ap-northeast-2 --include-planned-deletion --filters "Key=name,Values=$o-nrag-" --query "SecretList[].[ARN,DeletedDate]" --output text
+#    원본 DB 로그인 역할 시크릿은 "Key=name,Values=$o-cs-db-"로 찾는다
 # 2) 확인한 ARN 하나씩 영구 삭제한다
 $arn = '<위에서 확인한 전체 ARN>'
 aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --force-delete-without-recovery
@@ -693,7 +825,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 | 실행 | ECR `<owner>-cs-app-<env>-{backend,frontend}`, ECS 클러스터 `<owner>-cs-app`, 서비스·태스크 정의 `<owner>-cs-app-<env>`, 로그 그룹 `/ecs/<owner>-cs-app-<env>`(30일), 시크릿 `<owner>-cs-app-<env>` | 서비스는 0개로 시작한다 |
 | 역할 | `<owner>-cs-app-<env>-execution`·`-task`·`-deploy` | 배포 역할은 GitHub Environment `app-deploy-<env>`의 토큰만 받는다 |
 
-- **네트워크 경계:** 공개 라우팅 테이블은 ALB·앱 서브넷에만 연결한다. DB 서브넷은 기본 라우팅 테이블을 그대로 써서 인터넷 경로가 없다. 앱 보안 그룹은 ALB 보안 그룹에서 오는 8080(nginx)만 받고, 나가는 연결은 443만 연다. FastAPI(8000)는 같은 태스크의 nginx만 부른다.
+- **네트워크 경계:** 공개 라우팅 테이블은 ALB·앱 서브넷에만 연결한다. DB 서브넷은 기본 라우팅 테이블을 그대로 써서 인터넷 경로가 없다. 앱 보안 그룹은 ALB 보안 그룹에서 오는 8080(nginx)만 받는다. 나가는 연결은 인터넷으로 443, Aurora 클러스터 보안 그룹으로 5432만 연다(5432는 MEG-358, "NRAG Aurora" 절의 "원본 DB 준비"). FastAPI(8000)는 같은 태스크의 nginx만 부른다.
 - **ALB:** HTTP는 HTTPS로 돌린다. 주소(Host 헤더)가 맞지 않으면 403이다. 유휴 시간은 120초이고(AI 설명 최악 약 65초), `X-Forwarded-For`는 덧붙이기·포트 없음이다(MEG-339). 상태 확인은 nginx `/health`다. stg에서는 `/api/health`가 401이라 쓰지 않는다(MEG-344).
 - **태스크:** nginx(frontend)와 FastAPI(backend) 두 컨테이너, 종료 대기 120초. 백엔드는 `AI_AUTH_MODE=task_role`(D-082)로 태스크 역할을 쓴다. stg nginx는 `SITE_ACCESS=password`, prd는 `public`이다(D-083). ECS Exec는 끈다. 켜면 태스크 안에서 시크릿을 볼 수 있다.
 - **배포와 Terraform의 경계:** 서비스가 쓰는 태스크 정의 버전과 태스크 수는 배포 워크플로(6번 이슈)만 바꾼다. Terraform은 둘의 차이를 무시한다. Terraform으로 환경변수를 바꾸면 새 태스크 정의 버전만 생기고, 다음 배포 때 반영된다.
@@ -741,7 +873,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    ```powershell
    terraform plan "-out=plan.tfplan"
    ```
-   `Plan: 43 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때). change나 destroy가 있으면 적용하지 말고 PR에 알린다.
+   `Plan: 48 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. MEG-358의 DB 작업 보안 그룹 1개와 5432 규칙 4개 포함). change나 destroy가 있으면 적용하지 말고 PR에 알린다.
    ```powershell
    terraform apply plan.tfplan
    Remove-Item plan.tfplan
@@ -779,8 +911,9 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    $vpc = aws ec2 describe-vpcs --region ap-northeast-2 --filters "Name=tag:Name,Values=$o-nrag-aurora" --query "Vpcs[0].VpcId" --output text
    # 기본 라우팅 테이블(DB 서브넷)에 0.0.0.0/0 경로가 없어야 한다. []가 나와야 한다.
    aws ec2 describe-route-tables --region ap-northeast-2 --filters "Name=vpc-id,Values=$vpc" "Name=association.main,Values=true" --query "RouteTables[].Routes[] | [?DestinationCidrBlock=='0.0.0.0/0']"
-   # 앱 보안 그룹 규칙은 2개(ALB에서 8080, 밖으로 443), ALB 보안 그룹 규칙은 3개(80, 443, 앱으로 8080)여야 한다.
-   foreach ($g in "$o-cs-app-app", "$o-cs-app-alb") {
+   # 앱 보안 그룹 규칙은 3개(ALB에서 8080, 밖으로 443, 클러스터 보안 그룹으로 5432), ALB 보안 그룹 규칙은 3개(80, 443, 앱으로 8080),
+   # DB 작업 보안 그룹 규칙은 1개(클러스터 보안 그룹으로 5432)여야 한다. 5432 규칙은 MEG-358을 적용한 뒤에 있다.
+   foreach ($g in "$o-cs-app-app", "$o-cs-app-alb", "$o-cs-app-db-job") {
      $id = aws ec2 describe-security-groups --region ap-northeast-2 --filters "Name=group-name,Values=$g" --query "SecurityGroups[0].GroupId" --output text
      aws ec2 describe-security-group-rules --region ap-northeast-2 --filters "Name=group-id,Values=$id" --query "SecurityGroupRules[].[IsEgress,IpProtocol,FromPort,ToPort,CidrIpv4,ReferencedGroupInfo.GroupId]" --output text
    }
@@ -940,7 +1073,7 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    git checkout -- edge.tf
    cd ..
    ```
-   마지막 줄이 `Destroy complete!`여야 한다(stg만이면 44개). 등록업체의 네임서버는 지운 호스팅 영역을 가리키므로 도메인을 계속 쓰려면 등록업체 기본 네임서버로 되돌린다. 시크릿은 7일 뒤 삭제된다. 배포 워크플로가 등록한 태스크 정의 버전은 `destroy` 뒤에도 남는다(과금 없음). 지우려면 콘솔에서 `<owner>-cs-app-<env>` 패밀리의 버전을 등록 해제한 뒤 삭제한다.
+   마지막 줄이 `Destroy complete!`여야 한다(stg만이면 49개. 클러스터 보안 그룹에 붙인 5432 규칙도 여기서 지워진다). 등록업체의 네임서버는 지운 호스팅 영역을 가리키므로 도메인을 계속 쓰려면 등록업체 기본 네임서버로 되돌린다. 시크릿은 7일 뒤 삭제된다. 배포 워크플로가 등록한 태스크 정의 버전은 `destroy` 뒤에도 남는다(과금 없음). 지우려면 콘솔에서 `<owner>-cs-app-<env>` 패밀리의 버전을 등록 해제한 뒤 삭제한다.
 8. **NRAG 동기화 역할을 지운다.** 먼저 GitHub에서 동기화 워크플로를 끄고 `nrag-sync-stg`·`nrag-sync-prd` Environment를 지운다. 이 폴더는 클러스터·시크릿과 GitHub OIDC 공급자를 조회하므로 9·10단계보다 먼저 실행한다.
    ```powershell
    cd nrag-sync
@@ -948,16 +1081,16 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 4 destroyed.`여야 한다.
-9. **NRAG Aurora를 지운다.** 먼저 동기화 작업과 앱의 Aurora 경로를 끈다. `nrag-aurora/main.tf`의 `prevent_destroy` 블록 3개를 로컬에서만 지우고(커밋하지 않는다) 삭제 보호를 끈 뒤 이 폴더를 지운다. 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다. 자세한 내용은 "NRAG Aurora" 절의 "정리"에 있다.
+9. **NRAG Aurora를 지운다.** 먼저 동기화 작업과 앱의 Aurora 경로를 끈다. `nrag-aurora/main.tf`의 `prevent_destroy` 블록 4개를 로컬에서만 지우고(커밋하지 않는다) 주간 백업 볼트의 복구 지점을 지운 다음, 삭제 보호를 끄고 이 폴더를 지운다. 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다. 클러스터를 지우면 최종 스냅숏이 남는다. 볼트를 비우는 방법과 스냅숏을 지우는 방법은 "NRAG Aurora" 절의 "정리"에 있다.
    ```powershell
    cd nrag-aurora
-   terraform plan -destroy   # 16 to destroy여야 한다. prevent_destroy 오류가 나면 블록부터 지운다
+   terraform plan -destroy   # 27 to destroy여야 한다. prevent_destroy 오류가 나면 블록부터 지운다
    aws rds modify-db-cluster --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora" --no-deletion-protection --apply-immediately --query DBCluster.DeletionProtection
    terraform destroy
    git checkout -- main.tf
    cd ..
    ```
-   마지막 줄이 `Destroy complete! Resources: 16 destroyed.`여야 한다.
+   마지막 줄이 `Destroy complete! Resources: 27 destroyed.`여야 한다.
 10. **CD 역할을 지운다.** GitHub Environment 비밀값과 워크플로는 저장소에서 따로 지운다. 이 폴더는 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다.
    ```powershell
    cd github-oidc
@@ -1002,6 +1135,10 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    aws secretsmanager list-secrets --region ap-northeast-2 --include-planned-deletion --filters "Key=name,Values=$o-nrag-" --query "SecretList[].[Name,DeletedDate]" --output text   # 모두 DeletedDate가 있어야 한다
    aws sns list-topics --region ap-northeast-2 --query "Topics[?contains(TopicArn, '$o-nrag-')]"
    aws cloudwatch describe-alarms --region ap-northeast-2 --alarm-name-prefix "$o-nrag-" --query "MetricAlarms[].AlarmName"
+   aws secretsmanager list-secrets --region ap-northeast-2 --include-planned-deletion --filters "Key=name,Values=$o-cs-db-" --query "SecretList[].[Name,DeletedDate]" --output text   # 모두 DeletedDate가 있어야 한다
+   aws backup describe-backup-vault --region ap-northeast-2 --backup-vault-name "$o-nrag-aurora-weekly"   # ResourceNotFoundException
+   aws iam get-role --role-name "$o-nrag-aurora-backup"   # NoSuchEntity
+   aws rds describe-db-cluster-snapshots --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora" --query "DBClusterSnapshots[].DBClusterSnapshotIdentifier"   # 보관하기로 한 최종 스냅숏만 남아야 한다
    ```
 
 ## 알아 둘 것

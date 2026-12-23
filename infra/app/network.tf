@@ -142,7 +142,8 @@ resource "aws_vpc_security_group_ingress_rule" "app_from_alb" {
   to_port                      = local.nginx_port
 }
 
-# 나가는 연결은 HTTPS만 연다: ECR·로그·Secrets Manager·STS·Bedrock·Data API·Supabase(REST). DNS는 VPC 리졸버라 보안 그룹을 거치지 않는다.
+# 인터넷으로 나가는 연결은 HTTPS만 연다: ECR·로그·Secrets Manager·STS·Bedrock·Data API·Supabase(REST). DNS는 VPC 리졸버라 보안 그룹을 거치지 않는다.
+# 이 밖에 나가는 규칙은 아래 app_to_cluster(Aurora 5432, 클러스터 보안 그룹으로만) 하나다.
 resource "aws_vpc_security_group_egress_rule" "app_https" {
   security_group_id = aws_security_group.app.id
   description       = "HTTPS to AWS APIs and Supabase"
@@ -150,6 +151,73 @@ resource "aws_vpc_security_group_egress_rule" "app_https" {
   ip_protocol       = "tcp"
   from_port         = 443
   to_port           = 443
+}
+
+# ---------------------------------------------------------------------------
+# Aurora 5432(MEG-358). 클러스터에 직접 접속하는 것은 앱 태스크(PostgREST, Aurora 이전 4번)와
+# 일회성 DB 작업(마이그레이션·복원·대조, 3번)뿐이다. 인터넷이나 CIDR로는 열지 않는다.
+#
+# 클러스터 보안 그룹은 infra/nrag-aurora가 만든다. 그 그룹에 붙는 5432 규칙은 이 폴더가 가진다.
+# 이 폴더는 이미 nrag-aurora의 VPC·클러스터를 이름으로 조회한다. nrag-aurora가 앱 보안 그룹을 조회하면
+# 두 폴더가 서로를 기다리게 되므로, 양쪽 규칙을 모두 여기에 두어 방향을 하나로 유지한다.
+# 앱 보안 그룹은 stg와 prd가 함께 쓴다. 환경은 DB 역할과 접속 권한이 나눈다(MEG-327 설계 3.5절).
+# ---------------------------------------------------------------------------
+
+locals {
+  db_port = 5432
+}
+
+data "aws_security_group" "nrag_cluster" {
+  name   = "${var.owner}-nrag-aurora-cluster"
+  vpc_id = data.aws_vpc.main.id
+}
+
+# 일회성 DB 작업이 쓸 보안 그룹. 작업 정의와 나머지 나가는 규칙(이미지·로그·시크릿용 443)은 3번 이슈가 더한다.
+# 그룹을 여기서 만들어 5432를 여는 규칙 전부를 이 파일과 이 폴더의 시험 하나로 확인한다. 쓰는 태스크가 없는 동안 과금은 없다.
+resource "aws_security_group" "db_job" {
+  name        = "${local.name}-db-job"
+  description = "One-off DB job tasks - no inbound (MEG-358)"
+  vpc_id      = data.aws_vpc.main.id
+
+  tags = {
+    Name = "${local.name}-db-job"
+  }
+}
+
+resource "aws_vpc_security_group_ingress_rule" "cluster_from_app" {
+  security_group_id            = data.aws_security_group.nrag_cluster.id
+  description                  = "PostgreSQL from app tasks"
+  referenced_security_group_id = aws_security_group.app.id
+  ip_protocol                  = "tcp"
+  from_port                    = local.db_port
+  to_port                      = local.db_port
+}
+
+resource "aws_vpc_security_group_ingress_rule" "cluster_from_db_job" {
+  security_group_id            = data.aws_security_group.nrag_cluster.id
+  description                  = "PostgreSQL from one-off DB job tasks"
+  referenced_security_group_id = aws_security_group.db_job.id
+  ip_protocol                  = "tcp"
+  from_port                    = local.db_port
+  to_port                      = local.db_port
+}
+
+resource "aws_vpc_security_group_egress_rule" "app_to_cluster" {
+  security_group_id            = aws_security_group.app.id
+  description                  = "PostgreSQL to the Aurora cluster"
+  referenced_security_group_id = data.aws_security_group.nrag_cluster.id
+  ip_protocol                  = "tcp"
+  from_port                    = local.db_port
+  to_port                      = local.db_port
+}
+
+resource "aws_vpc_security_group_egress_rule" "db_job_to_cluster" {
+  security_group_id            = aws_security_group.db_job.id
+  description                  = "PostgreSQL to the Aurora cluster"
+  referenced_security_group_id = data.aws_security_group.nrag_cluster.id
+  ip_protocol                  = "tcp"
+  from_port                    = local.db_port
+  to_port                      = local.db_port
 }
 
 # DB 서브넷은 VPC 기본(main) 라우팅 테이블을 쓴다. 누가 기본 테이블에 인터넷 경로를 더하면 plan·apply 때 경고한다.
