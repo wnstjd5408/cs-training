@@ -638,6 +638,90 @@ run "reject_unknown_image_storage" {
   expect_failures = [var.app_settings]
 }
 
+# MEG-354: the four auth settings are optional. Every other run in this file leaves them out and still passes.
+run "auth_settings_reach_the_backend" {
+  command = apply
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
+        COGNITO_REGION         = "ap-northeast-2"
+        COGNITO_USER_POOL_ID   = "mock-pool-id"
+        COGNITO_CLIENT_ID      = "mock-client-id"
+      }
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for pair in [
+        { name = "AUTH_PROVIDER", value = "supabase" },
+        { name = "COGNITO_REGION", value = "ap-northeast-2" },
+        { name = "COGNITO_USER_POOL_ID", value = "mock-pool-id" },
+        { name = "COGNITO_CLIENT_ID", value = "mock-client-id" },
+      ] : contains([for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.environment if c.name == "backend"][0], pair)
+    ])
+    error_message = "The backend must receive the auth settings from app_settings."
+  }
+}
+
+# The app has no Cognito code yet and the DB is still Supabase. Every required value is set, so only AUTH_PROVIDER is wrong.
+run "reject_cognito_auth_provider_until_cutover" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "cognito"
+        COGNITO_REGION         = "ap-northeast-2"
+        COGNITO_USER_POOL_ID   = "mock-pool-id"
+        COGNITO_CLIENT_ID      = "mock-client-id"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_unknown_auth_provider" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "Supabase"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
 run "reject_unknown_environment" {
   command = plan
 

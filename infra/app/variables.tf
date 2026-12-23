@@ -148,6 +148,7 @@ variable "app_settings" {
           "SUPABASE_URL", "NOTE_IMAGE_BUCKET", "GLOSSARY_IMAGE_BUCKET",
           "AI_DAILY_BUDGET_USD", "AI_MONTHLY_BUDGET_USD", "AI_INPUT_USD_PER_MTOK", "AI_OUTPUT_USD_PER_MTOK",
           "CS_AGENT_DISABLED", "CS_AGENT_WIKI_ENABLED", "CS_AGENT_NOTE_HYBRID_ENABLED", "IMAGE_STORAGE",
+          "AUTH_PROVIDER", "COGNITO_REGION", "COGNITO_USER_POOL_ID", "COGNITO_CLIENT_ID",
         ], k)
       ])
     ])
@@ -161,6 +162,16 @@ variable "app_settings" {
       for env, settings in var.app_settings : contains(["", "supabase"], trimspace(lookup(settings, "IMAGE_STORAGE", "")))
     ])
     error_message = "IMAGE_STORAGE는 지금 supabase만 쓴다. s3는 MEG-349(버킷·권한) 적용 뒤 허용한다."
+  }
+
+  # 인증 설정 네 개(AUTH_PROVIDER, COGNITO_*)는 선택 값이다. 앱이 아직 읽지 않는다(Cognito 구현은 MEG-303 ④).
+  # cognito는 그 구현과 Aurora 전환 전까지 여기서 막는다. DB가 Supabase일 때 켜면 새 사용자 ID에 맞는 프로필이 없어
+  # 모든 로그인이 401이 된다(MEG-303 설계 7절). 풀 ID와 클라이언트 ID는 infra/app-auth의 output에서 얻는다.
+  validation {
+    condition = alltrue([
+      for env, settings in var.app_settings : contains(["", "supabase"], trimspace(lookup(settings, "AUTH_PROVIDER", "")))
+    ])
+    error_message = "AUTH_PROVIDER는 지금 supabase만 쓴다(비워도 된다). cognito는 앱의 Cognito 구현과 Aurora 전환 뒤에 허용한다."
   }
 
   # 앱은 stg·prd에서 아래 값이 없으면 시작하지 않는다(backend/app/config.py REQUIRED_WHEN_DEPLOYED).
