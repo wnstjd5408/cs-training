@@ -1,6 +1,5 @@
 """공통 계층 시험용 앱과 가짜 Supabase. 네트워크·DB 없이 돈다."""
 
-import hashlib
 import re
 from dataclasses import dataclass, field
 
@@ -14,6 +13,7 @@ from app.common import install_common_layer
 from app.config import SESSION_COOKIE
 from app.errors import ApiError
 from app.rate_limit import RateRule, rate_limited
+from app.signing import keyed_hash
 from app.supabase import AuthSession, Profile, SupabaseConfigError, SupabaseUnavailable, get_supabase
 
 ALLOWED_ORIGIN = "http://localhost:5173"
@@ -285,7 +285,8 @@ class FakeSupabase:
         return {p: f"https://storage.example.test/signed/{p}?token=EXAMPLE_ONLY" for p in paths if p in self.stored_images}
 
     def keyed_hash(self, value: str) -> str:
-        return hashlib.sha256(f"fake-secret:{value}".encode()).hexdigest()[:32]
+        """앱이 저장하는 키와 같은 해시. 시험이 카운터를 찾을 때 쓴다."""
+        return keyed_hash(value)
 
     def advance(self, seconds: float) -> None:
         self.now += seconds
