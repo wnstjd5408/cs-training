@@ -796,7 +796,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 - **배포와 Terraform의 경계:** 서비스가 쓰는 태스크 정의 버전과 태스크 수는 배포 워크플로(6번 이슈)만 바꾼다. Terraform은 둘의 차이를 무시한다. Terraform으로 환경변수를 바꾸면 새 태스크 정의 버전만 생기고, 다음 배포 때 반영된다.
 - **역할 경계:** 실행 역할은 자기 환경의 이미지·로그·앱 시크릿만 다룬다. 태스크 역할은 Bedrock 생성 모델(글로벌 추론 프로필), 서울 Titan, Data API, 자기 환경의 NRAG reader 시크릿만 쓴다. 이미지 버킷 권한은 `app-images/`가 따로 붙인다. 배포 역할은 자기 환경의 ECR 저장소에 올리고, 자기 환경의 서비스만 바꾸고, 자기 환경의 두 역할만 넘길 수 있다. 태스크 정의 등록은 자기 환경 패밀리(`<owner>-cs-app-<env>`)에만 할 수 있고, 서비스에는 그 패밀리 버전만 올릴 수 있다. 조회·목록은 리소스를 지정할 수 없어 모든 패밀리에 열려 있다.
 - **실행 역할 신뢰:** AWS 문서 예시대로 조건 없이 `ecs-tasks.amazonaws.com`만 받는다. 태스크 역할은 이 계정 ECS 리소스(`aws:SourceAccount`·`aws:SourceArn`)로 좁힌다.
-- **app_settings:** 허용한 이름 11개만 받는다(`variables.tf`). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 8개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 지금 `supabase`만 받는다. 앱에는 `s3` 선택지가 있지만 S3 버킷과 태스크 역할 권한이 아직 없어 plan에서 막고, MEG-349(버킷·권한) 적용 뒤 허용한다("앱 이미지 버킷" 절의 "앱을 S3로 바꿀 때"). 그 뒤 `s3`로 바꿀 때는 버킷 이름 두 개도 S3 버킷으로 함께 바꾼다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
+- **app_settings:** 허용한 이름 11개만 받는다(`variables.tf`). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 8개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 `supabase`와 `s3`를 받는다. `s3`는 이미지 버킷과 권한(`app-images/`)을 적용한 stg에서만 받고, prd는 plan에서 막는다(MEG-359). 저장소와 버킷 이름 두 개는 함께 바꿔야 한다. `s3`인데 버킷 이름이 `<owner>-cs-learning-{note,glossary}-images-<env>`가 아니거나, `supabase`인데 버킷 이름이 그 S3 이름이면 plan이 멈춘다. 바꾸는 절차는 "stg에서 S3를 단독으로 켜 보기" 절에 있다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
 - **ARN 참조:** VPC(`Name` 태그), 클러스터, NRAG reader 시크릿, GitHub OIDC 공급자를 이름으로 찾는다. `nrag-aurora/`와 `github-oidc/`를 적용한 뒤에만 plan이 된다.
 - **시간 과금:** ALB, 실행 중인 Fargate 태스크, 공인 IPv4 주소(ALB·태스크), 호스팅 영역, 시크릿이 과금된다. stg 태스크는 쓰지 않을 때 0개로 둘 수 있다. ALB와 호스팅 영역은 0개여도 과금되므로 수업이 끝나면 "정리(삭제) 방법"대로 지운다.
 - **시험:** `tests/boundaries.tftest.hcl`이 모의 공급자로 위 경계를 확인한다. AWS를 부르지 않는다.
@@ -965,13 +965,9 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 
 **앱을 S3로 바꿀 때** (MEG-336 분할안 E, 이 폴더를 적용한 뒤)
 
-지금은 `app/variables.tf`가 `IMAGE_STORAGE = "s3"`를 거부한다. PR을 병합해도 버킷은 사람이 apply해야 생기므로 이 제한은 MEG-349에서 풀지 않았다. E에서 다음 순서로 푼다.
+`app/variables.tf`는 stg의 `IMAGE_STORAGE = "s3"`를 받는다(MEG-359). prd는 버킷을 만들 때까지 계속 막는다. stg를 바꾸는 순서는 아래 "stg에서 S3를 단독으로 켜 보기" 절을 따른다.
 
-1. `app/variables.tf`의 `IMAGE_STORAGE` 값 검사에서 버킷이 있는 환경(stg)만 `s3`를 허용하고, `app/tests/boundaries.tftest.hcl`의 `reject_s3_image_storage_until_meg_349`를 그에 맞게 고치는 PR을 병합한다. prd는 버킷을 만들 때까지 계속 막는다.
-2. 이미지를 S3로 복사하고 대조한다.
-3. `app/terraform.tfvars`의 `app_settings.stg`에서 `IMAGE_STORAGE`를 `s3`로, `NOTE_IMAGE_BUCKET`과 `GLOSSARY_IMAGE_BUCKET`을 위 `bucket_names`의 `note`와 `glossary` 값으로 함께 바꿔 적용한다. 다음 배포 때 반영된다.
-
-**prd를 더할 때** (따로 승인받은 뒤): `app/`의 prd를 먼저 적용하고 `environments = ["stg", "prd"]`로 바꿔 plan·apply한다.
+**prd를 더할 때** (따로 승인받은 뒤): `app/`의 prd를 먼저 적용하고 `environments = ["stg", "prd"]`로 바꿔 plan·apply한다. prd 앱을 S3로 바꾸려면 `app/variables.tf`에서 `s3`를 받는 환경에 prd를 더하고 `app/tests/boundaries.tftest.hcl`의 `reject_s3_image_storage_in_prd`를 고치는 PR이 먼저 필요하다.
 
 **이미지는 남기고 `app/`만 지울 때:** 이 폴더가 붙인 정책이 남아 있으면 태스크 역할을 지울 수 없다. 앱 기반을 지우기 전에 정책만 뗀다.
 
@@ -983,6 +979,94 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 태스크 역할이 없는 동안 이 폴더의 plan에는 정책 추가(stg만이면 `1 to add`)가 계속 나온다. 이때는 그대로 apply하지 않는다. 버킷 정책의 관리자 ARN처럼 버킷 쪽만 바꿀 때는 `"-target=aws_s3_bucket_policy.image"`로 좁혀 적용한다. `app/`을 다시 적용한 뒤 이 폴더를 적용하면 정책이 다시 붙는다.
 
 버킷까지 지울 때는 "정리(삭제) 방법" 7단계의 앞부분(`app-images/`)을 따른다. 태스크 역할이 이미 없어도 된다. 정책을 먼저 뗐으므로 지워지는 리소스는 15개가 아니라 14개다(stg만일 때).
+
+## stg에서 S3를 단독으로 켜 보기 (MEG-359)
+
+**사람이 복사 → 전환 → 확인 → 되돌리기 → 정리 순서로 한다.** stg ECS 앱의 이미지 저장소만 S3로 잠깐 바꿔 권한, 서명 URL, 업로드, 삭제를 확인하고 Supabase로 되돌리는 절차다. DB와 인증은 그대로 Supabase를 쓴다. 설계는 MEG-336 "이미지 S3 이전 설계 점검 v4" 6절 E다. 2026-12-23 현재 실행한 적은 없다.
+
+**시작하기 전에 알아 둘 것**
+
+- **apply만으로는 앱이 바뀌지 않는다.** 새 태스크 정의 버전만 생기고, 다음 배포 때 반영된다.
+- **시험용 용어만 만들고 지운다.** stg ECS와 Vercel 스테이징은 Supabase 스테이징 DB를 함께 쓴다. S3에만 올린 이미지는 Vercel 스테이징 화면에서 깨진다.
+- **기존 노트와 용어는 지우거나 고치지 않는다.** 전환 중에 지우면 S3의 복사본만 지워지고 Supabase에 파일이 남는다.
+- 전환해 둔 동안 Vercel 스테이징에서 새로 올린 사전 이미지는 S3에 없어 stg ECS 화면에서 깨진다. 확인하는 동안에는 Vercel 스테이징에서 이미지를 올리지 않는다.
+- 버킷 이름과 파일 경로, 서명 URL은 이슈, PR, 채팅에 옮기지 않는다.
+
+**1. 복사**
+
+위 "이미지 S3 이전·대조" 절대로 stg의 노트와 사전을 각각 복사하고 `verify`가 0인지 확인한다. 덤프 → `copy` 미리 보기 → `copy --apply` → `verify` 순서다. 이 절차에서는 쓰기를 멈추지 않으므로, 복사한 뒤에 Vercel 스테이징에서 올린 이미지는 S3에 없다.
+
+**2. S3로 전환**
+
+1. `app-images/`에서 버킷 이름을 확인한다.
+   ```powershell
+   cd infra\app-images
+   terraform output bucket_names
+   ```
+2. `app/terraform.tfvars`의 `app_settings.stg`에서 세 값을 함께 바꾼다. **지금 값(Supabase 버킷 이름 두 개)은 되돌릴 때 쓰므로 저장소 밖에 적어 둔다.**
+
+   | 이름 | 바꿀 값 |
+   |---|---|
+   | `IMAGE_STORAGE` | `s3` |
+   | `NOTE_IMAGE_BUCKET` | `bucket_names`의 `note` |
+   | `GLOSSARY_IMAGE_BUCKET` | `bucket_names`의 `glossary` |
+
+   하나만 바꾸거나 노트와 사전을 뒤바꾸면 plan이 `app_settings` 검사에서 멈춘다.
+3. plan을 만든다.
+   ```powershell
+   cd ..\app
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `aws_ecs_task_definition.app["stg"]` 교체 하나, `Plan: 1 to add, 0 to change, 1 to destroy.`가 나와야 한다(stg만일 때). 백엔드 환경변수 세 개가 바뀌는 것 말고 다른 변경이 있으면 적용하지 말고 이슈에 알린다.
+4. 적용한다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   ```
+5. 배포한다. 다음 `staging` 병합을 기다리거나, 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다([AWS 앱 배포](../docs/app-deploy.md)). `aws ecs update-service --force-new-deployment`는 옛 태스크 정의를 다시 쓰므로 반영되지 않는다.
+6. 배포가 끝나면 stg 화면에서 노트를 열고, 브라우저 개발자 도구의 Network 탭에서 이미지 주소가 `s3.ap-northeast-2.amazonaws.com`으로 끝나는 호스트인지 본다. Supabase 주소면 아직 옛 태스크다.
+
+**3. 확인 (AC-1~4)**
+
+화면은 사람이 보고, 로그와 버킷은 AI가 읽기 전용으로 볼 수 있다. 결과는 MEG-359 작업 기록에 AC별로 남긴다.
+
+| AC | 확인할 것 | 방법 |
+|---|---|---|
+| AC-1 | 노트, 사전, AI 설명 화면에서 이미지가 열린다 | 이미지가 있는 노트, 사전 용어, AI 설명을 각각 연다 |
+| AC-2 | 5분이 지난 URL은 열리지 않고, 화면이 새 URL을 받는다 | Network 탭에서 이미지 주소를 복사해 두고 5분 넘게 기다린 뒤 새 탭에서 연다. 403이어야 한다. 화면 쪽은 이미지가 여러 개인 긴 노트를 열고 아래쪽 이미지까지 내리지 않은 채 5분 넘게 기다린 뒤 내려 본다. 이미지가 깨진 채 남지 않고 보여야 한다. 사전 용어도 5분 뒤에 다시 열어 본다 |
+| AC-3 | 시험용 용어로 업로드와 삭제가 되고, 삭제 작업이 `done`이 된다 | 운영자 화면에서 시험용 용어를 새로 만들고 이미지를 올려 보이는지 본다. 그 이미지와 용어를 지운 뒤 아래 SQL로 작업 상태를 본다 |
+| AC-4 | 버킷 주소로 직접 열면 거부된다 | 이미지 주소에서 `?` 뒤를 모두 지우고 새 탭에서 연다. 403(`AccessDenied`)이어야 한다 |
+
+AC-3의 삭제 작업은 Supabase SQL Editor에서 읽기 전용으로 본다. 경로는 출력하지 않는다.
+
+```sql
+select status, count(*), max(done_at) as last_done
+from storage_delete_jobs
+where bucket in ('<S3 노트 버킷>', '<S3 사전 버킷>')
+group by status;
+```
+
+`done`만 있어야 한다. `pending`이나 `failed`가 있으면 되돌리기 전에 원인을 본다. 태스크 역할에는 `ListBucket`이 없어 없는 파일을 열면 404가 아니라 403이 나온다("앱 이미지 버킷" 절).
+
+이미지가 열리지 않으면 CloudWatch 로그 그룹 `/ecs/<owner>-cs-app-stg`에서 `app.image_storage` 로그를 본다. 화면이 쓸 수 없는 상태면 아래 "급할 때"로 먼저 되돌린다.
+
+**4. 되돌리기 (AC-5)**
+
+1. **시험용 용어를 먼저 지운다.** S3로 전환해 둔 동안에 지워야 앱이 S3의 파일도 지운다. 위 SQL에 `pending`이 없는지 다시 본다. 노트 이미지 삭제 재시도는 지금 설정된 버킷의 작업만 처리하므로(`backend/app/supabase.py`의 `retry_note_image_deletions`), S3 버킷 이름으로 남은 `pending`은 되돌린 뒤 처리되지 않는다.
+2. `app/terraform.tfvars`의 세 값을 원래대로 바꾼다. `IMAGE_STORAGE = "supabase"`, 버킷 이름 두 개는 적어 둔 Supabase 버킷 이름이다. 버킷 이름을 S3 그대로 두면 plan이 멈춘다.
+3. 2단계의 3~5번처럼 plan(`1 to add, 0 to change, 1 to destroy`), apply, 배포를 한다.
+4. stg 화면에서 노트, 사전, AI 설명의 이미지가 다시 열리는지 본다(AC-5). 이미지 주소가 Supabase 주소여야 한다.
+
+**급할 때:** **App ops**의 `rollback`으로 옛 태스크 정의 버전에 돌아가면 Supabase 설정으로 바로 돌아간다([AWS 앱 배포](../docs/app-deploy.md)의 "되돌리기"). **그러나 이것만으로 끝내지 않는다.** tfvars를 원래대로 적용하지 않으면 다음 배포가 최신 태스크 정의의 S3 설정을 다시 가져온다. `staging` 병합을 멈추고 위 2~3번을 바로 한다.
+
+**5. 정리**
+
+- 시험용 용어가 사전에 남아 있지 않은지 stg ECS 화면과 Vercel 스테이징 화면에서 본다.
+- 시험으로 올렸다 지운 파일은 S3에 이전 버전으로 14일 남았다가 지워진다. 따로 지우지 않는다.
+- 1단계에서 복사한 이미지는 S3에 그대로 둔다. 8번(stg 전체 이전 연습)에서 다시 복사하면 없는 파일만 올라간다. 그 사이 Supabase에서 지운 이미지는 "S3에만 n개"로 나오므로 "이미지 S3 이전·대조" 절대로 사람이 정리한다.
+- 덤프 파일과 적어 둔 버킷 이름을 지운다.
+- AC별 결과, 걸린 시간, 발견한 문제를 MEG-359 작업 기록에 남긴다.
 
 ## 정리(삭제) 방법
 
