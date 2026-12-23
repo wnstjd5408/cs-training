@@ -765,9 +765,10 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    aws ecs update-service --region ap-northeast-2 --cluster <owner>-cs-app --service <owner>-cs-app-stg --force-new-deployment --query "service.deployments[0].rolloutState"
    ```
    **이미 도는 환경에 새 키를 더할 때**(예: `SESSION_SIGNING_KEY`)는 아래 순서를 지킨다. 값이 없는데 태스크 정의가 그 키를 참조하면 새 태스크가 시작하지 않는다.
+   MEG-353이 병합된 뒤에는 **어떤 이유로 `infra/app`을 apply하든 그 전에** 시크릿에 `SESSION_SIGNING_KEY` 값부터 넣는다. 다른 설정만 바꾸는 apply에도 이 키의 참조가 함께 들어간다.
 
    1. **시크릿에 값을 넣는다.** 위 명령은 JSON 전체를 바꾼다. 새 키만 넣지 말고 기존 키와 값도 모두 넣는다.
-   2. **plan을 확인하고 apply한다.** 새 태스크 정의 버전만 생기고 실행 중인 서비스는 바뀌지 않는다.
+   2. **plan을 확인하고 apply한다.** 태스크 정의가 교체되므로 `Plan: 1 to add, 0 to change, 1 to destroy.`가 나올 수 있다(환경 하나 기준). destroy 1은 Terraform이 만든 옛 태스크 정의 버전의 등록 해제이고, 실행 중인 서비스는 바뀌지 않는다. **그 밖의 destroy가 있으면 적용하지 말고 멈춘다.**
    3. **배포한다.** 다음 `staging` 병합을 기다리거나, 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다([AWS 앱 배포](../docs/app-deploy.md)). 위의 `--force-new-deployment`는 옛 태스크 정의를 다시 쓰므로 새 키가 연결되지 않는다.
 
    `SESSION_SIGNING_KEY`를 처음 연결하거나 값을 바꾸면 사용자는 다시 로그인해야 한다. 이미 받은 액세스 쿠키는 만료될 때까지(최대 1시간) 쓸 수 있고, 그 뒤 옛 리프레시 쿠키가 거절되고 지워진다. 속도 제한 횟수도 새로 센다. 이 키를 연결하기 전 버전으로 되돌려도 다시 로그인해야 한다.

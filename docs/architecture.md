@@ -219,7 +219,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 
 ## 8. 외부 의존성 · 환경변수
 
-변수 이름과 용도만 적는다. 값(키·역할 ARN·프로젝트 주소)은 이 문서에도 저장소에도 두지 않는다. 로컬은 git이 무시하는 `backend/.env`, 배포는 Vercel 환경변수에 둔다. 이름 목록의 원본은 [`backend/.env.example`](../backend/.env.example)과 [`frontend/.env.example`](../frontend/.env.example)이다. 값이 빈 줄은 설정하지 않은 것으로 본다(`APP_ENV`만 예외다).
+변수 이름과 용도만 적는다. 값(키·역할 ARN·프로젝트 주소)은 이 문서에도 저장소에도 두지 않는다. 로컬은 git이 무시하는 `backend/.env`, 배포는 Vercel 환경변수에 둔다. 이름 목록의 원본은 [`backend/.env.example`](../backend/.env.example)과 [`frontend/.env.example`](../frontend/.env.example)이다. 값이 빈 줄은 설정하지 않은 것으로 본다(예외는 `APP_ENV`와, `APP_ENV`가 `stg`·`prd`일 때의 `SESSION_SIGNING_KEY`다. 둘은 빈 값이면 앱이 시작하지 않는다).
 
 **외부 의존성**
 
@@ -236,7 +236,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 |---|---|---|---|
 | `SUPABASE_URL` | Supabase 프로젝트 주소 | 필수 | 백엔드(로컬·Vercel) |
 | `SUPABASE_SECRET_KEY` | 백엔드 전용 secret key. RLS를 우회하므로 프런트엔드·로그·URL에 넣지 않는다 | 필수. 용도별로 키를 따로 만든다 | 백엔드(로컬·Vercel) |
-| `SESSION_SIGNING_KEY` | 세션 쿠키의 만료 시각 서명과 속도 제한 키 해시에 쓰는 백엔드 전용 비밀값(MEG-353). 환경마다 다르게 만든다 | 없거나 비우면 `SUPABASE_SECRET_KEY`를 쓴다. `APP_ENV`가 `stg`·`prd`일 때 변수가 있는데 비었거나 32자보다 짧으면 앱이 시작하지 않는다. 값을 바꾸면 옛 리프레시 쿠키가 거절돼 다시 로그인해야 하고 속도 제한도 새로 센다. ECS에 연결하는 순서는 [인프라 가이드](../infra/README.md)의 "앱 기반" 5단계를 따른다 | 백엔드(ECS, 로컬·Vercel은 선택) |
+| `SESSION_SIGNING_KEY` | 세션 쿠키의 만료 시각 서명과 속도 제한 키 해시에 쓰는 백엔드 전용 비밀값(MEG-353). 환경마다 다르게 만든다 | 없거나 비우면 `SUPABASE_SECRET_KEY`를 쓴다. `APP_ENV`가 `stg`·`prd`일 때 변수가 있는데 비었거나 32자보다 짧으면 앱이 시작하지 않는다. Vercel·로컬은 길이를 검사하지 않는다. 값을 바꾸면 옛 리프레시 쿠키가 거절돼 다시 로그인해야 하고 속도 제한도 새로 센다. ECS에 연결하는 순서는 [인프라 가이드](../infra/README.md)의 "앱 기반" 5단계를 따른다 | 백엔드(ECS, 로컬·Vercel은 선택) |
 | `NOTE_IMAGE_BUCKET` | 노트 이미지 비공개 버킷 이름. 노트 읽기(E05)가 이 버킷의 서명 URL을 발급한다 | 이미지가 있는 노트를 읽을 때만 필요하다. 비어 있거나 영문·숫자·`.`·`_`·`-` 밖의 글자가 있으면 그 요청이 500이다. 이름이 틀려도 Storage가 오류를 주지 않아 이미지만 빠지고 `stage=storage ... unsigned_images` ERROR 로그가 남는다(MEG-73) | 백엔드(로컬·Vercel) |
 | `GLOSSARY_IMAGE_BUCKET` | 사전 이미지 공개 읽기 버킷 이름. 사전 읽기(E06)가 이 버킷의 공개 주소를 만든다(발급 요청 없음) | 이미지가 있는 용어를 읽을 때만 필요하다. 비어 있거나 영문·숫자·`.`·`_`·`-` 밖의 글자가 있으면 그 요청이 500이다. 버킷이 공개가 아니거나 이름이 틀리면 주소만 열리지 않는다(MEG-75) | 백엔드(로컬·Vercel) |
 | `NOTION_TOKEN` | 가져오기 전용 읽기 통합 토큰 | 가져오기 때만. 끝나면 폐기한다(2절 5번) | 운영자 로컬 |

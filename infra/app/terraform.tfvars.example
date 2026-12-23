@@ -6,7 +6,7 @@ domain_name = "<산 도메인, 예: example.click>"
 # environments = ["stg"]
 
 # 백엔드 환경변수(비밀 아님). 지금 Vercel staging(Preview) 값과 같은 이름·값을 넣는다.
-# 비밀값(SUPABASE_SECRET_KEY)과 이 폴더가 정하는 값(APP_ENV, AI_AUTH_MODE, ALLOWED_ORIGINS, BEDROCK_*, NRAG_*)은 넣지 않는다.
+# 비밀값(SUPABASE_SECRET_KEY, SESSION_SIGNING_KEY)과 이 폴더가 정하는 값(APP_ENV, AI_AUTH_MODE, ALLOWED_ORIGINS, BEDROCK_*, NRAG_*)은 넣지 않는다.
 app_settings = {
   stg = {
     SUPABASE_URL           = "<stg Supabase URL>"
