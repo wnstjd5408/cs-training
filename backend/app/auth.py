@@ -13,6 +13,7 @@ from app.config import REFRESH_COOKIE, SESSION_COOKIE
 from app.errors import ApiError
 from app.net import UNKNOWN_IP, client_ip
 from app.session import decode_refresh_cookie, has_session_cookie, stage_clear, stage_session
+from app.signing import keyed_hash
 from app.supabase import AuthSession, SupabaseClient, get_supabase
 
 OPERATOR_ROLE = "operator"
@@ -52,14 +53,14 @@ def _refreshed_session(request: Request, supabase: SupabaseClient) -> AuthSessio
     쿠키에 다시 싣는다(로그인부터 7일 고정). Auth 장애(SupabaseUnavailable)는 그대로 올려 503이 되고,
     이때 쿠키는 지우지 않는다(다음 요청이 다시 시도한다).
     """
-    cookie = decode_refresh_cookie(supabase.keyed_hash, request.cookies.get(REFRESH_COOKIE))
+    cookie = decode_refresh_cookie(keyed_hash, request.cookies.get(REFRESH_COOKIE))
     if cookie is None:
         return None
     session = supabase.refresh_session(cookie.refresh_token, forwarded_ip(request))
     if session is None:
         return None
     stage_session(
-        request, supabase.keyed_hash, session.access_token, session.refresh_token, session.expires_in, cookie.deadline
+        request, keyed_hash, session.access_token, session.refresh_token, session.expires_in, cookie.deadline
     )
     return session
 

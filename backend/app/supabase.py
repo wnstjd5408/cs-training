@@ -4,8 +4,6 @@
 노트 이미지 서명 URL 발급과 사전 이미지 공개 주소(Storage), SQL 함수 호출(RPC), CS Agent 대화·턴 읽기와 쓰기(REST).
 """
 
-import hashlib
-import hmac
 import logging
 import os
 import re
@@ -1522,10 +1520,6 @@ class SupabaseClient:
             {"id": f"in.({','.join(str(note_id) for note_id in ids)})", "select": "id,revision,title,is_published"},
         )
         return {row["id"]: row for row in rows}
-
-    def keyed_hash(self, value: str) -> str:
-        """이메일·IP 같은 원문 대신 저장할 키. secret key로 서명한 해시라 값을 되돌려 추측하기 어렵다."""
-        return hmac.new(self._secret_key.encode(), value.encode(), hashlib.sha256).hexdigest()[:32]
 
     def rpc(self, name: str, payload: dict[str, Any]) -> Any:
         response = self._request("POST", f"/rest/v1/rpc/{name}", json=payload, headers=self._headers())
