@@ -701,8 +701,42 @@ run "image_storage_reaches_the_backend" {
   }
 }
 
-# The app supports s3, but the bucket and the task role permission do not exist until MEG-349.
-run "reject_s3_image_storage_until_meg_349" {
+# MEG-359: stg accepts s3 once infra/app-images (MEG-349) is applied. The bucket names must follow that folder's rule.
+run "s3_image_storage_reaches_the_backend" {
+  command = apply
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-note-images-stg"
+        GLOSSARY_IMAGE_BUCKET  = "test-owner-cs-learning-glossary-images-stg"
+        IMAGE_STORAGE          = "s3"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for want in [
+        { name = "IMAGE_STORAGE", value = "s3" },
+        { name = "NOTE_IMAGE_BUCKET", value = "test-owner-cs-learning-note-images-stg" },
+        { name = "GLOSSARY_IMAGE_BUCKET", value = "test-owner-cs-learning-glossary-images-stg" },
+        ] : contains([
+          for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.environment if c.name == "backend"
+      ][0], want)
+    ])
+    error_message = "The backend must receive IMAGE_STORAGE = s3 and both S3 bucket names from app_settings."
+  }
+}
+
+# In the next four runs the only thing wrong is the pairing of IMAGE_STORAGE and the bucket names.
+# s3 with a Supabase bucket name left behind: the app would start and every image would break.
+run "reject_s3_with_supabase_note_bucket" {
   command = plan
 
   variables {
@@ -710,7 +744,128 @@ run "reject_s3_image_storage_until_meg_349" {
       stg = {
         SUPABASE_URL           = "https://stg.example.supabase.co"
         NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "test-owner-cs-learning-glossary-images-stg"
+        IMAGE_STORAGE          = "s3"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_s3_with_supabase_glossary_bucket" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-note-images-stg"
         GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "s3"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# Swapped buckets: the task role may read only notes/ in the note bucket and terms/ in the glossary bucket.
+run "reject_s3_with_swapped_buckets" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-glossary-images-stg"
+        GLOSSARY_IMAGE_BUCKET  = "test-owner-cs-learning-note-images-stg"
+        IMAGE_STORAGE          = "s3"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# Rolling back: IMAGE_STORAGE went back to supabase but a bucket name still points at S3.
+run "reject_supabase_with_s3_bucket" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "test-owner-cs-learning-glossary-images-stg"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_supabase_with_s3_note_bucket" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-note-images-stg"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# prd has no image buckets yet. The names follow the rule, so only the environment is wrong.
+# No run here checks the <env> part of the bucket name rule: while prd rejects s3, a rule pinned to "stg" passes too.
+# When prd is allowed, add a run where prd uses s3 with the stg bucket names and expect it to fail.
+run "reject_s3_image_storage_in_prd" {
+  command = plan
+
+  variables {
+    environments = ["stg", "prd"]
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+      prd = {
+        SUPABASE_URL           = "https://prd.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-note-images-prd"
+        GLOSSARY_IMAGE_BUCKET  = "test-owner-cs-learning-glossary-images-prd"
         IMAGE_STORAGE          = "s3"
         AI_DAILY_BUDGET_USD    = "1"
         AI_MONTHLY_BUDGET_USD  = "10"
@@ -737,6 +892,113 @@ run "reject_unknown_image_storage" {
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
         IMAGE_STORAGE          = "S3"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# MEG-354: the four auth settings are optional. Every other run in this file leaves them out and still passes.
+run "auth_settings_reach_the_backend" {
+  command = apply
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
+        COGNITO_REGION         = "ap-northeast-2"
+        COGNITO_USER_POOL_ID   = "mock-pool-id"
+        COGNITO_CLIENT_ID      = "mock-client-id"
+      }
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for pair in [
+        { name = "AUTH_PROVIDER", value = "supabase" },
+        { name = "COGNITO_REGION", value = "ap-northeast-2" },
+        { name = "COGNITO_USER_POOL_ID", value = "mock-pool-id" },
+        { name = "COGNITO_CLIENT_ID", value = "mock-client-id" },
+      ] : contains([for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.environment if c.name == "backend"][0], pair)
+    ])
+    error_message = "The backend must receive the auth settings from app_settings."
+  }
+}
+
+# The app has no Cognito code yet and the DB is still Supabase. Every required value is set, so only AUTH_PROVIDER is wrong.
+run "reject_cognito_auth_provider_until_cutover" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "cognito"
+        COGNITO_REGION         = "ap-northeast-2"
+        COGNITO_USER_POOL_ID   = "mock-pool-id"
+        COGNITO_CLIENT_ID      = "mock-client-id"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_unknown_auth_provider" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "Supabase"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# The value reaches the container as written, so a padded value must not pass the check.
+run "reject_padded_auth_provider" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = " supabase"
       }
     }
   }
