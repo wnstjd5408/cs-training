@@ -1012,20 +1012,24 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    | `GLOSSARY_IMAGE_BUCKET` | `bucket_names`의 `glossary` |
 
    하나만 바꾸거나 노트와 사전을 뒤바꾸면 plan이 `app_settings` 검사에서 멈춘다.
-3. plan을 만든다.
+3. **지금 서비스가 쓰는 태스크 정의 버전 번호를 적어 둔다.** 급하게 되돌릴 때 이 번호가 필요하다. 아래 명령이 내는 ARN의 맨 끝 `:` 뒤 숫자다.
+   ```powershell
+   aws ecs describe-services --region ap-northeast-2 --cluster <owner>-cs-app --services <owner>-cs-app-stg --query "services[0].taskDefinition" --output text
+   ```
+4. plan을 만든다.
    ```powershell
    cd ..\app
    terraform init "-backend-config=../backend.hcl"
    terraform plan "-out=plan.tfplan"
    ```
    `aws_ecs_task_definition.app["stg"]` 교체 하나, `Plan: 1 to add, 0 to change, 1 to destroy.`가 나와야 한다(stg만일 때). 백엔드 환경변수 세 개가 바뀌는 것 말고 다른 변경이 있으면 적용하지 말고 이슈에 알린다.
-4. 적용한다.
+5. 적용한다.
    ```powershell
    terraform apply plan.tfplan
    Remove-Item plan.tfplan
    ```
-5. 배포한다. 다음 `staging` 병합을 기다리거나, 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다([AWS 앱 배포](../docs/app-deploy.md)). `aws ecs update-service --force-new-deployment`는 옛 태스크 정의를 다시 쓰므로 반영되지 않는다.
-6. 배포가 끝나면 stg 화면에서 노트를 열고, 브라우저 개발자 도구의 Network 탭에서 이미지 주소가 `s3.ap-northeast-2.amazonaws.com`으로 끝나는 호스트인지 본다. Supabase 주소면 아직 옛 태스크다.
+6. 배포한다. 다음 `staging` 병합을 기다리거나, 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다([AWS 앱 배포](../docs/app-deploy.md)). `aws ecs update-service --force-new-deployment`는 옛 태스크 정의를 다시 쓰므로 반영되지 않는다.
+7. 배포가 끝나면 stg 화면에서 노트를 열고, 브라우저 개발자 도구의 Network 탭에서 이미지 주소가 `s3.ap-northeast-2.amazonaws.com`으로 끝나는 호스트인지 본다. Supabase 주소면 아직 옛 태스크다.
 
 **3. 확인 (AC-1~4)**
 
@@ -1047,25 +1051,59 @@ where bucket in ('<S3 노트 버킷>', '<S3 사전 버킷>')
 group by status;
 ```
 
-`done`만 있어야 한다. `pending`이나 `failed`가 있으면 되돌리기 전에 원인을 본다. 태스크 역할에는 `ListBucket`이 없어 없는 파일을 열면 404가 아니라 403이 나온다("앱 이미지 버킷" 절).
+`done`만 있어야 한다. 태스크 역할에는 `ListBucket`이 없어 없는 파일을 열면 404가 아니라 403이 나온다("앱 이미지 버킷" 절).
+
+**`pending`이 남으면 AC-3은 실패다.** 화면에서는 삭제가 성공으로 보여도 S3의 파일은 남아 있다. 사전 이미지 삭제는 S3 요청이 실패해도 204를 돌려주고 작업만 `pending`으로 남긴다(`backend/app/admin_glossary.py`의 `_remove_objects`). **이 작업은 다시 시도되지 않는다.** 자동 재시도는 노트 버킷에만 있다(`backend/app/supabase.py`의 `retry_note_image_deletions`). 업로드가 중간에 끊겨 남은 `pending`도 같다. 아래 순서로 사람이 정리한다.
+
+1. 원인을 본다. CloudWatch 로그 그룹 `/ecs/<owner>-cs-app-stg`에서 `object_delete_failed`를 찾는다. `kind`가 `SupabaseConfigError`면 권한이나 설정 문제이고, `SupabaseUnavailable`이면 연결 문제다. 원인은 MEG-359 작업 기록에 남긴다.
+2. 남은 작업의 경로를 Supabase SQL Editor에서 본다. 결과에 경로가 나오므로 이슈, PR, 채팅에 옮기지 않는다.
+   ```sql
+   select id, object_path from storage_delete_jobs
+   where bucket = '<S3 사전 버킷>' and status = 'pending';
+   ```
+3. **이미지 관리자**(`app-images/`의 `image_admin_arns`에 든 사람)가 S3 객체를 직접 지운다. 버킷 정책이 다른 사용자의 객체 접근을 거부한다.
+   ```powershell
+   aws s3 rm "s3://<S3 사전 버킷>/<경로>"
+   ```
+   지우지 않으면 파일이 현재 버전으로 남는다. 14일 뒤 지우는 규칙은 이전 버전에만 걸리므로, 현재 버전은 기간이 지나도 지워지지 않는다. 지운 뒤에는 이전 버전이 되어 14일 뒤 없어진다.
+4. 작업을 닫는다. 앱에는 사전 작업을 닫는 길이 없어 **사람이 DB를 직접 고쳐야 한다.** 아래 SQL은 사람이 Supabase SQL Editor에서 실행한다(AI는 원격 DB에 쓰지 않는다). 3번에서 지운 작업의 `id`만 넣는다.
+   ```sql
+   update storage_delete_jobs set status = 'done', done_at = now()
+   where id in (<2번의 id>) and bucket = '<S3 사전 버킷>' and status = 'pending';
+   ```
+   앱이 삭제에 성공했을 때 쓰는 값과 같다(`remove_glossary_objects`). 바뀐 행 수가 넣은 `id` 수와 같은지 본다.
 
 이미지가 열리지 않으면 CloudWatch 로그 그룹 `/ecs/<owner>-cs-app-stg`에서 `app.image_storage` 로그를 본다. 화면이 쓸 수 없는 상태면 아래 "급할 때"로 먼저 되돌린다.
 
 **4. 되돌리기 (AC-5)**
 
-1. **시험용 용어를 먼저 지운다.** S3로 전환해 둔 동안에 지워야 앱이 S3의 파일도 지운다. 위 SQL에 `pending`이 없는지 다시 본다. 노트 이미지 삭제 재시도는 지금 설정된 버킷의 작업만 처리하므로(`backend/app/supabase.py`의 `retry_note_image_deletions`), S3 버킷 이름으로 남은 `pending`은 되돌린 뒤 처리되지 않는다.
+1. **시험용 용어를 먼저 지운다.** S3로 전환해 둔 동안에 지워야 앱이 S3의 파일도 지운다. 3단계의 SQL에 `pending`이 없는지 다시 본다. 있으면 3단계의 정리 순서를 먼저 끝낸다. S3 버킷 이름으로 남은 `pending`은 되돌린 뒤에도 처리되지 않는다. 사전 작업은 재시도가 없고, 노트 재시도는 지금 설정된 버킷의 작업만 본다.
 2. `app/terraform.tfvars`의 세 값을 원래대로 바꾼다. `IMAGE_STORAGE = "supabase"`, 버킷 이름 두 개는 적어 둔 Supabase 버킷 이름이다. 버킷 이름을 S3 그대로 두면 plan이 멈춘다.
-3. 2단계의 3~5번처럼 plan(`1 to add, 0 to change, 1 to destroy`), apply, 배포를 한다.
+3. 2단계의 4~6번처럼 plan(`1 to add, 0 to change, 1 to destroy`), apply, 배포를 한다.
 4. stg 화면에서 노트, 사전, AI 설명의 이미지가 다시 열리는지 본다(AC-5). 이미지 주소가 Supabase 주소여야 한다.
 
-**급할 때:** **App ops**의 `rollback`으로 옛 태스크 정의 버전에 돌아가면 Supabase 설정으로 바로 돌아간다([AWS 앱 배포](../docs/app-deploy.md)의 "되돌리기"). **그러나 이것만으로 끝내지 않는다.** tfvars를 원래대로 적용하지 않으면 다음 배포가 최신 태스크 정의의 S3 설정을 다시 가져온다. `staging` 병합을 멈추고 위 2~3번을 바로 한다.
+**급할 때** (화면을 쓸 수 없어 위 순서를 기다릴 수 없을 때)
+
+1. `staging` 병합을 멈춘다.
+2. Actions → **App ops** → **Run workflow**에서 브랜치 `staging`, `environment`는 `stg`, `action`은 `rollback`을 고르고, **`revision`에 2단계 3번에서 적어 둔 번호를 넣는다**([AWS 앱 배포](../docs/app-deploy.md)의 "되돌리기"). 로그 끝의 `ROLLED_BACK stg to revision <번호>`를 확인한다.
+3. **여기서 끝내지 않는다.** 위 2~3번(tfvars 되돌리기, apply, 배포)을 바로 한다. 하지 않으면 다음 배포가 최신 태스크 정의의 S3 설정을 다시 가져온다.
+
+**`revision`을 비우지 않는다.** 비우면 지금 버전과 이미지가 다른 가장 최근 버전을 고른다(`.github/scripts/ecs_deploy.py`의 `rollback_target`). 이 절차에서는 그 버전이 되돌아갈 곳이 아니다.
+
+| 전환을 배포한 방법 | `revision`을 비우면 |
+|---|---|
+| 같은 커밋을 **Re-run all jobs**로 다시 배포 | 이미지가 같은 직전 버전(Supabase 설정)을 건너뛴다. 더 옛 커밋의 버전으로 가거나, 그런 버전이 없으면 `No earlier released revision with different images`로 멈춘다 |
+| 새 병합으로 배포 | 직전 버전으로 가지만, 맞는 것은 그 뒤 다른 배포가 없었을 때뿐이다 |
+| 전환한 뒤 새 병합이 한 번 더 배포됨 | 그 앞의 버전, 곧 S3 설정이 든 버전으로 간다. 되돌려지지 않는다 |
+
+전환한 뒤 새 병합이 배포됐으면 적어 둔 번호의 버전은 그 병합보다 옛 코드다. 번호를 넣어 되돌리면 코드도 함께 옛것이 되고, 3번의 배포가 최신 코드를 Supabase 설정으로 다시 올린다. 적어 둔 번호가 없으면 ECS 콘솔에서 서비스의 배포 기록을 보고 S3로 바꾸기 직전 버전을 찾는다.
 
 **5. 정리**
 
 - 시험용 용어가 사전에 남아 있지 않은지 stg ECS 화면과 Vercel 스테이징 화면에서 본다.
-- 시험으로 올렸다 지운 파일은 S3에 이전 버전으로 14일 남았다가 지워진다. 따로 지우지 않는다.
+- 시험으로 올렸다 지운 파일은 삭제 작업이 `done`이면 S3에 이전 버전으로 14일 남았다가 지워진다. 따로 지우지 않는다. `pending`으로 남았던 작업은 3단계의 정리 순서로 끝냈는지 본다.
 - 1단계에서 복사한 이미지는 S3에 그대로 둔다. 8번(stg 전체 이전 연습)에서 다시 복사하면 없는 파일만 올라간다. 그 사이 Supabase에서 지운 이미지는 "S3에만 n개"로 나오므로 "이미지 S3 이전·대조" 절대로 사람이 정리한다.
-- 덤프 파일과 적어 둔 버킷 이름을 지운다.
+- 덤프 파일과 적어 둔 버킷 이름, 버전 번호를 지운다.
 - AC별 결과, 걸린 시간, 발견한 문제를 MEG-359 작업 기록에 남긴다.
 
 ## 정리(삭제) 방법
