@@ -130,6 +130,15 @@ resource "aws_cognito_user_pool_client" "app" {
   # 사용자는 자기 액세스 토큰으로 UpdateUserAttributes를 직접 부를 수 있다. 쓰기 속성을 지정하지 않으면
   # 표준 속성을 모두 고칠 수 있어, 이메일(로그인 별칭)을 바꿀 수 있다. email을 빼고 쓰이지 않는 속성 하나만 남긴다.
   # 빈 목록은 "지정하지 않음"과 같아 쓸 수 없다(설계 3.2절).
+  #
+  # 알려진 남은 위험: 이 제한은 UpdateUserAttributes만 막는다. AdminInitiateAuth로 받은 액세스 토큰에는
+  # aws.cognito.signin.user.admin 범위가 들어 있어, 토큰을 가진 사용자는 자기 계정의 ChangePassword·DeleteUser·
+  # GlobalSignOut을 IAM 서명 없이 직접 부를 수 있다. 영향은 토큰 주인의 계정에만 미친다.
+  # 앱은 토큰을 HttpOnly 쿠키로만 내려 주므로(backend/app/session.py _COOKIE_FLAGS) 페이지 스크립트(XSS)는 읽지 못한다.
+  # 사용자가 자기 브라우저에서 쿠키를 꺼내 쓰는 것은 막지 못한다.
+  # 설정으로는 막을 수 없다. 리소스 서버와 allowed_oauth_scopes는 관리형 로그인(OAuth)에만 적용되고,
+  # 이 범위를 빼면 앱이 요청마다 부르는 GetUser도 거절된다. 앱 구현 이슈(설계 6절 ④)에서 다룬다
+  # (infra/README.md "알려진 남은 위험").
   write_attributes = ["locale"]
 
   # 관리형 로그인 화면(OAuth)은 쓰지 않는다.

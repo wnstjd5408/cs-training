@@ -910,6 +910,14 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 
 `GetUser`, `GetTokensFromRefreshToken`, `RevokeToken`은 토큰이나 클라이언트 ID로 인가하므로 IAM 권한이 필요 없다. 계정 가져오기에 쓸 CloudWatch 로그 역할은 계정 이전 도구 이슈(MEG-303 설계 6절 ⑤)에서 만든다.
 
+**알려진 남은 위험: 사용자가 자기 액세스 토큰으로 Cognito를 직접 부를 수 있다**
+
+- **무엇이 되는가:** `AdminInitiateAuth`로 받은 액세스 토큰에는 `aws.cognito.signin.user.admin` 범위가 들어 있다(AWS 문서: API 인증으로 받은 토큰은 이 범위를 갖는다). 이 범위의 토큰으로는 IAM 서명 없이 자기 계정의 `ChangePassword`, `DeleteUser`, `GlobalSignOut`을 부를 수 있다. 쓰기 속성 제한은 `UpdateUserAttributes`만 막고 이 호출들은 막지 않는다.
+- **영향:** 모두 토큰 주인의 계정에만 미친다. 다른 사람의 계정은 건드릴 수 없다. 비밀번호를 바꿔도 풀의 비밀번호 규칙은 적용된다. 자기 계정을 지우면 `profiles`와 학습 기록은 DB에 남고 그 계정으로는 로그인할 수 없다. 복구는 운영자가 한다.
+- **토큰이 있는 곳:** 앱은 액세스·리프레시 토큰을 `HttpOnly`·`Secure`·`SameSite=Lax` 쿠키로만 내려 준다(`backend/app/session.py`의 `_COOKIE_FLAGS`). 페이지의 스크립트는 토큰을 읽지 못하므로 XSS로는 이 길을 쓸 수 없다. 사용자가 자기 브라우저의 개발자 도구에서 쿠키 값을 꺼내는 것은 막을 수 없다.
+- **설정으로 막지 못하는 까닭:** 리소스 서버와 허용 범위(`allowed_oauth_scopes`)는 관리형 로그인(OAuth 엔드포인트)에만 적용되고 `AdminInitiateAuth` 토큰의 범위를 바꾸지 않는다. 토큰 생성 전 Lambda 트리거로 범위를 빼는 길은 쓰지 않는다. AWS 문서는 `GetUser`도 이 범위가 있어야 한다고 하는데, 앱은 요청마다 `GetUser`로 세션을 확인한다(설계 4.3절). 범위를 빼면 로그인 자체가 깨진다.
+- **다음 일:** 앱의 Cognito 구현 이슈(MEG-303 설계 6절 ④)에서 다룬다. 사용자가 Cognito에서 직접 지운 계정과 직접 바꾼 비밀번호를 앱이 어떻게 받아들이는지(세션 없음 처리, 운영 절차)를 그 이슈의 조건으로 적는다.
+
 **만든 뒤 바꿀 수 없는 설정**
 
 아래 값을 바꾸려면 풀(또는 클라이언트)을 새로 만들어야 한다. 풀을 새로 만들면 계정을 다시 옮기고 사용자 ID(`sub`)도 모두 바뀐다. **apply 전에 이 표를 확인한다.**
@@ -977,7 +985,7 @@ cd infra\app-auth
 terraform destroy "-target=aws_iam_role_policy.auth"   # stg만이면 1 to destroy
 ```
 
-태스크 역할이 없는 동안 이 폴더의 plan에는 정책 추가(stg만이면 `1 to add`)가 계속 나온다. 이때는 그대로 apply하지 않는다. `app/`을 다시 적용한 뒤 이 폴더를 적용하면 정책이 다시 붙는다.
+태스크 역할이 없는 동안 이 폴더의 plan에는 정책 추가(stg만이면 `1 to add`)가 계속 나온다. 이때는 그대로 apply하지 않는다. 풀 설정만 바꿀 때는 `"-target=aws_cognito_user_pool.app"`으로, 클라이언트만 바꿀 때는 `"-target=aws_cognito_user_pool_client.app"`으로 좁혀 적용한다. `app/`을 다시 적용한 뒤 이 폴더를 적용하면 정책이 다시 붙는다.
 
 풀까지 지울 때는 "정리(삭제) 방법" 7단계의 `app-auth/` 부분을 따른다.
 
@@ -1029,12 +1037,14 @@ terraform destroy "-target=aws_iam_role_policy.auth"   # stg만이면 1 to destr
    `app-auth/`를 적용했다면 이것도 앱 기반보다 먼저 지운다. 이 폴더가 붙인 정책도 태스크 역할 삭제를 막는다. **풀을 지우면 계정과 비밀번호를 되살릴 수 없다.** 앱이 Cognito를 쓰고 있었다면 서비스를 먼저 멈춘다. `app-auth/main.tf`에서 `deletion_protection`을 `"INACTIVE"`로 바꾸고 `prevent_destroy` 블록을 지운 뒤(둘 다 로컬에서만, 커밋하지 않는다) 삭제 보호부터 끄고 지운다. AWS CLI의 `update-user-pool`로 삭제 보호를 끄지 않는다. 그 명령은 함께 넘기지 않은 설정을 기본값으로 되돌린다.
    ```powershell
    cd app-auth
-   terraform apply     # 풀마다 삭제 보호만 바뀐다. stg만이면 0 to add, 1 to change, 0 to destroy
+   terraform apply "-target=aws_cognito_user_pool.app"   # 풀마다 삭제 보호만 바뀐다. stg만이면 0 to add, 1 to change, 0 to destroy
    terraform destroy
    git checkout -- main.tf
    cd ..
    ```
-   마지막 줄이 `Destroy complete! Resources: 3 destroyed.`여야 한다(stg만일 때). `app/`을 먼저 지워 정책을 이미 뗐다면 2개다.
+   삭제 보호를 끄는 apply는 반드시 `-target`으로 풀만 고른다. 정책을 이미 뗐거나 `app/`을 먼저 지워 태스크 역할이 없으면, 대상을 고르지 않은 `terraform apply`는 정책을 다시 붙이려다(`1 to add, 1 to change`) `NoSuchEntity`로 실패한다. `-target`을 쓰면 역할이 있든 없든 plan은 `0 to add, 1 to change, 0 to destroy`다(stg만일 때). `-target` 경고(`Resource targeting is in effect`)는 무시해도 된다.
+
+   `terraform destroy`의 마지막 줄은 `Destroy complete! Resources: 3 destroyed.`여야 한다(stg만일 때. 풀, 클라이언트, 역할 정책). 정책을 이미 뗐거나 `app/`을 먼저 지웠다면 풀과 클라이언트 2개다. destroy는 아무것도 새로 만들지 않으므로 역할이 없어도 된다.
 
    그다음 앱 기반을 지운다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
    ```powershell
