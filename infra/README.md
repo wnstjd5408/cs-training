@@ -1226,9 +1226,9 @@ terraform destroy "-target=aws_iam_role_policy.auth"   # stg만이면 1 to destr
 
 ### 계정 이전 (MEG-361)
 
-**사람이 로컬에서 `export` → 가져오기 작업 → `retry` → `map` → `verify` 순서로 실행한다.** Supabase Auth 계정을 비밀번호 해시째 Cognito로 옮기고, 옛 ID와 새 ID(`sub`)의 대응표를 만든다. 스크립트는 `backend/scripts/import_accounts.py`다. 2026-12-23 현재 실제 Supabase와 Cognito에서 실행한 적은 없다.
+**사람이 로컬에서 `export` → 가져오기 작업 → `retry` → `map` → `verify` 순서로 실행한다.** Supabase Auth 계정을 비밀번호 해시째 Cognito로 옮기고, 옛 ID와 새 ID(`sub`)의 대응표를 만든다. 스크립트는 `backend/scripts/import_accounts.py`다. 2026-12-23 현재 스크립트를 실제 Supabase와 Cognito에서 실행한 적은 없다. stg 풀은 AWS CLI로 설정과 CSV 머리글만 조회했다(읽기 전용).
 
-> **지금 풀 설정으로는 가져오기를 시작할 수 없다.** AWS 문서는 자동 확인 속성(`auto_verified_attributes`)이 하나도 없는 풀에서는 가져오기 작업이 시작되지 않는다고 한다. 이 폴더의 풀에는 그 설정이 없다. `auto_verified_attributes = ["email"]`을 넣을지 사람이 먼저 정하고, 넣는다면 `main.tf`와 모의 시험을 고치는 별도 PR로 적용한다. 만든 뒤에도 바꿀 수 있는 설정이지만, plan에 풀 교체(`must be replaced`)가 나오면 적용하지 않는다. 설정이 없으면 `export`가 해시 파일을 만들기 전에 멈춘다.
+> **지금 풀 설정으로는 가져오기를 시작할 수 없다.** AWS 문서는 자동 확인 속성(`auto_verified_attributes`)이 하나도 없는 풀에서는 가져오기 작업이 시작되지 않는다고 한다. 이 폴더의 풀에는 그 설정이 없고, 2026-12-23에 조회한 stg 풀의 `AutoVerifiedAttributes`도 없음(`null`)이었다. `auto_verified_attributes = ["email"]`을 넣을지 사람이 먼저 정하고, 넣는다면 `main.tf`와 모의 시험을 고치는 별도 PR로 적용한다. 만든 뒤에도 바꿀 수 있는 설정이지만, plan에 풀 교체(`must be replaced`)가 나오면 적용하지 않는다. 설정이 없으면 `export`가 해시 파일을 만들기 전에 멈춘다.
 
 **스크립트가 지키는 것**
 
@@ -1241,20 +1241,25 @@ terraform destroy "-target=aws_iam_role_policy.auth"   # stg만이면 1 to destr
 
 모두 운영자 PC의 `backend/.account-import/<env>/`에만 둔다. 저장소 폴더가 OneDrive 같은 클라우드에 동기화되지 않는지 먼저 확인한다. worktree를 지우거나 `git clean -x`를 실행하면 이 폴더도 사라지므로 오래 둘 저장소 폴더에서 실행한다. 이슈, PR, 채팅에는 어떤 파일도 올리지 않는다.
 
+**Windows에서는 폴더 권한이 파일을 보호한다.** 스크립트는 파일을 `0o600`으로 만들지만 Windows에서는 이 값이 다른 사용자의 읽기를 막지 못한다. `source.sql`은 스크립트가 만들지도 않는다. 그래서 1번에서 덤프를 받기 전에 `icacls`로 이 폴더를 본인만 쓸 수 있게 바꾼다. PC 관리자는 권한을 되돌릴 수 있으므로 공용 PC에서는 실행하지 않는다.
+
 | 파일 | 내용 | 지우는 때 |
 |---|---|---|
 | `source.sql` | 덤프 원본. 해시와 사용자 데이터 | `export`가 0으로 끝난 직후 |
 | `import.csv`, `import-retry.csv` | 이메일, **비밀번호 해시** | `verify`가 0으로 끝난 직후. 이전을 중단하면 그날 |
+| `*.tmp`(예: `import.csv.tmp`) | 쓰는 도중 스크립트가 죽으면 남는 임시 파일. **비밀번호 해시나 초기 비밀번호가 들어 있을 수 있다** | 스크립트가 중간에 죽은 것을 안 직후. 늦어도 해시 파일을 지울 때 |
 | `initial-passwords.csv` | 새로 준 초기 비밀번호 | 각 사용자에게 전달한 직후 |
 | `accounts.json`, `mapping.csv` | 옛 ID, 이메일, 대응표(해시 없음) | 되돌리기 기간(전환 뒤 2주)이 끝난 뒤. stg 연습이면 연습이 끝난 뒤 |
 
 **시작 조건**
 
-1. 위의 풀 설정이 적용돼 있다.
+1. 풀의 자동 확인 속성에 `email`이 있다. **2026-12-23 조회에서 stg 풀의 `AutoVerifiedAttributes`는 없음(`null`)이라 아직 충족하지 않는다.** 위의 별도 PR을 적용한 뒤 시작한다.
 2. `import.tf`의 로그 역할과 로그 그룹이 적용돼 있다. 2026-12-23에 풀을 이미 적용한 stg라면 이 폴더의 plan이 `3 to add, 0 to change, 0 to destroy`여야 한다. 다르면 적용하지 않는다.
-3. 앱의 쓰기와 계정 발급을 멈췄다. 덤프 뒤에 만든 계정과 바꾼 비밀번호는 옮겨지지 않는다.
+3. 앱의 쓰기와 계정 발급, 비밀번호 변경을 멈췄다. 덤프 뒤에 만든 계정과 바꾼 비밀번호는 옮겨지지 않는다. 아래 "한계"도 읽는다.
 4. `AWS_PROFILE`이 이 풀에 `cognito-idp`의 `DescribeUserPool`, `GetCSVHeader`, `ListUsers`, `AdminCreateUser`, `AdminSetUserPassword`와 가져오기 작업(`*UserImportJob*`), 로그 역할의 `iam:PassRole`, 로그 읽기를 할 수 있는 관리자 프로필이다.
 5. `aws cognito-idp create-user-import-job help`에 `--password-hashing-algorithm`이 나온다. 없으면 AWS CLI를 올린다. 2026년 7월에 나온 기능이라 예전 CLI에는 없다.
+
+**한계: 다시 덤프해도 이미 가져온 계정의 비밀번호는 바뀌지 않는다.** Cognito 가져오기는 이미 있는 계정을 건너뛴다. 첫 가져오기 뒤 Supabase에서 비밀번호를 바꾼 사용자는 Cognito에 옛 비밀번호로만 로그인할 수 있다. `verify`는 해시를 비교할 수 없어 이 경우에도 0으로 끝난다. 그래서 첫 가져오기부터 전환이 끝날 때까지 Supabase의 비밀번호 변경을 계속 막는다. 덤프를 다시 만드는 것은 아직 옮기지 않은 계정을 더할 때만 쓰고, 비밀번호 변경을 반영하는 방법으로 쓰지 않는다. 그 사이 비밀번호를 바꾼 사용자가 있으면 운영자가 Cognito에서 새 비밀번호를 정해 준다. 이 스크립트에는 그 기능이 없다.
 
 **1. 덤프와 내보내기**
 
@@ -1267,6 +1272,8 @@ $role = (terraform output -json user_import_role_arns | ConvertFrom-Json).stg
 cd ..\..
 $dir = "$PWD\backend\.account-import\stg"
 New-Item -ItemType Directory -Force $dir | Out-Null
+icacls $dir /inheritance:r /grant:r "$(whoami):(OI)(CI)F"     # 상속 권한을 없애고 본인만 허용한다
+icacls $dir                                                   # 본인 한 줄만 나와야 한다. 다르면 덤프를 받지 않는다
 npx supabase db dump --db-url $env:SUPABASE_DB_URL --data-only --use-copy --schema auth,public -x auth.sessions,auth.refresh_tokens,auth.identities,auth.audit_log_entries,auth.one_time_tokens,auth.flow_state -f "$dir\source.sql"
 cd backend
 $target = "--env", "stg", "--pool-id", $pool
@@ -1313,7 +1320,7 @@ uv run python -m scripts.import_accounts retry @target --apply
 ```
 
 - **해시가 있는 계정:** `import-retry.csv`에 빠진 계정만 쓰고 3으로 끝난다. 이 파일로 2번을 다시 한다.
-- **해시가 없는 계정:** 메일을 보내지 않고 계정을 만들어 초기 비밀번호를 정한다. 비밀번호는 `initial-passwords.csv`에 남는다. 사용자마다 따로 전달한다.
+- **해시가 없는 계정:** 메일을 보내지 않고 계정을 만들어 초기 비밀번호를 정한다. 비밀번호는 `initial-passwords.csv`에 남는다. **`retry`가 0으로 끝난 뒤** 사용자마다 따로 전달한다. 서버 오류(5xx)처럼 적용됐는지 알 수 없는 실패는 비밀번호를 목록에 남겨 두므로, 그 전에는 아직 쓸 수 없는 비밀번호가 섞여 있을 수 있다.
 - **다시 가져와도 실패하는 계정:** 로그에서 까닭을 확인한 뒤 `--new-passwords --apply`로 초기 비밀번호를 준다. **아직 가져오지 않은 모든 계정에 적용되므로 미리 보기의 개수를 먼저 확인한다.**
 - **`AliasExistsException`:** 같은 이메일을 쓰는 다른 계정이 풀에 있다. 어느 쪽을 남길지 사람이 정한다.
 - 중간에 멈췄으면 같은 명령을 다시 실행한다. 0으로 끝날 때까지 되풀이한다.
@@ -1328,7 +1335,7 @@ uv run python -m scripts.import_accounts verify @target
 `verify`가 0이면 옮길 계정 수, Cognito 계정 수, 대응표 줄 수가 같고 모두 로그인할 수 있는 상태다. 0이 나오면 해시 파일을 지운다.
 
 ```powershell
-Remove-Item "$dir\import.csv", "$dir\import-retry.csv", "$dir\source.sql" -ErrorAction SilentlyContinue
+Remove-Item "$dir\import.csv", "$dir\import-retry.csv", "$dir\source.sql", "$dir\*.tmp" -ErrorAction SilentlyContinue
 Get-ChildItem $dir -Name     # accounts.json, mapping.csv(와 전달 전의 initial-passwords.csv)만 남아야 한다
 ```
 
@@ -1341,6 +1348,10 @@ Get-ChildItem $dir -Name     # accounts.json, mapping.csv(와 전달 전의 init
 | 대응표가 현재 계정과 다름 | `map`을 다시 실행한다. 풀을 새로 만들었거나 계정을 지웠다가 다시 만들면 `sub`가 바뀐다 |
 
 `mapping.csv`(`old_id,new_id`)는 DB 이전(MEG-327)에서 사용자 ID를 바꿀 때 쓴다. `verify`가 0이 아니면 넘기지 않는다.
+
+**확인한 것**
+
+- 풀의 CSV 머리글에 `password_hash` 열이 있다: 확인함(2026-12-23, stg 풀 `get-csv-header` 응답에 `password_hash` 있음). 머리글은 22개이고 마지막이 `password_hash`이며 `cognito:username`도 있다. AWS 문서의 응답 예시에는 이 열이 없어 직접 조회했다. 열이 없으면 `export`는 해시 파일을 만들기 전에 멈춘다.
 
 **아직 확인하지 못한 것** (stg 연습에서 확인한다)
 

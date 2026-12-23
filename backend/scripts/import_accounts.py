@@ -210,7 +210,11 @@ class Files:
         self.mapping = self.folder / "mapping.csv"
 
     def write(self, path: Path, lines: list[str]) -> None:
-        """다 쓴 뒤에 바꿔 넣는다. 중간에 멈춰도 반쪽 파일이 남지 않는다. BOM 없는 UTF-8이다."""
+        """다 쓴 뒤에 바꿔 넣는다. BOM 없는 UTF-8이다.
+
+        중간에 죽으면 해시나 비밀번호가 든 .tmp가 남을 수 있어 절차서에서 함께 지운다.
+        0o600은 Windows에서 읽기를 막지 못한다. 그때는 폴더 권한이 보호한다(절차서 1번).
+        """
         self.folder.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(path.name + ".tmp")
         temporary.unlink(missing_ok=True)
@@ -255,6 +259,12 @@ def _code(error: ClientError | BotoCoreError) -> str:
     if isinstance(error, ClientError):
         return str(error.response.get("Error", {}).get("Code", "-"))
     return type(error).__name__
+
+
+def _may_have_applied(error: ClientError) -> bool:
+    """5xx는 적용됐는지 알 수 없다. 다시 보낸 요청이 4xx로 끝나도 앞의 요청은 적용됐을 수 있다."""
+    metadata = error.response.get("ResponseMetadata", {})
+    return metadata.get("HTTPStatusCode", 0) >= 500 or metadata.get("RetryAttempts", 0) > 0
 
 
 @dataclass(frozen=True)
@@ -491,8 +501,11 @@ def issue_passwords(pool: Pool, files: Files, accounts: list[Account], existing:
             pool.set_password(account, password)
         except ClientError as error:
             failures[_code(error)] += 1
-            del issued[account.id]
-            save()
+            # 적용됐다면 계정이 CONFIRMED라 다음 retry가 건너뛴다. 지우면 비밀번호를 아는 사람이 없다.
+            # 적용되지 않았다면 다음 retry가 새 비밀번호로 이 줄을 덮어쓴다.
+            if not _may_have_applied(error):
+                del issued[account.id]
+                save()
         except BotoCoreError as error:
             raise ImportAccountsError(f"새 비밀번호 발급 중단: {_code(error)}. 같은 명령을 다시 실행한다") from None
     return failures
@@ -538,8 +551,16 @@ def retry(pool: Pool, env: str, files: Files, new_passwords: bool, apply: bool) 
     return EXIT_DIFFERENT if again or failures else 0
 
 
+class _Parser(argparse.ArgumentParser):
+    """argparse의 오류에는 입력값이 그대로 들어 있어 사용법만 보여 준다. 하위 명령에도 이 클래스가 쓰인다."""
+
+    def error(self, message: str):
+        self.print_usage(sys.stderr)
+        self.exit(2, "명령이나 인수가 맞지 않는다. --help로 사용법을 확인한다\n")
+
+
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = _Parser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     exporting = commands.add_parser("export", help="덤프로 가져오기 CSV를 만든다")
     exporting.add_argument("--dump", required=True, type=Path, help="COPY 형식 data.sql(auth, public)")

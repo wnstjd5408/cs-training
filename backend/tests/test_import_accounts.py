@@ -72,6 +72,7 @@ class FakeCognito:
         self.calls: list[str] = []
         self.fail: dict[tuple[str, str], str] = {}  # (동작, Username) -> 오류 코드. 한 번만 실패한다
         self.drop: set[tuple[str, str]] = set()  # 적용한 뒤 응답을 잃는다
+        self.fail_after: dict[tuple[str, str], list[tuple[int, str]]] = {}  # 적용한 뒤 차례로 이 오류를 답한다
         self.passwords: dict[str, str] = {}
 
     def add(self, username, email, status="CONFIRMED", verified="true", sub=None):
@@ -112,6 +113,8 @@ class FakeCognito:
         key = (operation, body.get("Username", ""))
         code = self.fail.pop(key, None)
         status, answer = (400, code) if code else getattr(self, operation)(**body)
+        if self.fail_after.get(key):
+            status, answer = self.fail_after[key].pop(0)
         if key in self.drop:
             self.drop.remove(key)
             raise EndpointConnectionError(endpoint_url="https://hidden.example.test")
@@ -372,6 +375,35 @@ def test_a_lost_response_keeps_the_password_that_may_be_in_use(world, monkeypatc
     assert world.issued() == world.cognito.passwords and len(world.issued()) == 2
 
 
+@pytest.mark.parametrize("answers", [
+    [(500, "InternalErrorException")] * 3,
+    [(500, "InternalErrorException")] + [(400, "TooManyRequestsException")] * 2,
+])
+def test_a_server_error_keeps_the_password_that_may_be_in_use(world, answers):
+    world.source(user(1, encrypted_password=None), user(2, encrypted_password=None))
+    world.run("export")
+    code = answers[-1][1]
+    world.cognito.fail_after = {("AdminSetUserPassword", old_id(1)): list(answers)}
+    assert world.run("retry", "--apply") == import_accounts.EXIT_DIFFERENT
+    assert f"{code} 1개" in world.output
+    assert world.cognito.fail_after == {("AdminSetUserPassword", old_id(1)): []}
+    # 다음 실행은 적용된 계정을 건너뛰므로 목록의 비밀번호가 실제 비밀번호여야 한다.
+    assert world.run("retry", "--apply") == 0
+    assert "이미 된 계정 2개는 건너뛴다" in world.output
+    assert world.issued() == world.cognito.passwords and len(world.issued()) == 2
+
+
+def test_a_server_error_before_anything_was_applied_is_finished_on_the_next_run(world):
+    world.source(user(1, encrypted_password=None))
+    world.run("export")
+    world.cognito.AdminCreateUser = lambda **_: (500, "InternalErrorException")
+    assert world.run("retry", "--apply") == import_accounts.EXIT_DIFFERENT
+    assert world.cognito.users == {}
+    del world.cognito.AdminCreateUser
+    assert world.run("retry", "--apply") == 0
+    assert world.issued() == world.cognito.passwords and len(world.issued()) == 1
+
+
 def test_a_lost_create_response_is_finished_on_the_next_run(world):
     # botocore가 다시 보내면 "이미 있다"가 온다. 다음 실행이 비밀번호를 정한다.
     world.source(user(1, encrypted_password=None))
@@ -555,6 +587,21 @@ def test_unexpected_errors_show_only_the_type(world, monkeypatch):
     monkeypatch.setattr(import_accounts, "verify", broken)
     assert world.run("verify") == 1
     assert "RuntimeError" in world.output
+
+
+@pytest.mark.parametrize("argv", [
+    ["hidden"],
+    ["verify", "--env", "hidden", "--pool-id", POOL_ID],
+    ["verify", "--env", "stg", "--pool-id", POOL_ID, "hidden"],
+    ["verify", "--env", "stg", "--pool-id", POOL_ID, "--hidden=1"],
+    ["retry", "--env", "stg", "--pool-id", POOL_ID, "--apply=hidden"],
+])
+def test_bad_arguments_are_not_echoed(capsys, argv):
+    with pytest.raises(SystemExit) as stopped:
+        import_accounts.main(argv)
+    captured = capsys.readouterr()
+    assert stopped.value.code == 2 and "인수가 맞지 않는다" in captured.err
+    assert "hidden" not in captured.out + captured.err and "FakePool" not in captured.out + captured.err
 
 
 def test_a_bad_pool_id_is_not_echoed(world, capsys):
