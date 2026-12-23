@@ -154,8 +154,8 @@ variable "app_settings" {
     error_message = "app_settings에는 허용한 이름만 쓴다(variables.tf 참고). 비밀값은 앱 시크릿에 넣는다."
   }
 
-  # 선택 값이다. 없거나 비면 앱이 Supabase를 쓴다. 모르는 값이면 앱이 시작하지 않으므로 plan에서 먼저 막는다
-  # (backend/app/config.py image_storage).
+  # 모르는 값이면 앱이 시작하지 않으므로 plan에서 먼저 막는다(backend/app/config.py image_storage).
+  # 없거나 빈 값은 아래 필수 값 검사가 막는다.
   validation {
     condition = alltrue([
       for env, settings in var.app_settings : contains(["", "supabase", "s3"], trimspace(lookup(settings, "IMAGE_STORAGE", "")))
@@ -168,12 +168,12 @@ variable "app_settings" {
     condition = alltrue([
       for env in var.environments : alltrue([
         for k in [
-          "SUPABASE_URL", "NOTE_IMAGE_BUCKET", "GLOSSARY_IMAGE_BUCKET",
+          "SUPABASE_URL", "NOTE_IMAGE_BUCKET", "GLOSSARY_IMAGE_BUCKET", "IMAGE_STORAGE",
           "AI_DAILY_BUDGET_USD", "AI_MONTHLY_BUDGET_USD", "AI_INPUT_USD_PER_MTOK", "AI_OUTPUT_USD_PER_MTOK",
         ] : trimspace(lookup(lookup(var.app_settings, env, {}), k, "")) != ""
       ])
     ])
-    error_message = "environments의 각 환경에 app_settings 필수 값 7개가 있어야 한다(terraform.tfvars.example 참고)."
+    error_message = "environments의 각 환경에 app_settings 필수 값 8개가 있어야 한다(terraform.tfvars.example 참고)."
   }
 
   validation {

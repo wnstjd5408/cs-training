@@ -24,6 +24,7 @@ def deployed(monkeypatch):
     for name in REQUIRED_WHEN_DEPLOYED:
         monkeypatch.setenv(name, "1" if name.startswith("AI_") else SECRET)
     monkeypatch.setenv("ALLOWED_ORIGINS", "https://app.example.com")
+    monkeypatch.setenv("IMAGE_STORAGE", "supabase")
     monkeypatch.setenv("AI_AUTH_MODE", "task_role")
 
 
@@ -72,11 +73,38 @@ def test_complete_settings_start(monkeypatch, deployed, env):
     assert app.state.allowed_origins == frozenset({"https://app.example.com"})
 
 
-# MEG-350: 이미지 저장소는 필수가 아니다. 정하지 않으면 stg·prd에서도 Supabase로 시작한다.
+# MEG-350: stg·prd는 이미지 저장소를 정해야 시작한다. 목록에서 이름이 빠져도 이 시험이 잡도록 이름을 직접 쓴다.
 @pytest.mark.parametrize("env", ["stg", "prd"])
-@pytest.mark.parametrize(("value", "expected"), [(None, "supabase"), ("", "supabase"), ("supabase", "supabase"), ("s3", "s3")])
-def test_image_storage_is_optional_when_deployed(monkeypatch, deployed, env, value, expected):
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_image_storage_is_required_when_deployed(monkeypatch, deployed, env, value):
     monkeypatch.setenv("APP_ENV", env)
+    if value is None:
+        monkeypatch.delenv("IMAGE_STORAGE")
+    else:
+        monkeypatch.setenv("IMAGE_STORAGE", value)
+
+    with pytest.raises(ConfigError) as info:
+        install_common_layer(FastAPI())
+
+    assert str(info.value) == "missing required settings: IMAGE_STORAGE"
+
+
+@pytest.mark.parametrize("env", ["stg", "prd"])
+@pytest.mark.parametrize("value", ["supabase", "s3"])
+def test_deployed_environments_start_with_either_image_storage(monkeypatch, deployed, env, value):
+    monkeypatch.setenv("APP_ENV", env)
+    monkeypatch.setenv("IMAGE_STORAGE", value)
+
+    install_common_layer(FastAPI())
+
+    assert image_storage() == value
+
+
+@pytest.mark.parametrize("settings", [{"APP_ENV": "local"}, {"VERCEL": "1"}])
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_blank_image_storage_means_supabase_on_local_and_vercel(monkeypatch, settings, value):
+    for name, item in settings.items():
+        monkeypatch.setenv(name, item)
     if value is None:
         monkeypatch.delenv("IMAGE_STORAGE", raising=False)
     else:
@@ -84,7 +112,7 @@ def test_image_storage_is_optional_when_deployed(monkeypatch, deployed, env, val
 
     install_common_layer(FastAPI())
 
-    assert image_storage() == expected
+    assert image_storage() == "supabase"
 
 
 @pytest.mark.parametrize("settings", [{"APP_ENV": "local"}, {"APP_ENV": "stg"}, {"APP_ENV": "prd"}, {"VERCEL": "1"}])

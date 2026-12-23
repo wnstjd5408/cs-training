@@ -1,4 +1,4 @@
-"""이미지 저장소: Supabase Storage와 S3 (MEG-350). IMAGE_STORAGE로 고르고, 비어 있으면 Supabase다.
+"""이미지 저장소: Supabase Storage와 S3 (MEG-350). IMAGE_STORAGE로 고른다(config.py).
 
 파일만 다룬다. 이미지 행과 삭제 작업(storage_delete_jobs)은 supabase.py가 DB에 쓴다.
 버킷 이름과 경로는 supabase.py가 검사해 넘긴다. 경로·URL·외부 응답 원문은 예외와 로그에 쓰지 않는다.

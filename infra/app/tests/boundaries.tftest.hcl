@@ -64,6 +64,7 @@ variables {
       SUPABASE_URL           = "https://stg.example.supabase.co"
       NOTE_IMAGE_BUCKET      = "stg-notes"
       GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+      IMAGE_STORAGE          = "supabase"
       AI_DAILY_BUDGET_USD    = "1"
       AI_MONTHLY_BUDGET_USD  = "10"
       AI_INPUT_USD_PER_MTOK  = "1"
@@ -73,6 +74,7 @@ variables {
       SUPABASE_URL           = "https://prd.example.supabase.co"
       NOTE_IMAGE_BUCKET      = "prd-notes"
       GLOSSARY_IMAGE_BUCKET  = "prd-glossary"
+      IMAGE_STORAGE          = "supabase"
       AI_DAILY_BUDGET_USD    = "1"
       AI_MONTHLY_BUDGET_USD  = "10"
       AI_INPUT_USD_PER_MTOK  = "1"
@@ -455,6 +457,7 @@ run "reject_secret_in_app_settings" {
         SUPABASE_URL             = "https://stg.example.supabase.co"
         NOTE_IMAGE_BUCKET        = "stg-notes"
         GLOSSARY_IMAGE_BUCKET    = "stg-glossary"
+        IMAGE_STORAGE            = "supabase"
         AI_DAILY_BUDGET_USD      = "1"
         AI_MONTHLY_BUDGET_USD    = "10"
         AI_INPUT_USD_PER_MTOK    = "1"
@@ -486,6 +489,7 @@ run "reject_placeholder_setting" {
         SUPABASE_URL           = "<stg Supabase URL>"
         NOTE_IMAGE_BUCKET      = "stg-notes"
         GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
         AI_DAILY_BUDGET_USD    = "1"
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
@@ -497,7 +501,59 @@ run "reject_placeholder_setting" {
   expect_failures = [var.app_settings]
 }
 
-# IMAGE_STORAGE is optional: the default app_settings above do not set it and still plan.
+# IMAGE_STORAGE is required: the only thing wrong in the next two runs is that value.
+run "reject_missing_image_storage" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_blank_image_storage_in_prd" {
+  command = plan
+
+  variables {
+    environments = ["stg", "prd"]
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+      prd = {
+        SUPABASE_URL           = "https://prd.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "prd-notes"
+        GLOSSARY_IMAGE_BUCKET  = "prd-glossary"
+        IMAGE_STORAGE          = " "
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
 run "image_storage_reaches_the_backend" {
   command = apply
 

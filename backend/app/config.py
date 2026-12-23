@@ -28,6 +28,7 @@ ENV_PRD = "prd"
 APP_ENVS = (ENV_LOCAL, ENV_STG, ENV_PRD)
 
 # stg·prd가 시작할 때 있어야 하는 값. 없으면 요청을 받은 뒤에야 500이 나는 것들이다.
+# IMAGE_STORAGE는 다르다. 빠졌을 때 곧 없앨 Supabase를 조용히 쓰지 않게 한다(MEG-350, 2026-12-23 사람 결정).
 # DB·인증·이미지 저장소를 AWS로 옮기면(MEG-327·303·336) 그 이슈에서 이 목록을 함께 바꾼다.
 REQUIRED_WHEN_DEPLOYED = (
     "ALLOWED_ORIGINS",
@@ -35,6 +36,7 @@ REQUIRED_WHEN_DEPLOYED = (
     "SUPABASE_SECRET_KEY",
     "NOTE_IMAGE_BUCKET",
     "GLOSSARY_IMAGE_BUCKET",
+    "IMAGE_STORAGE",
     "AI_DAILY_BUDGET_USD",
     "AI_MONTHLY_BUDGET_USD",
     "AI_INPUT_USD_PER_MTOK",
@@ -73,7 +75,7 @@ def deployed_outside_vercel(environ: Mapping[str, str] | None = None) -> bool:
     return app_env(environ) in (ENV_STG, ENV_PRD)
 
 
-# 이미지 저장소(MEG-350). 비어 있으면 모든 환경에서 Supabase다. stg·prd에서 필수로 바꾸는 일은 S3로 옮길 때 한다.
+# 이미지 저장소(MEG-350). 로컬·Vercel은 비어 있으면 Supabase다. stg·prd는 필수다(REQUIRED_WHEN_DEPLOYED).
 IMAGE_STORAGE = "IMAGE_STORAGE"
 IMAGE_STORAGE_SUPABASE = "supabase"
 IMAGE_STORAGE_S3 = "s3"
