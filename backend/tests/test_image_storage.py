@@ -9,6 +9,7 @@ import logging
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
+import boto3
 import httpx
 import pytest
 from botocore.awsrequest import AWSResponse
@@ -174,6 +175,16 @@ def test_the_client_is_rebuilt_only_when_the_credentials_change(s3):
 
     assert "X-Amz-Security-Token=session-2" in client.glossary_image_url(TERM_PATH)
     assert s3.clients == 2
+
+
+def test_the_client_does_not_use_the_shared_default_session(s3, monkeypatch):
+    # 기본 세션은 스레드 안전하지 않다. boto3.client()를 쓰면 여기에 세션이 생긴다.
+    monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
+
+    s3_client().glossary_image_url(TERM_PATH)
+
+    assert s3.clients == 1
+    assert boto3.DEFAULT_SESSION is None
 
 
 # --- 업로드 ---

@@ -208,7 +208,8 @@ class S3ImageStorage:
 
 
 def _make_s3_client(credentials: dict[str, str | None]) -> Any:
-    return boto3.client(
+    # boto3.client()는 여러 스레드가 함께 쓰는 기본 세션으로 만들어 안전하지 않다. 전용 세션을 쓴다.
+    return boto3.session.Session().client(
         "s3",
         region_name=S3_REGION,
         aws_access_key_id=credentials["AccessKeyId"],
