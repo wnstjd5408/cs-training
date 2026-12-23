@@ -64,6 +64,7 @@ variables {
       SUPABASE_URL           = "https://stg.example.supabase.co"
       NOTE_IMAGE_BUCKET      = "stg-notes"
       GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+      IMAGE_STORAGE          = "supabase"
       AI_DAILY_BUDGET_USD    = "1"
       AI_MONTHLY_BUDGET_USD  = "10"
       AI_INPUT_USD_PER_MTOK  = "1"
@@ -73,6 +74,7 @@ variables {
       SUPABASE_URL           = "https://prd.example.supabase.co"
       NOTE_IMAGE_BUCKET      = "prd-notes"
       GLOSSARY_IMAGE_BUCKET  = "prd-glossary"
+      IMAGE_STORAGE          = "supabase"
       AI_DAILY_BUDGET_USD    = "1"
       AI_MONTHLY_BUDGET_USD  = "10"
       AI_INPUT_USD_PER_MTOK  = "1"
@@ -436,11 +438,24 @@ run "deploy_roles_are_isolated" {
   }
 }
 
+# Every required value is set, so only the allow list can reject the reserved name.
 run "reject_reserved_app_setting" {
   command = plan
 
   variables {
-    app_settings = { stg = { AI_AUTH_MODE = "oidc" } }
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AI_AUTH_MODE           = "oidc"
+      }
+    }
   }
 
   expect_failures = [var.app_settings]
@@ -455,6 +470,7 @@ run "reject_secret_in_app_settings" {
         SUPABASE_URL             = "https://stg.example.supabase.co"
         NOTE_IMAGE_BUCKET        = "stg-notes"
         GLOSSARY_IMAGE_BUCKET    = "stg-glossary"
+        IMAGE_STORAGE            = "supabase"
         AI_DAILY_BUDGET_USD      = "1"
         AI_MONTHLY_BUDGET_USD    = "10"
         AI_INPUT_USD_PER_MTOK    = "1"
@@ -486,10 +502,133 @@ run "reject_placeholder_setting" {
         SUPABASE_URL           = "<stg Supabase URL>"
         NOTE_IMAGE_BUCKET      = "stg-notes"
         GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
         AI_DAILY_BUDGET_USD    = "1"
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# IMAGE_STORAGE is required: the only thing wrong in the next two runs is that value.
+run "reject_missing_image_storage" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_blank_image_storage_in_prd" {
+  command = plan
+
+  variables {
+    environments = ["stg", "prd"]
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+      prd = {
+        SUPABASE_URL           = "https://prd.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "prd-notes"
+        GLOSSARY_IMAGE_BUCKET  = "prd-glossary"
+        IMAGE_STORAGE          = " "
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "image_storage_reaches_the_backend" {
+  command = apply
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        IMAGE_STORAGE          = "supabase"
+      }
+    }
+  }
+
+  assert {
+    condition = contains([
+      for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.environment if c.name == "backend"
+    ][0], { name = "IMAGE_STORAGE", value = "supabase" })
+    error_message = "The backend must receive IMAGE_STORAGE from app_settings."
+  }
+}
+
+# The app supports s3, but the bucket and the task role permission do not exist until MEG-349.
+run "reject_s3_image_storage_until_meg_349" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "s3"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_unknown_image_storage" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        IMAGE_STORAGE          = "S3"
       }
     }
   }
