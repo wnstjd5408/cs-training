@@ -331,6 +331,7 @@ const routes: Route[] = [
       if (typeof displayName !== 'string' || displayName.trim() === '') bad('display_name', 'required')
       else if (displayName.trim().length > 100) bad('display_name', 'too_long')
       if (typeof password !== 'string' || password === '') bad('initial_password', 'required')
+      else if ([...password].length < 8) bad('initial_password', 'out_of_range')
       else if (new TextEncoder().encode(password).length > 72) bad('initial_password', 'too_long')
       if (fields.length > 0) {
         const error: ApiErrorBody = { error: { code: 'validation_failed', message: 'One or more fields are invalid', request_id: 'r-mock-0001', fields } }
