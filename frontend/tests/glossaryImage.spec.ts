@@ -11,13 +11,13 @@ const image = (id: number, state: 'expired' | 'fresh', name = '') => ({ id, url:
 const entry = (images: Image[], body = '합성 설명 문장입니다.') => ({ term: { id: 7, key: 'exampleterm', label: 'ExampleTerm' }, body_markdown: body, images })
 
 // 만료된 URL은 S3처럼 403, 새 URL은 이미지를 준다. 요청한 이미지 주소를 모은다.
-async function routeImages(page: Page, beforeExpired: () => Promise<void> = async () => {}) {
+async function routeImages(page: Page, beforeExpired: (url: string) => Promise<void> = async () => {}) {
   const requested: string[] = []
   await page.route('**/signed/**', async (route) => {
     const url = route.request().url()
     requested.push(url)
     if (url.includes('state=fresh')) return route.fulfill({ contentType: 'image/png', body: PNG })
-    await beforeExpired()
+    await beforeExpired(url)
     return route.fulfill({ status: 403, contentType: 'application/xml', body: '<Error/>' })
   })
   return requested
@@ -28,7 +28,7 @@ const loaded = (page: Page, name: string) => page.getByRole('img', { name }).eva
 type Reply = { status?: number; json: unknown }
 
 // 노트에서 사전 용어를 골라 AI 설명 시트를 연다. E09는 만료된 이미지 URL을, E06은 reads가 정한 응답을 준다.
-async function openAiSheet(page: Page, images: Image[], read: (count: number) => Reply) {
+async function openAiSheet(page: Page, images: Image[], read: (count: number) => Reply | Promise<Reply>) {
   const calls = { explain: 0, read: 0, views: 0 }
   await page.route('**/api/me', (route) => route.fulfill({ json: { authenticated: true, role: 'member', display_name: '합성 사용자' } }))
   await page.route('**/api/notes/31', (route) => route.fulfill({ json: {
@@ -38,9 +38,9 @@ async function openAiSheet(page: Page, images: Image[], read: (count: number) =>
     calls.explain += 1
     return route.fulfill({ json: { source: 'glossary', ...entry(images) } })
   })
-  await page.route('**/api/glossary/7', (route) => {
+  await page.route('**/api/glossary/7', async (route) => {
     calls.read += 1
-    return route.fulfill(read(calls.read))
+    return route.fulfill(await read(calls.read))
   })
   await page.route('**/api/term-views', (route) => {
     calls.views += 1
@@ -80,10 +80,39 @@ test('AC-1·AC-3 AI 설명 시트: 만료된 이미지는 E06으로 URL을 한 �
 
 test('AC-1 AI 설명 시트: 함께 만료된 이미지 둘은 E06 한 번으로 다시 보인다', async ({ page }) => {
   await routeImages(page)
-  const calls = await openAiSheet(page, [image(3, 'expired'), image(4, 'expired')], () => ({ json: entry([image(3, 'fresh'), image(4, 'fresh')]) }))
+  // 두 이미지가 모두 실패한 뒤에 E06이 끝나게 한다(먼저 끝나면 두 번째 이미지는 따로 새로 받는 것이 맞다).
+  let failed = 0
+  page.on('requestfinished', (request) => { if (request.url().includes('state=expired')) failed += 1 })
+  const calls = await openAiSheet(page, [image(3, 'expired'), image(4, 'expired')], async () => {
+    await expect.poll(() => failed).toBe(2)
+    await page.waitForTimeout(300) // 응답이 끝난 뒤 img의 error 이벤트가 처리될 시간
+    return { json: entry([image(3, 'fresh'), image(4, 'fresh')]) }
+  })
   await expect.poll(() => loaded(page, '합성 그림 3')).toBe(true)
   await expect.poll(() => loaded(page, '합성 그림 4')).toBe(true)
   expect(calls).toEqual({ explain: 1, read: 1, views: 0 })
+})
+
+test('AC-1 AI 설명 시트: 앞선 E06이 끝난 뒤 처음 실패한 이미지는 오래된 응답 대신 E06을 새로 받는다', async ({ page }) => {
+  let failFourth = () => {}
+  const held = new Promise<void>((resolve) => { failFourth = resolve })
+  await routeImages(page, async (url) => { if (url.includes('/signed/4')) await held })
+  // 첫 응답의 그림 4는 만료된 URL이다. 그것을 다시 쓰면 그림 4가 대체 글이 된다.
+  const calls = await openAiSheet(page, [image(3, 'expired'), image(4, 'expired')], (count) => ({ json: entry([image(3, 'fresh'), count === 1 ? image(4, 'expired', '-old') : image(4, 'fresh')]) }))
+  await expect.poll(() => loaded(page, '합성 그림 3')).toBe(true)
+  expect(calls.read).toBe(1)
+  failFourth()
+  await expect.poll(() => loaded(page, '합성 그림 4')).toBe(true)
+  expect(calls).toEqual({ explain: 1, read: 2, views: 0 })
+})
+
+test('AC-1 AI 설명 시트: E06이 매번 다른 만료 URL을 줘도 이미지마다 한 번만 새로 받는다', async ({ page }) => {
+  const requested = await routeImages(page)
+  const calls = await openAiSheet(page, [image(3, 'expired')], (count) => ({ json: entry([image(3, 'expired', `-${count}`)]) }))
+  await expect(page.getByText('이미지를 불러오지 못했어요 (합성 그림 3)')).toBeVisible()
+  await page.waitForTimeout(300)
+  expect(calls).toEqual({ explain: 1, read: 1, views: 0 })
+  expect(requested).toHaveLength(2)
 })
 
 for (const [name, reply, imageRequests] of [

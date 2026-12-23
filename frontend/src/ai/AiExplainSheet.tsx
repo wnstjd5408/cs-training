@@ -96,7 +96,7 @@ export function AiExplainSheet({ open, onClose, openId, target, text, onLoginReq
 // until: 서버가 정한 재시도 가능 시각(ms). 기다릴 필요가 없으면 null이다.
 type Result = { key: number; data: ExplainResponse } | { key: number; failure: ExplainFailure; until: number | null; seconds: number }
 
-// 사전 이미지. 실패하면 E06으로 URL을 한 번만 새로 받는다. AI 설명 요청(E09)은 다시 보내지 않는다.
+// 사전 이미지. 실패하면 E06으로 URL을 이미지마다 한 번만 새로 받는다. AI 설명 요청(E09)은 다시 보내지 않는다.
 function GlossaryImages({ termId, images }: { termId: number; images: GlossaryResponse['images'] }) {
   const { urlOf, isBroken, onImageError } = useImageRefresh(termId)
   return images.map((image) => isBroken(image)
