@@ -8,7 +8,7 @@ AuthProvider가 인터페이스이고, 지금 구현은 Supabase Auth 하나다.
 import re
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 import httpx
@@ -54,8 +54,9 @@ class AccountInputRejected(Exception):
 class AuthSession:
     """Auth가 발급한 세션. 토큰은 쿠키에만 담고 응답 본문·로그에는 남기지 않는다."""
 
-    access_token: str
-    refresh_token: str
+    # 토큰은 repr에서 뺀다. 로그·오류 추적에 값이 찍히지 않게 한다.
+    access_token: str = field(repr=False)
+    refresh_token: str = field(repr=False)
     user_id: str
     # 액세스 토큰이 유효한 초
     expires_in: int

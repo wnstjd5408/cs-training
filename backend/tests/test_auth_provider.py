@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import auth_provider, supabase
-from app.auth_provider import AuthProvider, SessionTokens, SupabaseAuthProvider
+from app.auth_provider import AuthProvider, AuthSession, SessionTokens, SupabaseAuthProvider
 from app.config import REFRESH_COOKIE, SESSION_COOKIE
 from app.supabase import Profile, SupabaseClient
 from support import FakeAuth, FakeSupabase, build_accounts_app, origin
@@ -104,6 +104,18 @@ def test_session_tokens_do_not_show_token_values_when_printed():
 
     assert ACCESS not in repr(tokens) and "refresh-token-value" not in repr(tokens)
     assert repr(SessionTokens(access_token=None, refresh_token="x")) == "SessionTokens(access=False, refresh=True)"
+
+
+def test_auth_session_does_not_show_token_values_when_printed():
+    session = AuthSession(access_token=ACCESS, refresh_token="refresh-token-value", user_id=MEMBER, expires_in=3600)
+
+    for text in (repr(session), str(session), f"{session}"):
+        assert ACCESS not in text and "refresh-token-value" not in text
+    assert repr(session) == f"AuthSession(user_id='{MEMBER}', expires_in=3600)"
+    # 값과 비교는 그대로다. repr만 가린다.
+    assert (session.access_token, session.refresh_token) == (ACCESS, "refresh-token-value")
+    assert session == AuthSession(ACCESS, "refresh-token-value", MEMBER, 3600)
+    assert session != AuthSession("other.access.token", "refresh-token-value", MEMBER, 3600)
 
 
 # --- 앱은 폐기할 때 세션 전체(액세스·리프레시 토큰)를 넘긴다 ---
