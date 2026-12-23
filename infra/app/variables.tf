@@ -195,8 +195,8 @@ variable "app_settings" {
     error_message = "IMAGE_STORAGE가 supabase인데 버킷 이름이 S3 이미지 버킷이다. 되돌릴 때는 버킷 이름 두 개도 Supabase 버킷으로 함께 바꾼다."
   }
 
-  # 인증 설정 네 개(AUTH_PROVIDER, COGNITO_*)는 선택 값이다. 앱이 아직 읽지 않는다(Cognito 구현은 MEG-303 ④).
-  # cognito는 그 구현과 Aurora 전환 전까지 여기서 막는다. DB가 Supabase일 때 켜면 새 사용자 ID에 맞는 프로필이 없어
+  # 인증 설정 네 개(AUTH_PROVIDER, COGNITO_*)는 여기서는 선택 값이다. 다만 앱은 stg·prd에서 AUTH_PROVIDER가 없으면
+  # 시작하지 않는다(MEG-360). cognito는 Aurora 전환 전까지 여기서 막는다. DB가 Supabase일 때 켜면 새 사용자 ID에 맞는 프로필이 없어
   # 모든 로그인이 401이 된다(MEG-303 설계 7절). 풀 ID와 클라이언트 ID는 infra/app-auth의 output에서 얻는다.
   # 공백을 떼지 않고 비교한다. 이 값은 그대로 컨테이너에 들어가므로, 앞뒤 공백이 붙은 값을 통과시키면
   # 앱이 값을 엄격히 비교할 때 태스크가 시작하지 못한다.
