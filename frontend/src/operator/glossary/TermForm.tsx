@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import { Button, StateMessage, TextField } from '../../components/index.ts'
+import { useImageRefresh } from '../../glossary/useImageRefresh.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
 import { MarkdownEditor } from '../editor/MarkdownEditor.tsx'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
@@ -23,6 +24,8 @@ const MESSAGES = {
   loadFailed: '용어를 불러오지 못했어요',
   loadFailedHint: '잠시 뒤에 다시 시도해 주세요.',
   loading: '용어를 불러오는 중이에요',
+  // 용어 시트(TermSheet)·AI 설명 시트와 같은 대체 글
+  imageFailed: '이미지를 불러오지 못했어요',
   // 서버가 이름 변경을 지원하지 않아 기존 용어의 이름은 고칠 수 없다. 다른 이름이면 다른 용어다.
   labelFixed: '이름은 바꿀 수 없어요. 다른 이름이 필요하면 새 용어로 등록해 주세요.',
   // 새 용어·수정 안내. "용어 삭제"가 아니라 "사전 설명 삭제"의 뜻이다(Q-N4, D-060).
@@ -157,6 +160,8 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
     [upload],
   )
 
+  // 이미지가 실패하면 URL만 새로 받는다. 폼을 다시 그리지 않으므로 작성 중인 설명과 고른 파일은 그대로다.
+  const { urlOf, isBroken, onImageError } = useImageRefresh(term?.id ?? null)
   const shownImages: GlossaryImage[] = detail.images.filter((image) => !removedIds.includes(image.id))
 
   function handlePick(event: ChangeEvent<HTMLInputElement>) {
@@ -266,7 +271,14 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
         {shownImages.length > 0 || upload ? <span className={styles.label}>이미지</span> : null}
         {shownImages.map((image) => (
           <div key={image.id} className={styles.imageRow}>
-            <img className={styles.image} src={image.url} alt={image.alt || '설명 이미지'} />
+            {isBroken(image) ? (
+              <p className={styles.imageFallback} role="img" aria-label={image.alt || MESSAGES.imageFailed}>
+                {MESSAGES.imageFailed}
+                {image.alt ? ` (${image.alt})` : ''}
+              </p>
+            ) : (
+              <img className={styles.image} src={urlOf(image)} alt={image.alt || '설명 이미지'} onError={() => onImageError(image.id, urlOf(image))} />
+            )}
             <Button
               aria-disabled={busy ? 'true' : undefined}
               onClick={() => {

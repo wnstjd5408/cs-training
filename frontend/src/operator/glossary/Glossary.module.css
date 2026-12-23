@@ -131,6 +131,16 @@
   object-fit: contain;
 }
 
+.imageFallback {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+
 .notice {
   margin: 0;
   padding: var(--space-3);
