@@ -698,7 +698,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 - **배포와 Terraform의 경계:** 서비스가 쓰는 태스크 정의 버전과 태스크 수는 배포 워크플로(6번 이슈)만 바꾼다. Terraform은 둘의 차이를 무시한다. Terraform으로 환경변수를 바꾸면 새 태스크 정의 버전만 생기고, 다음 배포 때 반영된다.
 - **역할 경계:** 실행 역할은 자기 환경의 이미지·로그·앱 시크릿만 다룬다. 태스크 역할은 Bedrock 생성 모델(글로벌 추론 프로필), 서울 Titan, Data API, 자기 환경의 NRAG reader 시크릿만 쓴다. 배포 역할은 자기 환경의 ECR 저장소에 올리고, 자기 환경의 서비스만 바꾸고, 자기 환경의 두 역할만 넘길 수 있다. 태스크 정의 등록은 자기 환경 패밀리(`<owner>-cs-app-<env>`)에만 할 수 있고, 서비스에는 그 패밀리 버전만 올릴 수 있다. 조회·목록은 리소스를 지정할 수 없어 모든 패밀리에 열려 있다.
 - **실행 역할 신뢰:** AWS 문서 예시대로 조건 없이 `ecs-tasks.amazonaws.com`만 받는다. 태스크 역할은 이 계정 ECS 리소스(`aws:SourceAccount`·`aws:SourceArn`)로 좁힌다.
-- **app_settings:** 허용한 이름 11개만 받는다(`variables.tf`). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 7개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`(`supabase`·`s3`)는 선택 값이고, 넣지 않으면 앱이 Supabase Storage를 쓴다(MEG-350).
+- **app_settings:** 허용한 이름 11개만 받는다(`variables.tf`). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 8개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 `supabase`·`s3`만 받는다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
 - **ARN 참조:** VPC(`Name` 태그), 클러스터, NRAG reader 시크릿, GitHub OIDC 공급자를 이름으로 찾는다. `nrag-aurora/`와 `github-oidc/`를 적용한 뒤에만 plan이 된다.
 - **시간 과금:** ALB, 실행 중인 Fargate 태스크, 공인 IPv4 주소(ALB·태스크), 호스팅 영역, 시크릿이 과금된다. stg 태스크는 쓰지 않을 때 0개로 둘 수 있다. ALB와 호스팅 영역은 0개여도 과금되므로 수업이 끝나면 "정리(삭제) 방법"대로 지운다.
 - **시험:** `tests/boundaries.tftest.hcl`이 모의 공급자로 위 경계를 확인한다. AWS를 부르지 않는다.
@@ -784,6 +784,28 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 - ALB는 사용자가 보낸 `X-Forwarded-For`가 두 줄이어도 한 줄로 합친 뒤 실제 주소를 덧붙인다. 그래서 앱은 위조 값과 상관없이 실제 주소로 로그인 제한을 센다.
 - 5MB가 넘는 요청은 길이를 알리든 안 알리든 413으로 끝난다(502가 아니다).
 - 태스크를 바꿀 때 옛 태스크는 ALB 연결 비우기(120초)를 마친 뒤 종료된다.
+
+**`IMAGE_STORAGE`를 stg에 넣을 때** (MEG-350, 사람, **PR을 병합하기 전**)
+
+앱은 stg·prd에서 `IMAGE_STORAGE`가 없으면 시작하지 않는다. 빠뜨리고 병합하면 stg 자동 배포가 실패하고 옛 태스크가 계속 돈다. 병합 전 `staging`의 Terraform은 이 이름을 거부하므로 PR 브랜치에서 적용한다.
+
+1. PR 브랜치 `meg-350-image-storage-select`를 받은 작업 폴더에서 `infra\app`으로 간다. `terraform.tfvars`는 커밋하지 않는 파일이라, stg를 적용할 때 쓴 것을 이 폴더에 둔다.
+2. `terraform.tfvars`의 `app_settings.stg`에 `IMAGE_STORAGE = "supabase"`를 넣는다. 버킷 이름은 그대로 둔다.
+3. plan을 만든다.
+   ```powershell
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `aws_ecs_task_definition.app["stg"]` 교체 하나, `Plan: 1 to add, 0 to change, 1 to destroy.`가 나와야 한다(stg만일 때). 백엔드 환경변수에 `IMAGE_STORAGE`가 더해지는 것 말고 다른 변경이 있으면 적용하지 말고 PR에 알린다.
+4. 적용한다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   ```
+   새 태스크 정의 버전만 생긴다. 실행 중인 태스크와 서비스는 바뀌지 않는다.
+5. PR을 병합한다. 자동 배포가 최신 태스크 정의를 바탕으로 새 버전을 등록하므로 값이 함께 들어간다.
+
+빠뜨리고 병합했으면 최신 `staging`에서 2~4번을 하고, 실패한 배포 작업을 **Re-run failed jobs**로 다시 돌린다.
 
 **prd를 더할 때** (따로 승인받은 뒤): GitHub Environment `app-deploy-prd`를 만들어 `main`만 허용하고, `terraform.tfvars`에 `environments = ["stg", "prd"]`와 `app_settings.prd`를 넣은 뒤 plan·apply한다. 루트 주소는 전환 이슈(9번)까지 Vercel을 가리킨다.
 
