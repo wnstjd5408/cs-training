@@ -138,7 +138,7 @@ def test_non_ascii_cookie_through_the_real_client_is_anonymous_not_a_500():
          "headers": [(b"cookie", b"cs_session=\xe9abc")]}
     )
 
-    assert get_session_user(request, real) is None
+    assert get_session_user(request, real, real.auth) is None
     assert calls == []
 
 

@@ -1,6 +1,7 @@
 """공통 계층 시험용 앱과 가짜 Supabase. 네트워크·DB 없이 돈다."""
 
 import re
+import uuid
 from dataclasses import dataclass, field
 
 from fastapi import Depends, FastAPI, Header
@@ -9,30 +10,29 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import accounts, glossary, notes
 from app.auth import SessionUser, get_session_user, require_login, require_operator
+from app.auth_provider import AuthSession, EmailExists, SessionTokens
 from app.common import install_common_layer
 from app.config import SESSION_COOKIE
 from app.errors import ApiError
 from app.rate_limit import RateRule, rate_limited
 from app.signing import keyed_hash
-from app.supabase import AuthSession, Profile, SupabaseConfigError, SupabaseUnavailable, get_supabase
+from app.supabase import Profile, SupabaseConfigError, SupabaseUnavailable, get_supabase
 
 ALLOWED_ORIGIN = "http://localhost:5173"
 LIMITED_RULE = RateRule("test_limit", 2, 60)
 
 
 @dataclass
-class FakeSupabase:
-    # 세션 토큰 -> 사용자 id, 사용자 id -> profiles 행
+class FakeAuth:
+    """가짜 인증 공급자(app.auth_provider.AuthProvider). Supabase Auth처럼 액세스 토큰으로 세션을 끊는다."""
+
+    # 세션 토큰 -> 사용자 id
     sessions: dict[str, str] = field(default_factory=dict)
-    profiles: dict[str, Profile] = field(default_factory=dict)
+    # 전체 장애(DB 포함)와 Auth만의 장애
     down: bool = False
-    # 고정 시계(UTC 초). 실제 시계를 쓰면 시험이 60초 창 경계에서 간헐적으로 실패한다.
-    now: float = 1_700_000_010.0
-    rpc_calls: list[tuple[str, dict]] = field(default_factory=list)
-    _counters: dict[tuple[str, int], int] = field(default_factory=dict)
+    auth_down: bool = False
     # Auth 흉내: 이메일 -> (비밀번호, 사용자 id). 세션(sid)마다 액세스·리프레시 토큰을 낸다.
     accounts: dict[str, tuple[str, str]] = field(default_factory=dict)
-    auth_down: bool = False
     auth_calls: list[str] = field(default_factory=list)
     # Auth 호출마다 넘긴 Sb-Forwarded-For 값
     forwarded: list[str | None] = field(default_factory=list)
@@ -42,6 +42,106 @@ class FakeSupabase:
     _revoked: set[int] = field(default_factory=set)
     _sid_user: dict[int, str] = field(default_factory=dict)
     _serial: int = 0
+
+    def _auth(self, name: str) -> None:
+        self.auth_calls.append(name)
+        if self.down or self.auth_down:
+            raise SupabaseUnavailable("down")
+
+    def _issue(self, sid: int) -> AuthSession:
+        self._serial += 1
+        access, refresh = f"access.{self._serial}.sig", f"refresh{self._serial}"
+        user_id = self._sid_user[sid]
+        self.sessions[access] = user_id
+        self._access_sid[access] = sid
+        self._refresh_sid[refresh] = sid
+        return AuthSession(access_token=access, refresh_token=refresh, user_id=user_id, expires_in=3600)
+
+    def sign_in_with_password(self, email: str, password: str, forwarded_for: str | None = None) -> AuthSession | None:
+        self._auth("password")
+        self.forwarded.append(forwarded_for)
+        account = self.accounts.get(email.lower())
+        if account is None or account[0] != password:
+            return None
+        sid = len(self._sid_user) + 1
+        self._sid_user[sid] = account[1]
+        return self._issue(sid)
+
+    def refresh_session(self, refresh_token: str, forwarded_for: str | None = None) -> AuthSession | None:
+        self._auth("refresh")
+        self.forwarded.append(forwarded_for)
+        sid = self._refresh_sid.get(refresh_token)
+        if sid is None or sid in self._revoked:
+            return None
+        if refresh_token in self._used_refresh:
+            # 실제 Auth처럼 이미 쓴 리프레시 토큰을 다시 쓰면 세션 전체를 끊는다.
+            self.revoke(sid)
+            return None
+        self._used_refresh.add(refresh_token)
+        return self._issue(sid)
+
+    def revoke_session(self, tokens: SessionTokens) -> bool:
+        """액세스 토큰이 없으면 Auth를 부르지 않는다(SupabaseAuthProvider와 같다)."""
+        if not tokens.access_token:
+            return False
+        return self.sign_out(tokens.access_token)
+
+    def sign_out(self, access_token: str) -> bool:
+        """액세스 토큰으로 하는 로그아웃 호출. 시험이 이 호출을 바꿔 끼워 Auth 오류를 흉내 낸다."""
+        self._auth("logout")
+        sid = self._access_sid.get(access_token)
+        if sid is None or sid in self._revoked or access_token not in self.sessions:
+            return False
+        self.revoke(sid)
+        return True
+
+    def revoke(self, sid: int) -> None:
+        self._revoked.add(sid)
+        for token, token_sid in self._access_sid.items():
+            if token_sid == sid:
+                self.sessions.pop(token, None)
+
+    def expire_access(self, access_token: str) -> None:
+        """액세스 토큰 수명이 끝난 것처럼 Auth가 거절하게 한다. 리프레시 토큰은 그대로다."""
+        self.sessions.pop(access_token, None)
+
+    def session_alive(self, access_or_refresh: str) -> bool:
+        sid = self._access_sid.get(access_or_refresh) or self._refresh_sid.get(access_or_refresh)
+        return sid is not None and sid not in self._revoked
+
+    def get_auth_user_id(self, access_token: str) -> str | None:
+        if self.down:
+            raise SupabaseUnavailable("down")
+        self.auth_calls.append("user")
+        return self.sessions.get(access_token)
+
+    def create_auth_user(self, email: str, password: str) -> str:
+        self._auth("create")
+        if email in self.accounts:
+            raise EmailExists()
+        user_id = str(uuid.uuid4())
+        self.accounts[email] = (password, user_id)
+        return user_id
+
+    def delete_auth_user(self, user_id: str) -> None:
+        self._auth("delete")
+        self.accounts = {email: account for email, account in self.accounts.items() if account[1] != user_id}
+
+
+@dataclass
+class FakeSupabase(FakeAuth):
+    """가짜 DB(SupabaseClient). 가짜 Auth를 물려받아 한 객체로 쓰고, 앱에는 auth로 인증 공급자를 내준다.
+
+    한 객체로 두는 이유: 시험이 `fake.auth_down`, `fake.session_alive(...)`처럼 한 이름으로 두 쪽을 다루고,
+    전체 장애(down)가 둘에 함께 걸린다.
+    """
+
+    # 사용자 id -> profiles 행
+    profiles: dict[str, Profile] = field(default_factory=dict)
+    # 고정 시계(UTC 초). 실제 시계를 쓰면 시험이 60초 창 경계에서 간헐적으로 실패한다.
+    now: float = 1_700_000_010.0
+    rpc_calls: list[tuple[str, dict]] = field(default_factory=list)
+    _counters: dict[tuple[str, int], int] = field(default_factory=dict)
     # 과목·노트 표 흉내. 노트 행은 표의 열 + subject_ids(note_subjects 연결)다.
     subjects: list[dict] = field(default_factory=list)
     notes: list[dict] = field(default_factory=list)
@@ -88,70 +188,10 @@ class FakeSupabase:
         if profile:
             self.profiles[user_id] = Profile(role=role, is_active=is_active, display_name=display_name)
 
-    def _auth(self, name: str) -> None:
-        self.auth_calls.append(name)
-        if self.down or self.auth_down:
-            raise SupabaseUnavailable("down")
-
-    def _issue(self, sid: int) -> AuthSession:
-        self._serial += 1
-        access, refresh = f"access.{self._serial}.sig", f"refresh{self._serial}"
-        user_id = self._sid_user[sid]
-        self.sessions[access] = user_id
-        self._access_sid[access] = sid
-        self._refresh_sid[refresh] = sid
-        return AuthSession(access_token=access, refresh_token=refresh, user_id=user_id, expires_in=3600)
-
-    def sign_in_with_password(self, email: str, password: str, forwarded_for: str | None = None) -> AuthSession | None:
-        self._auth("password")
-        self.forwarded.append(forwarded_for)
-        account = self.accounts.get(email.lower())
-        if account is None or account[0] != password:
-            return None
-        sid = len(self._sid_user) + 1
-        self._sid_user[sid] = account[1]
-        return self._issue(sid)
-
-    def refresh_session(self, refresh_token: str, forwarded_for: str | None = None) -> AuthSession | None:
-        self._auth("refresh")
-        self.forwarded.append(forwarded_for)
-        sid = self._refresh_sid.get(refresh_token)
-        if sid is None or sid in self._revoked:
-            return None
-        if refresh_token in self._used_refresh:
-            # 실제 Auth처럼 이미 쓴 리프레시 토큰을 다시 쓰면 세션 전체를 끊는다.
-            self.revoke(sid)
-            return None
-        self._used_refresh.add(refresh_token)
-        return self._issue(sid)
-
-    def sign_out(self, access_token: str) -> bool:
-        self._auth("logout")
-        sid = self._access_sid.get(access_token)
-        if sid is None or sid in self._revoked or access_token not in self.sessions:
-            return False
-        self.revoke(sid)
-        return True
-
-    def revoke(self, sid: int) -> None:
-        self._revoked.add(sid)
-        for token, token_sid in self._access_sid.items():
-            if token_sid == sid:
-                self.sessions.pop(token, None)
-
-    def expire_access(self, access_token: str) -> None:
-        """액세스 토큰 수명이 끝난 것처럼 Auth가 거절하게 한다. 리프레시 토큰은 그대로다."""
-        self.sessions.pop(access_token, None)
-
-    def session_alive(self, access_or_refresh: str) -> bool:
-        sid = self._access_sid.get(access_or_refresh) or self._refresh_sid.get(access_or_refresh)
-        return sid is not None and sid not in self._revoked
-
-    def get_auth_user_id(self, access_token: str) -> str | None:
-        if self.down:
-            raise SupabaseUnavailable("down")
-        self.auth_calls.append("user")
-        return self.sessions.get(access_token)
+    @property
+    def auth(self) -> FakeAuth:
+        """SupabaseClient.auth처럼 인증 공급자를 내준다. 시험이 이 객체의 Auth 호출을 바꿔 끼워도 그대로 반영된다."""
+        return self
 
     def get_profile(self, user_id: str) -> Profile | None:
         if self.down:

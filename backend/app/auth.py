@@ -9,12 +9,13 @@ from dataclasses import dataclass
 
 from fastapi import Depends, Request
 
+from app.auth_provider import AuthProvider, AuthSession, SessionTokens
 from app.config import REFRESH_COOKIE, SESSION_COOKIE
 from app.errors import ApiError
 from app.net import UNKNOWN_IP, client_ip
-from app.session import decode_refresh_cookie, has_session_cookie, stage_clear, stage_session
+from app.session import RefreshCookie, decode_refresh_cookie, has_session_cookie, stage_clear, stage_session
 from app.signing import keyed_hash
-from app.supabase import AuthSession, SupabaseClient, get_supabase
+from app.supabase import SupabaseClient, get_supabase
 
 OPERATOR_ROLE = "operator"
 
@@ -38,25 +39,38 @@ def forwarded_ip(request: Request) -> str | None:
     return None if ip == UNKNOWN_IP else ip
 
 
-def revoke_quietly(supabase: SupabaseClient, access_token: str) -> None:
+def get_auth_provider(supabase: SupabaseClient = Depends(get_supabase)) -> AuthProvider:
+    """FastAPI 의존성. 인증 공급자는 지금 Supabase Auth 하나이고 DB 클라이언트의 연결을 함께 쓴다.
+
+    get_supabase를 바꿔 끼운 시험은 그 가짜의 auth를 받는다. 공급자를 고르는 설정은 Cognito 구현(MEG-303 ④)에서 넣는다.
+    """
+    return supabase.auth
+
+
+def revoke_quietly(auth: AuthProvider, tokens: SessionTokens) -> None:
     """Auth 세션을 끊어 본다. 실패해도 응답은 바꾸지 않고 종류만 남긴다."""
     try:
-        supabase.sign_out(access_token)
+        auth.revoke_session(tokens)
     except Exception as exc:  # noqa: BLE001 — 응답은 이미 정해졌다
         logger.warning("stage=auth revoke failed: %s", type(exc).__name__)
 
 
-def _refreshed_session(request: Request, supabase: SupabaseClient) -> AuthSession | None:
+def refresh_cookie_of(request: Request) -> RefreshCookie | None:
+    """이 요청의 리프레시 쿠키. 없거나 서명·만료가 틀리면 None이다."""
+    return decode_refresh_cookie(keyed_hash, request.cookies.get(REFRESH_COOKIE))
+
+
+def _refreshed_session(request: Request, auth: AuthProvider) -> AuthSession | None:
     """액세스 토큰이 없거나 거절됐을 때 리프레시 쿠키로 세션을 이어 간다.
 
     리프레시 쿠키가 없거나 서명·만료가 틀리거나 Auth가 거절하면 None이다. 새 토큰은 같은 만료 시각으로
     쿠키에 다시 싣는다(로그인부터 7일 고정). Auth 장애(SupabaseUnavailable)는 그대로 올려 503이 되고,
     이때 쿠키는 지우지 않는다(다음 요청이 다시 시도한다).
     """
-    cookie = decode_refresh_cookie(keyed_hash, request.cookies.get(REFRESH_COOKIE))
+    cookie = refresh_cookie_of(request)
     if cookie is None:
         return None
-    session = supabase.refresh_session(cookie.refresh_token, forwarded_ip(request))
+    session = auth.refresh_session(cookie.refresh_token, forwarded_ip(request))
     if session is None:
         return None
     stage_session(
@@ -65,7 +79,11 @@ def _refreshed_session(request: Request, supabase: SupabaseClient) -> AuthSessio
     return session
 
 
-def get_session_user(request: Request, supabase: SupabaseClient = Depends(get_supabase)) -> SessionUser | None:
+def get_session_user(
+    request: Request,
+    supabase: SupabaseClient = Depends(get_supabase),
+    auth: AuthProvider = Depends(get_auth_provider),
+) -> SessionUser | None:
     """살아 있는 세션 + 활성 계정이면 사용자를, 아니면 None을 돌려준다.
 
     세션 없음·만료·무효, 비활성 계정, profiles 없음을 구분하지 않는다. 로그인이 필요 없는
@@ -75,9 +93,10 @@ def get_session_user(request: Request, supabase: SupabaseClient = Depends(get_su
     FastAPI가 한 요청 안에서 이 의존성 결과를 재사용하므로 갱신은 요청당 최대 한 번이다.
     """
     token = request.cookies.get(SESSION_COOKIE)
-    user_id = supabase.get_auth_user_id(token) if token else None
+    user_id = auth.get_auth_user_id(token) if token else None
+    refreshed = None
     if user_id is None:
-        refreshed = _refreshed_session(request, supabase)
+        refreshed = _refreshed_session(request, auth)
         if refreshed is not None:
             token, user_id = refreshed.access_token, refreshed.user_id
     if user_id is None:
@@ -89,7 +108,12 @@ def get_session_user(request: Request, supabase: SupabaseClient = Depends(get_su
         # 앱 계정이 아니게 됐다(비활성·profiles 없음). 갱신한 쿠키를 싣지 않고 지우며 Auth 세션도 끊는다.
         # 그대로 두면 다시 활성화될 때 옛 세션이 새 로그인 없이 살아난다.
         stage_clear(request)
-        revoke_quietly(supabase, token)
+        if refreshed is not None:
+            refresh_token = refreshed.refresh_token
+        else:
+            cookie = refresh_cookie_of(request)
+            refresh_token = cookie.refresh_token if cookie else None
+        revoke_quietly(auth, SessionTokens(access_token=token, refresh_token=refresh_token))
         return None
     return SessionUser(user_id=user_id, role=profile.role, display_name=profile.display_name)
 
