@@ -155,13 +155,44 @@ variable "app_settings" {
     error_message = "app_settings에는 허용한 이름만 쓴다(variables.tf 참고). 비밀값은 앱 시크릿에 넣는다."
   }
 
-  # 앱은 s3도 받지만(backend/app/config.py image_storage), S3 버킷과 태스크 역할의 S3 권한이 아직 없어 여기서 막는다.
-  # MEG-349가 둘을 만들면 "s3"를 더한다. 없거나 빈 값은 아래 필수 값 검사가 막는다.
+  # 앱이 받는 값과 같다(backend/app/config.py image_storage). 없거나 빈 값은 아래 필수 값 검사가 막는다.
   validation {
     condition = alltrue([
-      for env, settings in var.app_settings : contains(["", "supabase"], trimspace(lookup(settings, "IMAGE_STORAGE", "")))
+      for env, settings in var.app_settings : contains(["", "supabase", "s3"], trimspace(lookup(settings, "IMAGE_STORAGE", "")))
     ])
-    error_message = "IMAGE_STORAGE는 지금 supabase만 쓴다. s3는 MEG-349(버킷·권한) 적용 뒤 허용한다."
+    error_message = "IMAGE_STORAGE는 supabase 또는 s3다(소문자)."
+  }
+
+  # s3는 S3 버킷과 태스크 역할 권한(infra/app-images, MEG-349)을 적용한 환경에서만 받는다. 지금은 stg뿐이다(MEG-359).
+  # prd에 infra/app-images를 적용하면 여기에 prd를 더한다.
+  validation {
+    condition = alltrue([
+      for env, settings in var.app_settings : trimspace(lookup(settings, "IMAGE_STORAGE", "")) != "s3" || contains(["stg"], env)
+    ])
+    error_message = "IMAGE_STORAGE = \"s3\"는 stg에서만 쓴다. prd는 이미지 버킷(infra/app-images)을 만든 뒤 허용한다."
+  }
+
+  # 저장소와 버킷 이름을 함께 바꾸게 한다. 한쪽만 바꾸면 앱은 시작하지만 이미지가 모두 깨진다.
+  # S3 버킷 이름은 infra/app-images/main.tf의 local.buckets 규칙과 같아야 한다(owner도 같은 값).
+  validation {
+    condition = alltrue([
+      for env, settings in var.app_settings : trimspace(lookup(settings, "IMAGE_STORAGE", "")) != "s3" || (
+        lookup(settings, "NOTE_IMAGE_BUCKET", "") == "${var.owner}-cs-learning-note-images-${env}" &&
+        lookup(settings, "GLOSSARY_IMAGE_BUCKET", "") == "${var.owner}-cs-learning-glossary-images-${env}"
+      )
+    ])
+    error_message = "IMAGE_STORAGE가 s3면 NOTE_IMAGE_BUCKET은 <owner>-cs-learning-note-images-<env>, GLOSSARY_IMAGE_BUCKET은 <owner>-cs-learning-glossary-images-<env>여야 한다(infra/app-images의 bucket_names 출력)."
+  }
+
+  validation {
+    condition = alltrue([
+      for env, settings in var.app_settings : trimspace(lookup(settings, "IMAGE_STORAGE", "")) != "supabase" || alltrue([
+        for k in ["NOTE_IMAGE_BUCKET", "GLOSSARY_IMAGE_BUCKET"] : !contains([
+          "${var.owner}-cs-learning-note-images-${env}", "${var.owner}-cs-learning-glossary-images-${env}",
+        ], trimspace(lookup(settings, k, "")))
+      ])
+    ])
+    error_message = "IMAGE_STORAGE가 supabase인데 버킷 이름이 S3 이미지 버킷이다. 되돌릴 때는 버킷 이름 두 개도 Supabase 버킷으로 함께 바꾼다."
   }
 
   # 인증 설정 네 개(AUTH_PROVIDER, COGNITO_*)는 선택 값이다. 앱이 아직 읽지 않는다(Cognito 구현은 MEG-303 ④).
