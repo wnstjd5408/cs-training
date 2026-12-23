@@ -35,7 +35,7 @@ def _require_isolated(container):
 
 
 @schema_support.supabase_only(reason="Supabase용 예약 파일의 건너뛰기를 본다. Aurora용 예약은 test_aurora_roles_sql.py가 본다(MEG-355)")
-@pytest.mark.skipif(not PLAIN_CONTAINER,reason="dedicated local PostgreSQL container not selected")
+@pytest.mark.skipif(not PLAIN_CONTAINER, reason="dedicated local PostgreSQL container not selected")
 def test_schedule_migration_is_skipped_without_pg_cron():
     _require_isolated(PLAIN_CONTAINER)
 

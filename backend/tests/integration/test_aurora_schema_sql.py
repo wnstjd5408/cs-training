@@ -70,7 +70,16 @@ def test_schemas_differ_only_as_allowed(old, new):
     assert not unexpected and not unused, schema_catalog.describe(unexpected, unused)
 
 
+def test_every_supabase_table_has_rls_enabled(old):
+    """양쪽 모두 꺼져 있으면 비교로는 드러나지 않는다. 운영 중인 Supabase에서는 RLS가 보안 기본값이다."""
+    assert names(old, "rls") == names(old, "table")
+    assert {name: old["rls", name] for name in names(old, "rls") if old["rls", name] != "on"} == {}
+
+
 CHANGES = [
+    ("create schema private; create table private.t (id integer);", ("schema", "private")),
+    ("create rule keep as on delete to public.notes do instead nothing;", ("rule", "notes.keep")),
+    ("create statistics public.extra on title, memo from public.notes;", ("statistics", "notes.extra")),
     ("create table public.extra (id bigint);", ("table", "extra")),
     ("alter table public.notes add column extra text;", ("column", "notes.extra")),
     ("alter table public.notes alter column memo type varchar(10);", ("column", "notes.memo")),

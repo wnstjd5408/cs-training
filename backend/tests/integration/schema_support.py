@@ -93,6 +93,8 @@ def _apply_aurora(container, name):
     if run(container, "postgres", f"select count(*) from pg_roles where rolname = '{OWNER_ROLE}';") == "0":
         run(container, "postgres", render(CLUSTER_SQL / "00_roles.sql", TEST_ENV), options=["-1"])
     run(container, "postgres", f"create database {name} owner {OWNER_ROLE};")
+    # cluster/01_database.sql과 같다. 앱 함수가 임시 표를 쓰면 실제 DB처럼 시험에서도 권한 오류가 난다.
+    run(container, "postgres", f"revoke connect, temporary on database {name} from public;")
     for migration in sorted(AURORA_MIGRATIONS.glob("*.sql")):
         run(container, name, f"set role {OWNER_ROLE};\n" + render(migration, TEST_ENV), options=["-1"])
 

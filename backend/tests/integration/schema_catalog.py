@@ -1,6 +1,7 @@
 """두 스키마의 구조를 읽어 비교한다 (MEG-355).
 
 pg_catalog에서 public 스키마의 구조를 {(종류, 이름): 값} 으로 읽는다. 함수 본문과 앱 역할의 권한도 읽는다.
+다른 스키마는 있는지만 본다.
 허용한 차이는 db/schema-diff-allowlist.json에 적는다. 데이터 변경(insert·update)은 비교하지 못한다.
 """
 
@@ -40,6 +41,10 @@ with owner as (
          || ' in public', owner.oid, d.defaclacl
     from pg_default_acl d join owner on d.defaclrole = owner.oid where d.defaclnamespace = 'public'::regnamespace
 ), item(kind, name, value) as (
+  -- public 밖에 객체를 만들려면 스키마부터 있어야 하므로 이름만 비교한다. auth는 시험 준비가 만드는 대역이라 뺀다.
+  select 'schema', nspname::text, 'exists' from pg_namespace
+   where nspname !~ '^pg_' and nspname not in ('information_schema', 'auth')
+  union all
   select 'table', name, concat_ws(' ', relkind, relpersistence, array_to_string(reloptions, ','), pg_get_partkeydef(oid))
     from rel where relkind in ('r', 'p', 'f')
   union all
@@ -70,6 +75,13 @@ with owner as (
   union all
   select 'trigger', rel.name || '.' || t.tgname, pg_get_triggerdef(t.oid) || ' ' || t.tgenabled::text
     from pg_trigger t join rel on rel.oid = t.tgrelid where not t.tgisinternal
+  union all
+  -- 뷰의 정의도 _RETURN 규칙으로 저장된다. 뷰는 아래에서 따로 비교한다.
+  select 'rule', rel.name || '.' || r.rulename, pg_get_ruledef(r.oid) || ' ' || r.ev_enabled::text
+    from pg_rewrite r join rel on rel.oid = r.ev_class where r.rulename <> '_RETURN'
+  union all
+  select 'statistics', rel.name || '.' || s.stxname, pg_get_statisticsobjdef(s.oid)
+    from pg_statistic_ext s join rel on rel.oid = s.stxrelid
   union all
   select 'sequence', name,
          concat_ws(' ', format_type(s.seqtypid, null), s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, s.seqcycle,
