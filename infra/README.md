@@ -29,6 +29,7 @@ AWS 계정의 비용 경보, 감사 로그, 감사 이벤트 알림을 Terraform
 | `nrag-sync/` | IAM 역할 `<owner>-nrag-sync-stg`·`<owner>-nrag-sync-prd`(GitHub OIDC)와 동기화 정책 | 글로벌(조회·호출 리전 ap-northeast-2) | 새로 만듦(MEG-306). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "NRAG 앱·동기화 권한" 절 참고 |
 | `app/` | `nrag-aurora` VPC 안의 인터넷 게이트웨이·공개 서브넷 4개·보안 그룹 2개, Route 53 호스팅 영역, ACM 인증서, ALB `<owner>-cs-app`, ECR `<owner>-cs-app-<env>-{backend,frontend}`, ECS 클러스터·서비스, 로그 그룹, 시크릿 `<owner>-cs-app-<env>`, IAM 역할 `<owner>-cs-app-<env>-{execution,task,deploy}` | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-345). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 기반" 절 참고 |
 | `app-images/` | 이미지 버킷 `<owner>-cs-learning-{note,glossary}-images-<env>`(공개 차단·SSE-S3·TLS 강제·버전 관리·14일 보관), `app/` 태스크 역할에 붙이는 이미지 권한 정책 `app-images` | ap-northeast-2(정책은 글로벌) | 새로 만듦(MEG-349). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 이미지 버킷" 절 참고 |
+| `app-auth/` | Cognito 사용자 풀 `<owner>-cs-app-<env>`(Essentials, 자체 가입 끔, 삭제 보호), 앱 클라이언트 `<owner>-cs-app-<env>-backend`(비밀 없음), `app/` 태스크 역할에 붙이는 Cognito 권한 정책 `app-auth` | ap-northeast-2(정책은 글로벌) | 새로 만듦(MEG-354). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 인증 사용자 풀" 절 참고 |
 
 `imports.tf`의 `import` 블록이 콘솔 리소스를 상태로 가져온다. 가져온 리소스는 `plan`에서 변경·삭제가 0건이어야 한다.
 
@@ -697,9 +698,9 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 - **ALB:** HTTP는 HTTPS로 돌린다. 주소(Host 헤더)가 맞지 않으면 403이다. 유휴 시간은 120초이고(AI 설명 최악 약 65초), `X-Forwarded-For`는 덧붙이기·포트 없음이다(MEG-339). 상태 확인은 nginx `/health`다. stg에서는 `/api/health`가 401이라 쓰지 않는다(MEG-344).
 - **태스크:** nginx(frontend)와 FastAPI(backend) 두 컨테이너, 종료 대기 120초. 백엔드는 `AI_AUTH_MODE=task_role`(D-082)로 태스크 역할을 쓴다. stg nginx는 `SITE_ACCESS=password`, prd는 `public`이다(D-083). ECS Exec는 끈다. 켜면 태스크 안에서 시크릿을 볼 수 있다.
 - **배포와 Terraform의 경계:** 서비스가 쓰는 태스크 정의 버전과 태스크 수는 배포 워크플로(6번 이슈)만 바꾼다. Terraform은 둘의 차이를 무시한다. Terraform으로 환경변수를 바꾸면 새 태스크 정의 버전만 생기고, 다음 배포 때 반영된다.
-- **역할 경계:** 실행 역할은 자기 환경의 이미지·로그·앱 시크릿만 다룬다. 태스크 역할은 Bedrock 생성 모델(글로벌 추론 프로필), 서울 Titan, Data API, 자기 환경의 NRAG reader 시크릿만 쓴다. 이미지 버킷 권한은 `app-images/`가 따로 붙인다. 배포 역할은 자기 환경의 ECR 저장소에 올리고, 자기 환경의 서비스만 바꾸고, 자기 환경의 두 역할만 넘길 수 있다. 태스크 정의 등록은 자기 환경 패밀리(`<owner>-cs-app-<env>`)에만 할 수 있고, 서비스에는 그 패밀리 버전만 올릴 수 있다. 조회·목록은 리소스를 지정할 수 없어 모든 패밀리에 열려 있다.
+- **역할 경계:** 실행 역할은 자기 환경의 이미지·로그·앱 시크릿만 다룬다. 태스크 역할은 Bedrock 생성 모델(글로벌 추론 프로필), 서울 Titan, Data API, 자기 환경의 NRAG reader 시크릿만 쓴다. 이미지 버킷 권한은 `app-images/`가, Cognito 사용자 풀 권한은 `app-auth/`가 따로 붙인다. 배포 역할은 자기 환경의 ECR 저장소에 올리고, 자기 환경의 서비스만 바꾸고, 자기 환경의 두 역할만 넘길 수 있다. 태스크 정의 등록은 자기 환경 패밀리(`<owner>-cs-app-<env>`)에만 할 수 있고, 서비스에는 그 패밀리 버전만 올릴 수 있다. 조회·목록은 리소스를 지정할 수 없어 모든 패밀리에 열려 있다.
 - **실행 역할 신뢰:** AWS 문서 예시대로 조건 없이 `ecs-tasks.amazonaws.com`만 받는다. 태스크 역할은 이 계정 ECS 리소스(`aws:SourceAccount`·`aws:SourceArn`)로 좁힌다.
-- **app_settings:** 허용한 이름 11개만 받는다(`variables.tf`). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 8개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 지금 `supabase`만 받는다. 앱에는 `s3` 선택지가 있지만 S3 버킷과 태스크 역할 권한이 아직 없어 plan에서 막고, MEG-349(버킷·권한) 적용 뒤 허용한다("앱 이미지 버킷" 절의 "앱을 S3로 바꿀 때"). 그 뒤 `s3`로 바꿀 때는 버킷 이름 두 개도 S3 버킷으로 함께 바꾼다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
+- **app_settings:** 허용한 이름 15개만 받는다(`variables.tf`). 그중 인증 설정 4개(`AUTH_PROVIDER`, `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`)는 선택 값이고 앱이 아직 읽지 않는다. `AUTH_PROVIDER`는 지금 `supabase`만 받는다("앱 인증 사용자 풀" 절의 "앱을 Cognito로 바꿀 때", MEG-354). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 8개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 지금 `supabase`만 받는다. 앱에는 `s3` 선택지가 있지만 S3 버킷과 태스크 역할 권한이 아직 없어 plan에서 막고, MEG-349(버킷·권한) 적용 뒤 허용한다("앱 이미지 버킷" 절의 "앱을 S3로 바꿀 때"). 그 뒤 `s3`로 바꿀 때는 버킷 이름 두 개도 S3 버킷으로 함께 바꾼다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
 - **ARN 참조:** VPC(`Name` 태그), 클러스터, NRAG reader 시크릿, GitHub OIDC 공급자를 이름으로 찾는다. `nrag-aurora/`와 `github-oidc/`를 적용한 뒤에만 plan이 된다.
 - **시간 과금:** ALB, 실행 중인 Fargate 태스크, 공인 IPv4 주소(ALB·태스크), 호스팅 영역, 시크릿이 과금된다. stg 태스크는 쓰지 않을 때 0개로 둘 수 있다. ALB와 호스팅 영역은 0개여도 과금되므로 수업이 끝나면 "정리(삭제) 방법"대로 지운다.
 - **시험:** `tests/boundaries.tftest.hcl`이 모의 공급자로 위 경계를 확인한다. AWS를 부르지 않는다.
@@ -887,6 +888,99 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 
 버킷까지 지울 때는 "정리(삭제) 방법" 7단계의 앞부분(`app-images/`)을 따른다. 태스크 역할이 이미 없어도 된다. 정책을 먼저 뗐으므로 지워지는 리소스는 15개가 아니라 14개다(stg만일 때).
 
+## 앱 인증 사용자 풀 (MEG-354)
+
+앱 로그인에 쓸 Cognito 사용자 풀과 앱 클라이언트, 앱 태스크 역할이 그 풀을 부르는 권한이다. 설계는 MEG-303 "Cognito 이전 설계 보고서 v1"의 3.2절·4절·6절 ③을 따른다. stg만 만든다. **이 폴더를 적용해도 앱은 계속 Supabase Auth를 쓴다.** 앱을 Cognito로 바꾸는 일은 아래 "앱을 Cognito로 바꿀 때"에서 따로 한다.
+
+**적용은 사람이 사용자 풀 생성을 승인한 뒤에 한다.** PR 병합은 생성 승인이 아니다.
+
+**구성**
+
+- **풀 `<owner>-cs-app-<env>`:** Essentials 요금제(월 활성 사용자 1만 명까지 무료, 공용 계정의 다른 풀과 무료 구간을 나눠 쓴다). 자체 가입을 끄고 운영자만 계정을 만든다. 계정 복구는 `admin_only`라 밖에서 재설정 메일을 보내게 할 수 없다. MFA는 끈다. 비밀번호는 8자 이상이고 문자 종류를 강제하지 않는다(사람 결정 2026-12-23). 삭제 보호와 `prevent_destroy`를 켠다. 이 풀은 메일을 보내지 않는다.
+- **로그인 이름:** `Username`은 앱이 만든 UUID이고 사용자는 이메일(별칭)로 로그인한다. 대소문자를 구분하지 않는다. 별칭은 확인된 이메일에만 동작하므로 계정을 만들 때 `email_verified=true`를 함께 넣는다.
+- **클라이언트 `<owner>-cs-app-<env>-backend`:** 비밀이 없다. 로그인 흐름은 `ADMIN_USER_PASSWORD_AUTH` 하나다. IAM 서명이 필요해 밖에서 부를 수 없다. 토큰 회전을 켜고(유예 60초) 토큰 폐기를 켠다. 없는 계정도 비밀번호가 틀린 것과 같은 오류를 낸다. 액세스·ID 토큰은 1시간, 리프레시 토큰은 7일이다.
+- **`REFRESH_TOKEN_AUTH`를 넣지 않은 까닭:** AWS 문서는 토큰 회전을 켜면 이 흐름을 끄라고 한다. 갱신은 `GetTokensFromRefreshToken`으로 한다.
+- **쓰기 속성:** 클라이언트의 쓰기 속성은 `locale` 하나다. 지정하지 않으면 사용자가 자기 토큰으로 이메일(로그인 별칭)을 바꿀 수 있다. `locale`은 앱이 쓰지 않는 속성이고, 빈 목록을 줄 수 없어 하나를 남겼다.
+- **태그:** 풀에는 `Owner`(provider 기본 태그)와 `Environment` 태그가 붙는다. 앱 클라이언트와 인라인 정책은 AWS가 태그를 지원하지 않아 이름의 `<owner>-` 접두사와 붙은 역할 이름으로 구분한다.
+
+| 태스크 역할 권한(정책 `app-auth`) | 자기 환경의 풀 | 다른 풀 |
+|---|---|---|
+| `cognito-idp:AdminInitiateAuth`, `AdminCreateUser`, `AdminSetUserPassword`, `AdminDeleteUser` | 허용 | 없음 |
+| 사용자 목록 조회, 속성 수정, 가져오기, 풀 설정 변경 | 없음 | 없음 |
+
+`GetUser`, `GetTokensFromRefreshToken`, `RevokeToken`은 토큰이나 클라이언트 ID로 인가하므로 IAM 권한이 필요 없다. 계정 가져오기에 쓸 CloudWatch 로그 역할은 계정 이전 도구 이슈(MEG-303 설계 6절 ⑤)에서 만든다.
+
+**만든 뒤 바꿀 수 없는 설정**
+
+아래 값을 바꾸려면 풀(또는 클라이언트)을 새로 만들어야 한다. 풀을 새로 만들면 계정을 다시 옮기고 사용자 ID(`sub`)도 모두 바뀐다. **apply 전에 이 표를 확인한다.**
+
+| 설정 | 이 폴더의 값 | 바꾸려면 |
+|---|---|---|
+| 풀 ID | AWS가 정한다 | 새 풀 |
+| 로그인 방식(`alias_attributes`·`username_attributes`) | 이메일 별칭. `Username`은 앱이 만든 UUID | 새 풀 |
+| `Username` 대소문자 구분 | 구분하지 않음 | 새 풀 |
+| 필수 속성 | 없음(`schema` 블록 없음). `email`도 필수가 아니며 앱이 항상 넣는다 | 새 풀 |
+| 사용자 지정 속성 | 없음. 더할 수는 있지만 더한 뒤에는 지울 수 없다 | 새 풀 |
+| 클라이언트 비밀 | 없음 | 같은 풀에 새 클라이언트. 모두 다시 로그인한다 |
+| 클라이언트 ID | AWS가 정한다 | 같은 풀에 새 클라이언트 |
+
+요금제, 비밀번호 규칙, 복구 방식, 삭제 보호, MFA, 토큰 수명, 회전, 로그인 흐름, 쓰기 속성은 나중에 바꿀 수 있다. 풀의 리전은 바꿀 수 없다.
+
+**적용 순서 (사람, 로컬, 생성 승인 뒤)**
+
+`app/`을 같은 환경에 먼저 적용해야 한다(stg는 적용했다). 이 폴더는 태스크 역할을 조회하지 않고 이름으로 가리킨다. 그래서 역할이 없거나 `owner`가 `app/`과 달라도 plan은 되고, 정책을 붙이는 apply에서 `NoSuchEntity`로 실패한다. 이때 풀은 이미 만들어졌을 수 있다. `owner`가 틀렸다면 값만 고쳐 다시 적용하지 말고, 만들어진 풀을 어떻게 할지 먼저 확인한다.
+
+1. 계획을 만든다. `owner`는 `app/`과 같은 값이다.
+   ```powershell
+   cd infra\app-auth
+   Copy-Item terraform.tfvars.example terraform.tfvars   # owner를 채운다
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `Plan: 3 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. 풀 1개, 클라이언트 1개, 역할 정책 1개).
+2. 적용하고 다시 plan한다. 풀 ID와 클라이언트 ID는 이슈나 PR에 옮기지 않는다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   terraform plan     # No changes.여야 한다
+   ```
+   클라이언트를 만들다 실패하면 풀은 이미 만들어진 상태다. 풀을 지우거나 다시 만들지 말고 오류 문구(ID는 가린다)를 이슈에 남긴다.
+3. 적용 뒤 읽기 전용으로 확인한다. 모의 시험은 Cognito가 이 설정을 받아들이는지 확인하지 못한다. 아래 세 가지는 문서로만 확인했다.
+   ```powershell
+   $pool   = (terraform output -json user_pool_ids | ConvertFrom-Json).stg
+   $client = (terraform output -json client_ids | ConvertFrom-Json).stg
+   aws cognito-idp describe-user-pool-client --region ap-northeast-2 --user-pool-id $pool --client-id $client --query "UserPoolClient.[ExplicitAuthFlows,WriteAttributes,RefreshTokenRotation,EnableTokenRevocation,PreventUserExistenceErrors]"
+   aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query "UserPool.[UserPoolTier,DeletionProtection,AliasAttributes,UsernameConfiguration.CaseSensitive,AdminCreateUserConfig.AllowAdminCreateUserOnly,AccountRecoverySetting.RecoveryMechanisms[].Name]"
+   ```
+   - 로그인 흐름이 `ALLOW_ADMIN_USER_PASSWORD_AUTH` 하나다. AWS가 `ALLOW_REFRESH_TOKEN_AUTH`를 더했다면 두 번째 plan에 변경이 나온다.
+   - 쓰기 속성이 `locale` 하나다(MEG-303 설계 9절 8번).
+   - 두 번째 plan이 `No changes.`다.
+
+   하나라도 다르면 값을 고쳐 다시 적용하지 말고 이슈에 남긴다.
+
+**앱을 Cognito로 바꿀 때** (이 폴더를 적용한 뒤, 별도 이슈)
+
+지금은 `app/variables.tf`가 `AUTH_PROVIDER = "cognito"`를 거부한다. 앱에 Cognito 코드가 아직 없고, DB가 Supabase인 동안 켜면 새 사용자 ID에 맞는 프로필이 없어 모든 로그인이 401이 된다. 다음이 끝난 뒤에 푼다.
+
+1. 앱의 Cognito 구현(MEG-303 설계 6절 ④)과 Aurora 전환 준비(MEG-327)가 끝난다.
+2. `app/variables.tf`의 `AUTH_PROVIDER` 값 검사에서 `cognito`를 허용하고, 인증 설정 4개를 필수로 바꾸고, `app/tests/boundaries.tftest.hcl`의 `reject_cognito_auth_provider_until_cutover`를 그에 맞게 고치는 PR을 병합한다.
+3. `app/terraform.tfvars`의 `app_settings.<env>`에 `AUTH_PROVIDER`, `COGNITO_REGION`(`terraform output region`), `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`(위 output 값)를 넣어 적용한다. `cognito`는 Aurora 전환과 같은 배포에서만 켠다.
+
+인증 설정 4개는 지금도 `supabase`와 함께 미리 넣어 둘 수 있다. 앱은 읽지 않는다.
+
+**prd를 더할 때** (따로 승인받은 뒤): `app/`의 prd를 먼저 적용하고 `environments = ["stg", "prd"]`로 바꿔 plan·apply한다. stg 계정이나 비밀번호 해시를 prd 풀에 넣지 않고, 운영 해시를 stg 풀에 넣지 않는다.
+
+**계정은 남기고 `app/`만 지울 때:** 이 폴더가 붙인 정책이 남아 있으면 태스크 역할을 지울 수 없다. 앱 기반을 지우기 전에 정책만 뗀다.
+
+```powershell
+cd infra\app-auth
+terraform destroy "-target=aws_iam_role_policy.auth"   # stg만이면 1 to destroy
+```
+
+태스크 역할이 없는 동안 이 폴더의 plan에는 정책 추가(stg만이면 `1 to add`)가 계속 나온다. 이때는 그대로 apply하지 않는다. `app/`을 다시 적용한 뒤 이 폴더를 적용하면 정책이 다시 붙는다.
+
+풀까지 지울 때는 "정리(삭제) 방법" 7단계의 `app-auth/` 부분을 따른다.
+
 ## 정리(삭제) 방법
 
 수업이 끝나면 이 폴더가 만든 리소스와 상태 버킷을 모두 지운다. 사람이 PowerShell에서 실행한다. `$o`는 owner, `$log`는 로그 버킷 이름, `$state`는 상태 버킷 이름이다.
@@ -931,6 +1025,16 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 15 destroyed.`여야 한다(stg만일 때). `app/`을 먼저 지워 정책을 이미 뗐다면 14개다.
+
+   `app-auth/`를 적용했다면 이것도 앱 기반보다 먼저 지운다. 이 폴더가 붙인 정책도 태스크 역할 삭제를 막는다. **풀을 지우면 계정과 비밀번호를 되살릴 수 없다.** 앱이 Cognito를 쓰고 있었다면 서비스를 먼저 멈춘다. `app-auth/main.tf`에서 `deletion_protection`을 `"INACTIVE"`로 바꾸고 `prevent_destroy` 블록을 지운 뒤(둘 다 로컬에서만, 커밋하지 않는다) 삭제 보호부터 끄고 지운다. AWS CLI의 `update-user-pool`로 삭제 보호를 끄지 않는다. 그 명령은 함께 넘기지 않은 설정을 기본값으로 되돌린다.
+   ```powershell
+   cd app-auth
+   terraform apply     # 풀마다 삭제 보호만 바뀐다. stg만이면 0 to add, 1 to change, 0 to destroy
+   terraform destroy
+   git checkout -- main.tf
+   cd ..
+   ```
+   마지막 줄이 `Destroy complete! Resources: 3 destroyed.`여야 한다(stg만일 때). `app/`을 먼저 지워 정책을 이미 뗐다면 2개다.
 
    그다음 앱 기반을 지운다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
    ```powershell
@@ -993,6 +1097,7 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    aws iam get-role --role-name "$o-cs-app-stg-task"        # NoSuchEntity
    aws s3api head-bucket --bucket "$o-cs-learning-note-images-stg"       # 404
    aws s3api head-bucket --bucket "$o-cs-learning-glossary-images-stg"   # 404
+   aws cognito-idp list-user-pools --region ap-northeast-2 --max-results 60 --query "UserPools[?starts_with(Name, '$o-cs-app-')].Name"
    aws route53 list-hosted-zones --query "HostedZones[].Name"   # 앱 도메인이 없어야 한다
    aws secretsmanager list-secrets --region ap-northeast-2 --include-planned-deletion --filters "Key=name,Values=$o-cs-app-" --query "SecretList[].[Name,DeletedDate]" --output text   # 모두 DeletedDate가 있어야 한다
    aws logs describe-log-groups --region ap-northeast-2 --log-group-name-prefix "/ecs/$o-cs-app-" --query "logGroups[].logGroupName"
@@ -1009,7 +1114,7 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 - 비용 이상 탐지 모니터 이름은 콘솔에서 `Daily summaries`로 잘못 저장돼 있었다. 가져오기가 끝난 뒤 `<owner>-cs-learning-cost-monitor`로 고쳤다(제자리 변경).
 - `alerts.tf` 리소스 이름을 바꾸면 토픽과 구독이 새로 만들어지므로 확인 메일 2통을 다시 눌러야 한다.
 - `sts_event_region`은 백엔드 `BEDROCK_REGION`과 같아야 한다. 백엔드 리전을 바꾸면 이 값도 바꾼다.
-- 로컬 검사: `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate`. `infra/`, `infra/github-oidc/`, `infra/vercel-oidc/`, `infra/db-backup/`, `infra/nrag-aurora/`, `infra/nrag-sync/`, `infra/app/`, `infra/app-images/`에서 각각 실행한다. `infra/app/`과 `infra/app-images/`는 `terraform test`(모의 공급자)도 돌린다. PR CI에서는 Terraform을 실행하지 않는다. `main` 병합 뒤의 CD만 실행한다.
+- 로컬 검사: `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate`. `infra/`, `infra/github-oidc/`, `infra/vercel-oidc/`, `infra/db-backup/`, `infra/nrag-aurora/`, `infra/nrag-sync/`, `infra/app/`, `infra/app-images/`, `infra/app-auth/`에서 각각 실행한다. `infra/app/`, `infra/app-images/`, `infra/app-auth/`는 `terraform test`(모의 공급자)도 돌린다. PR CI에서는 Terraform을 실행하지 않는다. `main` 병합 뒤의 CD만 실행한다.
 - provider를 올릴 때는 `terraform providers lock -platform=windows_amd64 -platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64`로 잠금 파일을 갱신해 커밋한다.
 
 ### 백업 이미지 다운로드 진단 보완 (MEG-94)
