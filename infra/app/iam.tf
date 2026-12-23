@@ -108,7 +108,8 @@ resource "aws_iam_role_policy" "execution" {
 
 # ---------------------------------------------------------------------------
 # 태스크 역할: 앱(FastAPI)이 AI_AUTH_MODE=task_role로 쓴다(D-082). nginx 컨테이너도 같은 역할을 받지만 AWS를 부르지 않는다.
-# 이미지 버킷 권한은 MEG-336, DB 권한은 MEG-327에서 더한다.
+# 이미지 버킷 권한은 infra/app-images가 이 역할에 따로 붙인다(정책 app-images, MEG-349). DB 권한은 MEG-327에서 더한다.
+# 역할 이름을 바꾸거나 경로(path)를 넣으면 infra/app-images의 task_role_name·task_role_arn도 함께 바꾼다.
 # ---------------------------------------------------------------------------
 
 resource "aws_iam_role" "task" {
