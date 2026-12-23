@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { isApiError } from '../api/client.ts'
-import type { ExplainResponse } from '../api/types.ts'
+import type { ExplainResponse, GlossaryResponse } from '../api/types.ts'
 import { AiBadge } from '../components/AiBadge.tsx'
 import { AiBox } from '../components/AiBox.tsx'
 import { Badge } from '../components/Badge.tsx'
 import { Button } from '../components/Button.tsx'
 import { ResponsiveSheet } from '../components/ResponsiveSheet.tsx'
 import { StateMessage } from '../components/StateMessage.tsx'
+import { useImageRefresh } from '../glossary/useImageRefresh.ts'
 import { NoteBody } from '../notes/NoteBody.tsx'
 import { ReportControl } from '../reports/ReportControl.tsx'
 import { currentSession } from '../auth/sessionGeneration.ts'
@@ -95,10 +96,17 @@ export function AiExplainSheet({ open, onClose, openId, target, text, onLoginReq
 // until: 서버가 정한 재시도 가능 시각(ms). 기다릴 필요가 없으면 null이다.
 type Result = { key: number; data: ExplainResponse } | { key: number; failure: ExplainFailure; until: number | null; seconds: number }
 
+// 사전 이미지. 실패하면 E06으로 URL을 한 번만 새로 받는다(useImageRefresh). AI 설명 요청(E09)은 다시 보내지 않는다.
+function GlossaryImages({ termId, images }: { termId: number; images: GlossaryResponse['images'] }) {
+  const { urlOf, isBroken, onImageError, onImageLoad } = useImageRefresh(termId)
+  return images.map((image) => isBroken(image)
+    ? <p key={image.id} className={styles.imageFallback} role="img" aria-label={image.alt || MESSAGES.imageFailed}>{MESSAGES.imageFailed}{image.alt ? ` (${image.alt})` : ''}</p>
+    : <img key={image.id} className={styles.image} src={urlOf(image)} alt={image.alt} onLoad={() => onImageLoad(image.id)} onError={() => onImageError(image.id, urlOf(image))} />)
+}
+
 function AiExplainContent({ target, onBadge, onLoginRequired, onReloadNote }: Pick<AiExplainSheetProps, 'onLoginRequired' | 'onReloadNote'> & { target: ExplainTarget; onBadge: (badge: ReactNode) => void }) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
-  const [brokenImages, setBrokenImages] = useState<ReadonlySet<number>>(new Set())
   // 이 내용이 화면에 있는 동안만 응답을 쓴다. 닫거나 화면을 옮긴 뒤 늦게 도착한 응답이 새 시트·현재 화면에 영향을 주지 않게 한다.
   const alive = useRef(true)
   useEffect(() => {
@@ -161,13 +169,11 @@ function AiExplainContent({ target, onBadge, onLoginRequired, onReloadNote }: Pi
 
   const data = current.data
   if (data.source === 'glossary') {
-    // 사전에 있는 용어: 사전 설명과 이미지를 그대로 보인다. E06을 다시 부르지 않는다.
+    // 사전에 있는 용어: 응답의 사전 설명과 이미지를 그대로 보인다. E06은 이미지가 실패했을 때만 부른다(useImageRefresh).
     return (
       <>
         <NoteBody compact body={data.body_markdown} spans={NO_SPANS} images={NO_IMAGES} brokenImages={NO_BROKEN} onTerm={noop} onImageError={noop} />
-        {data.images.map((image) => brokenImages.has(image.id)
-          ? <p key={image.id} className={styles.imageFallback} role="img" aria-label={image.alt || MESSAGES.imageFailed}>{MESSAGES.imageFailed}{image.alt ? ` (${image.alt})` : ''}</p>
-          : <img key={image.id} className={styles.image} src={image.url} alt={image.alt} onError={() => setBrokenImages((previous) => new Set(previous).add(image.id))} />)}
+        <GlossaryImages termId={data.term.id} images={data.images} />
       </>
     )
   }
