@@ -18,6 +18,7 @@ from app.errors import (
     internal_error_response,
 )
 from app.middleware import BodyLimitMiddleware, CommonMiddleware
+from app.signing import check_signing_key
 from app.supabase import SupabaseConfigError, SupabaseUnavailable
 
 
@@ -56,6 +57,7 @@ def install_common_layer(app: FastAPI) -> None:
     _configure_logging()
     # 설정 오류는 여기서 터져 잘못된 환경·허용 출처로 뜨지 않게 한다.
     check_required_settings()
+    check_signing_key()
     image_storage()
     if deployed_outside_vercel():
         # 값이 있어도 쓸 수 없으면 AI 요청마다 500이 난다. 오류에는 변수 이름만 나온다(AiConfigError).

@@ -11,9 +11,10 @@ import subprocess
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import pytest
+
+import schema_support
 
 CONTAINER = os.environ.get("GLOSSARY_SQL_TEST_CONTAINER")
 pytestmark = pytest.mark.skipif(not CONTAINER, reason="dedicated local PostgreSQL container not selected")
@@ -23,9 +24,7 @@ DATABASE_FOR_SESSIONS: list[str] = []
 
 
 def run_sql(database, query, *, expect_ok=True):
-    result = subprocess.run(["docker", "exec", "-i", CONTAINER, "psql", "-U", "postgres", "-d", database,
-                             "-v", "ON_ERROR_STOP=1", "-qAt"], input=query, text=True, encoding="utf-8",
-                            capture_output=True, timeout=60)
+    result = schema_support.send(CONTAINER, database, query)
     if expect_ok:
         assert result.returncode == 0, result.stderr
         return result.stdout.strip()
@@ -44,26 +43,8 @@ def as_service(query):
 
 @pytest.fixture(scope="module")
 def database():
-    state = subprocess.run(["docker", "inspect", CONTAINER, "--format", "{{json .HostConfig.NetworkMode}}"],
-                           capture_output=True, text=True, check=True)
-    assert json.loads(state.stdout) == "none", "only network-isolated test containers are allowed"
-    name = "meg81_" + uuid.uuid4().hex
-    sql("postgres", """
-      do $$ begin
-        if not exists (select from pg_roles where rolname = 'anon') then create role anon; end if;
-        if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
-        if not exists (select from pg_roles where rolname = 'service_role') then create role service_role bypassrls; end if;
-      end $$;
-    """)
-    sql("postgres", f"create database {name};")
-    try:
-        sql(name, "create schema auth; create table auth.users(id uuid primary key); grant usage on schema public to service_role;")
-        root = Path(__file__).resolve().parents[3]
-        for migration in sorted((root / "supabase" / "migrations").glob("*.sql")):
-            sql(name, migration.read_text(encoding="utf-8"))
+    with schema_support.seeded_database(CONTAINER, "meg81") as name:
         yield name
-    finally:
-        sql("postgres", f"drop database {name} with (force);")
 
 
 @pytest.fixture
@@ -280,10 +261,10 @@ def open_psql(database):
 def run_sessions(first_sql, second_sql, delay=1.0):
     """첫 세션을 먼저 시작하고 delay초 뒤 둘째 세션을 시작한다. 각 세션의 (종료 코드, 출력, 오류)를 돌려준다."""
     first, second = open_psql(DATABASE_FOR_SESSIONS[0]), open_psql(DATABASE_FOR_SESSIONS[0])
-    first.stdin.write(first_sql)
+    first.stdin.write(schema_support.translate(first_sql))
     first.stdin.close()
     time.sleep(delay)
-    second.stdin.write(second_sql)
+    second.stdin.write(schema_support.translate(second_sql))
     second.stdin.close()
     return [(proc.wait(timeout=60), proc.stdout.read(), proc.stderr.read()) for proc in (first, second)]
 
@@ -369,7 +350,7 @@ def test_delete_entry_takes_locks_in_the_same_order_as_upsert(db):
       commit;""")
     holder.stdin.close()
     time.sleep(1)
-    deleter.stdin.write(as_service(f"select public.glossary_delete_entry({term_id}, '{BUCKET}');"))
+    deleter.stdin.write(schema_support.translate(as_service(f"select public.glossary_delete_entry({term_id}, '{BUCKET}');")))
     deleter.stdin.close()
     results = {name: (proc.wait(timeout=60), proc.stderr.read()) for name, proc in (("holder", holder), ("deleter", deleter))}
     assert results["holder"][0] == 0 and results["deleter"][0] == 0, results
@@ -468,14 +449,14 @@ def test_negative_revision_is_rejected_by_the_schema(db):
     assert "terms_glossary_revision_check" in error
 
 
+@schema_support.supabase_only(reason="Supabase 마이그레이션 하나의 적용 전후를 비교한다. 기준 스키마에는 이전 상태가 없다(MEG-355)")
 def test_migration_keeps_existing_rows_and_starts_them_at_zero(database):
     """추가만 하는 마이그레이션이다. 이전 마이그레이션까지 적용한 DB의 사전 항목은 값이 그대로이고 번호는 0이다.
 
     그 뒤 처음 저장하면 1이 된다. database 고정물은 역할(anon·authenticated·service_role)을 만들려고 받는다.
     """
     name = "meg249_" + uuid.uuid4().hex
-    root = Path(__file__).resolve().parents[3]
-    migrations = sorted((root / "supabase" / "migrations").glob("*.sql"))
+    migrations = sorted(schema_support.SUPABASE_MIGRATIONS.glob("*.sql"))
     target = next(m for m in migrations if m.name.endswith("_glossary_revision.sql"))
     sql("postgres", f"create database {name};")
     try:
