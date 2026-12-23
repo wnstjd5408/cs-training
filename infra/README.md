@@ -11,7 +11,7 @@ AWS 계정의 비용 경보, 감사 로그, 감사 이벤트 알림을 Terraform
 - **Owner 태그:** 모든 리소스에 `Owner = 이메일 @ 앞부분` 태그를 단다. provider의 `default_tags`가 `var.owner` 값으로 자동으로 붙인다. Terraform 밖에서 만든 상태 버킷은 사람이 직접 태그를 단다("처음 한 번" 절).
 - **이름 접두사:** 새로 만드는 리소스 이름 앞에 `<owner>-`를 붙여 다른 사람 리소스와 구분한다. 콘솔에서 만들어 가져온 예산·이상 탐지 구독·트레일·로그 버킷은 이름을 바꾸면 새로 만들어지므로 이름을 그대로 두고 Owner 태그로 구분한다.
 - **정리:** 수업이 끝나면 직접 만든 리소스를 지운다. 절차와 확인 방법은 "정리(삭제) 방법" 절에 있다.
-- **시간 과금 리소스:** 이 폴더의 리소스(예산, 비용 이상 탐지, CloudTrail 관리 이벤트 트레일, S3, SNS, EventBridge, IAM OIDC 공급자·역할)는 시간당 과금이 없다. EC2·NAT 게이트웨이·탄력적 IP·RDS·OpenSearch·SageMaker 엔드포인트처럼 켜 두는 동안 과금되는 리소스를 추가할 때는 쓴 직후 지우는 절차를 함께 적는다. EC2는 중지가 아니라 종료한다. 중지만 하면 EBS 볼륨과 탄력적 IP는 계속 과금된다. 예외로 `nrag-aurora/`의 Aurora 클러스터는 켜 두는 동안 과금된다. 비용과 삭제 절차는 "NRAG Aurora" 절에 있다.
+- **시간 과금 리소스:** 이 폴더의 리소스(예산, 비용 이상 탐지, CloudTrail 관리 이벤트 트레일, S3, SNS, EventBridge, IAM OIDC 공급자·역할)는 시간당 과금이 없다. EC2·NAT 게이트웨이·탄력적 IP·RDS·OpenSearch·SageMaker 엔드포인트처럼 켜 두는 동안 과금되는 리소스를 추가할 때는 쓴 직후 지우는 절차를 함께 적는다. EC2는 중지가 아니라 종료한다. 중지만 하면 EBS 볼륨과 탄력적 IP는 계속 과금된다. 예외로 `nrag-aurora/`의 Aurora 클러스터는 켜 두는 동안 과금된다. 비용과 삭제 절차는 "NRAG Aurora" 절에 있다. `app/`의 ALB·Fargate 태스크·공인 IPv4 주소·호스팅 영역도 켜 두는 동안 과금된다. 삭제 절차는 "정리(삭제) 방법"에 있다.
 - **사용 금지:** AWS Marketplace 유료 구독, Support 플랜 변경, Shield Advanced 같은 고비용 구독 서비스는 만들지 않는다. 계획에 들어 있으면 만들기 전에 알린다.
 - **정기 점검:** 운영 담당자가 계정을 정기 점검한다. `Owner` 태그가 없거나 오래 쓰지 않은 리소스는 안내 없이 삭제될 수 있다. 보관할 데이터(예: CloudTrail 로그)는 따로 백업한다.
 
@@ -27,6 +27,7 @@ AWS 계정의 비용 경보, 감사 로그, 감사 이벤트 알림을 Terraform
 | `db-backup/` | 백업 버킷 `<owner>-cs-learning-db-backup`(공개 차단·SSE-S3·TLS 강제·버전 관리·수명 주기), IAM 역할 `<owner>-db-backup`과 업로드 정책 | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-94). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "DB·이미지 백업" 절 참고 |
 | `nrag-aurora/` | VPC `<owner>-nrag-aurora`(사설 서브넷 2개, 인바운드 없는 보안 그룹), Aurora PostgreSQL Serverless v2 클러스터 `<owner>-nrag-aurora`·writer 1대·파라미터 그룹, 시크릿 `<owner>-nrag-{reader,writer}-{stg,prd}`, ACU 경보·SNS 토픽 `<owner>-nrag-aurora-alerts` | ap-northeast-2 | 새로 만듦(MEG-306). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. DB 안의 스키마는 `nrag-db/`. "NRAG Aurora" 절 참고 |
 | `nrag-sync/` | IAM 역할 `<owner>-nrag-sync-stg`·`<owner>-nrag-sync-prd`(GitHub OIDC)와 동기화 정책 | 글로벌(조회·호출 리전 ap-northeast-2) | 새로 만듦(MEG-306). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "NRAG 앱·동기화 권한" 절 참고 |
+| `app/` | `nrag-aurora` VPC 안의 인터넷 게이트웨이·공개 서브넷 4개·보안 그룹 2개, Route 53 호스팅 영역, ACM 인증서, ALB `<owner>-cs-app`, ECR `<owner>-cs-app-<env>-{backend,frontend}`, ECS 클러스터·서비스, 로그 그룹, 시크릿 `<owner>-cs-app-<env>`, IAM 역할 `<owner>-cs-app-<env>-{execution,task,deploy}` | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-345). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 기반" 절 참고 |
 
 `imports.tf`의 `import` 블록이 콘솔 리소스를 상태로 가져온다. 가져온 리소스는 `plan`에서 변경·삭제가 0건이어야 한다.
 
@@ -230,7 +231,7 @@ aws iam list-service-specific-credentials --user-name $u --query "ServiceSpecifi
 **되돌리기**
 
 - 변경을 되돌리려면 변경 PR을 revert하는 PR을 올려 병합하고 CD 승인을 거친다. 가져온 리소스를 삭제하는 revert는 위 "되돌리기" 절의 주의를 따른다.
-- CD를 끄려면 `.github/workflows/infra-cd.yml`을 지우는 PR을 올린다. AWS 쪽 역할은 "정리(삭제) 방법"의 9단계에서 지운다. 비상 때는 `infra-apply` Environment를 지우거나 역할 정책을 비워도 apply가 멈춘다.
+- CD를 끄려면 `.github/workflows/infra-cd.yml`을 지우는 PR을 올린다. AWS 쪽 역할은 "정리(삭제) 방법"의 10단계에서 지운다. 비상 때는 `infra-apply` Environment를 지우거나 역할 정책을 비워도 apply가 멈춘다.
 
 **알아 둘 것**
 
@@ -411,7 +412,7 @@ CS Agent가 노트 문단을 의미로 찾을 때 쓰는 벡터 저장소다. �
 **구성**
 
 - 클러스터: Aurora PostgreSQL 17.9(pgvector 0.8.1), Serverless v2 0.5~2 ACU, 자동 일시정지 없음, writer 1대. 엔진 마이너 버전 자동 업그레이드와 유료 연장 지원은 끈다(A3·A4).
-- 접속: RDS Data API만 쓴다(A1). Vercel 함수는 VPC에 사설로 붙지 못해서 공개 HTTPS인 Data API로 부른다. 그래서 VPC에는 인터넷 게이트웨이·NAT가 없고 보안 그룹에 규칙이 없다. 네트워크 시간 과금도 없다.
+- 접속: RDS Data API만 쓴다(A1). Vercel 함수는 VPC에 사설로 붙지 못해서 공개 HTTPS인 Data API로 부른다. 그래서 이 폴더는 인터넷 게이트웨이·NAT를 만들지 않고 보안 그룹에 규칙을 두지 않는다. 네트워크 시간 과금도 없다. `app/`(MEG-345)이 같은 VPC에 인터넷 게이트웨이와 앱용 공개 서브넷을 더하지만, DB 서브넷은 기본 라우팅 테이블을 써서 인터넷 경로가 없다.
 - DB: 클러스터 하나에 `nrag_stg`·`nrag_prd` 둘(A2). 다른 환경 DB에는 접속 권한이 없다.
 - DB 사용자와 시크릿: 환경마다 질의용 `nrag_reader_<env>`(SELECT만)와 동기화용 `nrag_writer_<env>`(SELECT·INSERT·DELETE)를 둔다. Data API는 시크릿으로 DB 사용자를 고르므로, 시크릿 ARN을 나눠 IAM에서 환경·용도별로 권한을 준다. Terraform은 빈 시크릿만 만들고 값은 사람이 `nrag-db/set-password.ps1`로 넣는다. 그래서 상태 파일에 비밀번호가 남지 않는다. 마스터 비밀번호는 RDS가 관리하는 시크릿에 있고 스키마 적용에만 쓴다.
 - 비밀번호 암호화: Data API는 scram-sha-256으로 저장된 비밀번호만 받는다. 클러스터 파라미터 그룹이 `password_encryption`을 `scram-sha-256`으로 고정한다.
@@ -515,7 +516,7 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
 
 **정리 (사람)**
 
-두 장치가 실수로 지우는 것을 막는다. 동기화 작업과 앱의 Aurora 경로를 먼저 끈다. 그다음 "NRAG 앱·동기화 권한" 절의 "되돌리기"대로 권한을 먼저 걷는다. 클러스터·시크릿이 사라지면 `nrag-sync/`와 `vercel-oidc/`의 plan이 이름 조회에서 실패하기 때문이다.
+두 장치가 실수로 지우는 것을 막는다. `app/`을 적용했다면 그 폴더부터 지운다("정리(삭제) 방법" 7단계). 같은 VPC에 서브넷과 게이트웨이가 있어 VPC를 지울 수 없다. 동기화 작업과 앱의 Aurora 경로를 먼저 끈다. 그다음 "NRAG 앱·동기화 권한" 절의 "되돌리기"대로 권한을 먼저 걷는다. 클러스터·시크릿이 사라지면 `nrag-sync/`와 `vercel-oidc/`의 plan이 이름 조회에서 실패하기 때문이다.
 
 - **`prevent_destroy`:** `main.tf`의 클러스터·writer 인스턴스·사용자 시크릿에 있다. 이것이 있으면 `terraform destroy`가 plan 단계에서 멈추고 아무것도 지우지 않는다. 지울 때만 `main.tf`에서 `lifecycle { prevent_destroy = true }` 블록 3개를 로컬에서 지운다. 이 수정은 커밋하지 않는다.
 - **클러스터 삭제 보호:** 클러스터만 막고 인스턴스는 막지 않는다(AWS 문서 "Deleting Aurora DB clusters and DB instances"). 그래서 위 `prevent_destroy`를 함께 둔다. 아래 첫 명령으로 끈다.
@@ -651,7 +652,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 | `NRAG_DATABASE` | 변수 | `nrag_stg` | `nrag_prd` |
 | `NRAG_REGION` | 변수 | `ap-northeast-2` | `ap-northeast-2` |
 | `NRAG_NOTES_API_URL` | 변수 | staging 앱의 공개 노트 API 기준 주소 | 운영 앱의 공개 노트 API 기준 주소 |
-| `NRAG_NOTES_BYPASS_TOKEN` | 비밀값 | Vercel Protection Bypass for Automation 값 | 넣지 않는다 |
+| `NRAG_NOTES_BYPASS_TOKEN` | 비밀값 | Vercel Protection Bypass for Automation 값(AWS 전환 뒤에는 staging nginx의 `SITE_BYPASS_TOKEN`) | 넣지 않는다 |
 
 - ARN은 변수가 아니라 비밀값으로 넣는다. 공개 저장소의 Actions 로그는 누구나 볼 수 있는데, 변수 값은 로그에서 가려지지 않고 비밀값은 가려진다. ARN에는 계정 ID가 있다.
 - `NRAG_NOTES_API_URL`은 공개 노트 읽기 API(E04·E05, A7)의 기준 주소다(`scheme://host`). 경로는 동기화 코드가 붙인다.
@@ -677,6 +678,138 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    Remove-Item plan.tfplan
    cd ..
    ```
+
+## 앱 기반 (MEG-345)
+
+앱을 ECS Fargate에서 띄울 AWS 기반이다. MEG-302 분할안 v4의 4번 이슈이고, 사람 결정(2026-12-17·18)을 따른다. 공통 기반과 stg를 먼저 만든다. prd는 따로 승인받은 뒤 `environments = ["stg", "prd"]`로 바꿔 적용한다. stg와 prd는 같은 코드를 쓰고 변수만 다르다.
+
+**구성**
+
+| 묶음 | 리소스 | 비고 |
+|---|---|---|
+| 네트워크 | `<owner>-nrag-aurora` VPC 안에 인터넷 게이트웨이, ALB 서브넷 2개(`10.86.10.0/24`·`11`), 앱 서브넷 2개(`10.86.20.0/24`·`21`), 공개 라우팅 테이블, 보안 그룹 `<owner>-cs-app-alb`·`<owner>-cs-app-app` | NAT 게이트웨이 없음. 태스크가 공인 IP로 직접 나간다 |
+| 입구 | Route 53 호스팅 영역(`domain_name`), ACM 인증서(루트·`stg.` 주소), ALB `<owner>-cs-app`, 리스너 2개, 환경별 대상 그룹·규칙, `stg.` 주소 레코드 | 루트 주소(prd) 레코드는 전환 이슈(9번)에서 만든다 |
+| 실행 | ECR `<owner>-cs-app-<env>-{backend,frontend}`, ECS 클러스터 `<owner>-cs-app`, 서비스·태스크 정의 `<owner>-cs-app-<env>`, 로그 그룹 `/ecs/<owner>-cs-app-<env>`(30일), 시크릿 `<owner>-cs-app-<env>` | 서비스는 0개로 시작한다 |
+| 역할 | `<owner>-cs-app-<env>-execution`·`-task`·`-deploy` | 배포 역할은 GitHub Environment `app-deploy-<env>`의 토큰만 받는다 |
+
+- **네트워크 경계:** 공개 라우팅 테이블은 ALB·앱 서브넷에만 연결한다. DB 서브넷은 기본 라우팅 테이블을 그대로 써서 인터넷 경로가 없다. 앱 보안 그룹은 ALB 보안 그룹에서 오는 8080(nginx)만 받고, 나가는 연결은 443만 연다. FastAPI(8000)는 같은 태스크의 nginx만 부른다.
+- **ALB:** HTTP는 HTTPS로 돌린다. 주소(Host 헤더)가 맞지 않으면 403이다. 유휴 시간은 120초이고(AI 설명 최악 약 65초), `X-Forwarded-For`는 덧붙이기·포트 없음이다(MEG-339). 상태 확인은 nginx `/health`다. stg에서는 `/api/health`가 401이라 쓰지 않는다(MEG-344).
+- **태스크:** nginx(frontend)와 FastAPI(backend) 두 컨테이너, 종료 대기 120초. 백엔드는 `AI_AUTH_MODE=task_role`(D-082)로 태스크 역할을 쓴다. stg nginx는 `SITE_ACCESS=password`, prd는 `public`이다(D-083). ECS Exec는 끈다. 켜면 태스크 안에서 시크릿을 볼 수 있다.
+- **배포와 Terraform의 경계:** 서비스가 쓰는 태스크 정의 버전과 태스크 수는 배포 워크플로(6번 이슈)만 바꾼다. Terraform은 둘의 차이를 무시한다. Terraform으로 환경변수를 바꾸면 새 태스크 정의 버전만 생기고, 다음 배포 때 반영된다.
+- **역할 경계:** 실행 역할은 자기 환경의 이미지·로그·앱 시크릿만 다룬다. 태스크 역할은 Bedrock 생성 모델(글로벌 추론 프로필), 서울 Titan, Data API, 자기 환경의 NRAG reader 시크릿만 쓴다. 배포 역할은 자기 환경의 ECR 저장소에 올리고, 자기 환경의 서비스만 바꾸고, 자기 환경의 두 역할만 넘길 수 있다. 태스크 정의 등록은 자기 환경 패밀리(`<owner>-cs-app-<env>`)에만 할 수 있고, 서비스에는 그 패밀리 버전만 올릴 수 있다. 조회·목록은 리소스를 지정할 수 없어 모든 패밀리에 열려 있다.
+- **실행 역할 신뢰:** AWS 문서 예시대로 조건 없이 `ecs-tasks.amazonaws.com`만 받는다. 태스크 역할은 이 계정 ECS 리소스(`aws:SourceAccount`·`aws:SourceArn`)로 좁힌다.
+- **app_settings:** 허용한 이름 11개만 받는다(`variables.tf`). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 8개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 지금 `supabase`만 받는다. 앱에는 `s3` 선택지가 있지만 S3 버킷과 태스크 역할 권한이 아직 없어 plan에서 막고, MEG-349(버킷·권한) 적용 뒤 허용한다. 그 뒤 `s3`로 바꿀 때는 버킷 이름 두 개도 S3 버킷으로 함께 바꾼다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
+- **ARN 참조:** VPC(`Name` 태그), 클러스터, NRAG reader 시크릿, GitHub OIDC 공급자를 이름으로 찾는다. `nrag-aurora/`와 `github-oidc/`를 적용한 뒤에만 plan이 된다.
+- **시간 과금:** ALB, 실행 중인 Fargate 태스크, 공인 IPv4 주소(ALB·태스크), 호스팅 영역, 시크릿이 과금된다. stg 태스크는 쓰지 않을 때 0개로 둘 수 있다. ALB와 호스팅 영역은 0개여도 과금되므로 수업이 끝나면 "정리(삭제) 방법"대로 지운다.
+- **시험:** `tests/boundaries.tftest.hcl`이 모의 공급자로 위 경계를 확인한다. AWS를 부르지 않는다.
+  ```powershell
+  cd infra\app
+  terraform init -backend=false
+  terraform test
+  ```
+
+**적용 순서 (사람, 로컬)**
+
+`nrag-aurora/`·`github-oidc/` 적용과 도메인 구매가 끝나 있어야 한다. Infra CD는 이 폴더를 실행하지 않는다. 저장소 루트에서 시작한다.
+
+1. **역할을 만들기 전에** GitHub Environment `app-deploy-stg`를 만들고 배포 브랜치 규칙을 건다(필수). 역할 신뢰 정책은 Environment 이름만 본다. 규칙 없이 역할부터 있으면 아무 브랜치의 워크플로나 stg 배포 권한을 얻는다.
+   - 저장소 **Settings → Environments → New environment**로 `app-deploy-stg`를 만든다.
+   - **Deployment branches and tags**를 **Selected branches and tags**로 바꾸고 `staging`만 넣는다.
+   - 확인: 아래 명령이 `staging` 한 줄만 내야 한다.
+   ```powershell
+   gh api repos/wnstjd5408/cs-training/environments/app-deploy-stg/deployment-branch-policies --jq '.branch_policies[].name'
+   ```
+2. 호스팅 영역만 먼저 만든다. 인증서 확인은 네임서버를 넘긴 뒤에야 끝나기 때문이다.
+   ```powershell
+   cd infra\app
+   Copy-Item terraform.tfvars.example terraform.tfvars   # owner, domain_name, app_settings를 채운다
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-target=aws_route53_zone.main" "-out=plan.tfplan"
+   ```
+   `Plan: 1 to add, 0 to change, 0 to destroy.`가 나와야 한다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   terraform output name_servers
+   ```
+3. 도메인을 산 등록업체 화면에서 네임서버를 위 4개로 바꾼다. 반영에는 몇 분에서 길게는 하루가 걸린다. 아래 명령이 같은 4개를 내면 다음으로 간다.
+   ```powershell
+   Resolve-DnsName -Type NS <domain_name>
+   ```
+4. 나머지를 만든다. 인증서 확인을 기다리느라 apply가 몇 분 걸린다.
+   ```powershell
+   terraform plan "-out=plan.tfplan"
+   ```
+   `Plan: 43 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때). change나 destroy가 있으면 적용하지 말고 PR에 알린다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   ```
+5. 앱 시크릿 값을 넣는다. 값은 저장소 밖 임시 파일로 넣고 바로 지운다. 키는 아래 셋이다(stg). prd는 `SUPABASE_SECRET_KEY`만 넣는다.
+   - `SUPABASE_SECRET_KEY`: stg Supabase의 secret key(`sb_secret_`로 시작). 지금 Vercel staging 값과 같은 것을 쓴다. 공개 키(`sb_publishable_`)를 넣으면 태스크는 시작하지만 DB 함수 호출이 거부돼 노트 목록 등이 500(`SupabaseConfigError`)이 된다(MEG-348).
+   - `SITE_PASSWORD`: 스테이징 공용 비밀번호. 한 줄, 16~128자(사용자 이름은 `cs`).
+   - `SITE_BYPASS_TOKEN`: 노트 동기화 우회 값. 한 줄, 32~128자의 `A-Z a-z 0-9 _ -`.
+   ```powershell
+   $name = terraform output -json app_secret_names | ConvertFrom-Json
+   # 저장소 밖에 {"SUPABASE_SECRET_KEY":"...","SITE_PASSWORD":"...","SITE_BYPASS_TOKEN":"..."} 형식의 파일을 만든다
+   aws secretsmanager put-secret-value --region ap-northeast-2 --secret-id $name.stg --secret-string "file://$env:TEMP\cs-app-stg.json" --query Name
+   Remove-Item "$env:TEMP\cs-app-stg.json"
+   ```
+   키가 하나라도 없으면 ECS가 태스크를 시작하지 않는다. nginx는 형식이 틀린 값이면 시작하지 않는다(MEG-344).
+   시크릿은 태스크가 시작할 때만 읽는다. 값을 바꾼 뒤에는 같은 태스크 정의로 태스크를 새로 띄운다. 태스크 정의 버전은 바뀌지 않아 배포 파이프라인과 겹치지 않는다.
+   ```powershell
+   aws ecs update-service --region ap-northeast-2 --cluster <owner>-cs-app --service <owner>-cs-app-stg --force-new-deployment --query "service.deployments[0].rolloutState"
+   ```
+6. 적용 뒤 읽기 전용으로 확인한다. 모의 시험은 이 폴더 밖에서 더한 규칙·경로를 보지 못하므로 아래로 본다.
+   ```powershell
+   $o   = "<owner>"
+   $vpc = aws ec2 describe-vpcs --region ap-northeast-2 --filters "Name=tag:Name,Values=$o-nrag-aurora" --query "Vpcs[0].VpcId" --output text
+   # 기본 라우팅 테이블(DB 서브넷)에 0.0.0.0/0 경로가 없어야 한다. []가 나와야 한다.
+   aws ec2 describe-route-tables --region ap-northeast-2 --filters "Name=vpc-id,Values=$vpc" "Name=association.main,Values=true" --query "RouteTables[].Routes[] | [?DestinationCidrBlock=='0.0.0.0/0']"
+   # 앱 보안 그룹 규칙은 2개(ALB에서 8080, 밖으로 443), ALB 보안 그룹 규칙은 3개(80, 443, 앱으로 8080)여야 한다.
+   foreach ($g in "$o-cs-app-app", "$o-cs-app-alb") {
+     $id = aws ec2 describe-security-groups --region ap-northeast-2 --filters "Name=group-name,Values=$g" --query "SecurityGroups[0].GroupId" --output text
+     aws ec2 describe-security-group-rules --region ap-northeast-2 --filters "Name=group-id,Values=$id" --query "SecurityGroupRules[].[IsEgress,IpProtocol,FromPort,ToPort,CidrIpv4,ReferencedGroupInfo.GroupId]" --output text
+   }
+   ```
+   `terraform plan`도 `db_subnets_have_no_internet_route` 검사로 기본 라우팅 테이블의 인터넷 경로를 경고한다.
+7. 배포 역할 ARN 등을 GitHub Environment에 넣고 배포를 켠다. 절차는 [AWS 앱 배포](../docs/app-deploy.md)의 "사람이 할 설정"을 따른다(MEG-347). 첫 배포 전까지 서비스는 태스크 0개이고, 태스크 정의의 이미지 태그 `bootstrap`은 아직 없다.
+
+**첫 stg 배포에서 확인한 것** (2026-12-22, MEG-347·MEG-348)
+
+- 배포 워크플로는 자기 환경 패밀리의 최신 버전을 바탕으로 두 이미지(backend·frontend)를 바꿔 새 버전을 등록한다. 그래야 Terraform으로 바꾼 환경변수·시크릿 키·크기가 다음 배포에 반영된다. 등록 전에 실행·태스크 역할 ARN이 자기 환경 것인지 확인한다.
+- 배포 역할의 태스크 정의 등록을 자기 패밀리 ARN으로 좁힌 권한으로 등록과 서비스 변경이 됐다.
+- 실행 역할로 첫 태스크가 시작됐고, 태스크 역할로 Bedrock 호출이 됐다.
+- 태스크 공인 IP로는 바로 접속할 수 없다(ALB에서 오는 연결만 허용).
+- ALB는 사용자가 보낸 `X-Forwarded-For`가 두 줄이어도 한 줄로 합친 뒤 실제 주소를 덧붙인다. 그래서 앱은 위조 값과 상관없이 실제 주소로 로그인 제한을 센다.
+- 5MB가 넘는 요청은 길이를 알리든 안 알리든 413으로 끝난다(502가 아니다).
+- 태스크를 바꿀 때 옛 태스크는 ALB 연결 비우기(120초)를 마친 뒤 종료된다.
+
+**`IMAGE_STORAGE`를 stg에 넣을 때** (MEG-350, 사람, **PR을 병합하기 전**)
+
+앱은 stg·prd에서 `IMAGE_STORAGE`가 없으면 시작하지 않는다. 빠뜨리고 병합하면 stg 자동 배포가 실패하고 옛 태스크가 계속 돈다. stg 태스크가 0개였으면 도는 태스크가 없고 stg가 열리지 않는다. 병합 전 `staging`의 Terraform은 이 이름을 거부하므로 PR 브랜치에서 적용한다.
+
+1. PR 브랜치 `meg-350-image-storage-select`를 받은 작업 폴더에서 `infra\app`으로 간다. `terraform.tfvars`는 커밋하지 않는 파일이라, stg를 적용할 때 쓴 것을 이 폴더에 둔다. `infra/backend.hcl`도 stg 적용 때 쓴 파일을 이 worktree의 `infra/`에 둔다(커밋하지 않는다).
+2. `terraform.tfvars`의 `app_settings.stg`에 `IMAGE_STORAGE = "supabase"`를 넣는다. 버킷 이름은 그대로 둔다.
+3. plan을 만든다.
+   ```powershell
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `aws_ecs_task_definition.app["stg"]` 교체 하나, `Plan: 1 to add, 0 to change, 1 to destroy.`가 나와야 한다(stg만일 때). 백엔드 환경변수에 `IMAGE_STORAGE`가 더해지는 것 말고 다른 변경이 있으면 적용하지 말고 PR에 알린다.
+4. 적용한다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   ```
+   새 태스크 정의 버전만 생긴다. 실행 중인 태스크와 서비스는 바뀌지 않는다.
+5. PR을 병합한다. 자동 배포가 최신 태스크 정의를 바탕으로 새 버전을 등록하므로 값이 함께 들어간다.
+
+빠뜨리고 병합했으면 최신 `staging`에서 2~4번을 하고, 실패한 배포 작업을 **Re-run failed jobs**로 다시 돌린다.
+
+**prd를 더할 때** (따로 승인받은 뒤): GitHub Environment `app-deploy-prd`를 만들어 `main`만 허용하고, `terraform.tfvars`에 `environments = ["stg", "prd"]`와 `app_settings.prd`를 넣은 뒤 plan·apply한다. 루트 주소는 전환 이슈(9번)까지 Vercel을 가리킨다.
+
+**되돌리기:** "정리(삭제) 방법"의 앱 기반 단계를 따른다.
 
 ## 정리(삭제) 방법
 
@@ -707,21 +840,30 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 7 destroyed.`여야 한다(NRAG 질의 정책 2개 포함). `nrag_enabled = false`로 이미 걷었다면 5개다. Aurora 클러스터·시크릿을 이미 지웠다면 먼저 `nrag_enabled = false`를 넣는다.
-6. **백업 버킷과 역할을 지운다.** 먼저 GitHub에서 **Actions → DB Backup → Disable workflow**로 예약 실행을 끄고 `db-backup` Environment를 지운다(비밀값도 함께 지워진다). Supabase의 백업 전용 secret key도 지운다. 보관할 백업이 있으면 내려받는다. 버전 관리가 켜져 있어 이전 버전까지 지워야 하므로 S3 콘솔에서 백업 버킷을 고르고 **비우기(Empty)** 를 누른다. 그다음 이 폴더를 지운다. GitHub OIDC 공급자를 조회하므로 9단계보다 먼저 실행한다.
+6. **백업 버킷과 역할을 지운다.** 먼저 GitHub에서 **Actions → DB Backup → Disable workflow**로 예약 실행을 끄고 `db-backup` Environment를 지운다(비밀값도 함께 지워진다). Supabase의 백업 전용 secret key도 지운다. 보관할 백업이 있으면 내려받는다. 버전 관리가 켜져 있어 이전 버전까지 지워야 하므로 S3 콘솔에서 백업 버킷을 고르고 **비우기(Empty)** 를 누른다. 그다음 이 폴더를 지운다. GitHub OIDC 공급자를 조회하므로 10단계보다 먼저 실행한다.
    ```powershell
    cd db-backup
    terraform destroy
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 9 destroyed.`여야 한다.
-7. **NRAG 동기화 역할을 지운다.** 먼저 GitHub에서 동기화 워크플로를 끄고 `nrag-sync-stg`·`nrag-sync-prd` Environment를 지운다. 이 폴더는 클러스터·시크릿과 GitHub OIDC 공급자를 조회하므로 8·9단계보다 먼저 실행한다.
+7. **앱 기반을 지운다.** 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
+   ```powershell
+   cd app
+   aws ecs update-service --region ap-northeast-2 --cluster "$o-cs-app" --service "$o-cs-app-stg" --desired-count 0 --query service.desiredCount
+   terraform destroy
+   git checkout -- edge.tf
+   cd ..
+   ```
+   마지막 줄이 `Destroy complete!`여야 한다(stg만이면 44개). 등록업체의 네임서버는 지운 호스팅 영역을 가리키므로 도메인을 계속 쓰려면 등록업체 기본 네임서버로 되돌린다. 시크릿은 7일 뒤 삭제된다. 배포 워크플로가 등록한 태스크 정의 버전은 `destroy` 뒤에도 남는다(과금 없음). 지우려면 콘솔에서 `<owner>-cs-app-<env>` 패밀리의 버전을 등록 해제한 뒤 삭제한다.
+8. **NRAG 동기화 역할을 지운다.** 먼저 GitHub에서 동기화 워크플로를 끄고 `nrag-sync-stg`·`nrag-sync-prd` Environment를 지운다. 이 폴더는 클러스터·시크릿과 GitHub OIDC 공급자를 조회하므로 9·10단계보다 먼저 실행한다.
    ```powershell
    cd nrag-sync
    terraform destroy
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 4 destroyed.`여야 한다.
-8. **NRAG Aurora를 지운다.** 먼저 동기화 작업과 앱의 Aurora 경로를 끈다. `nrag-aurora/main.tf`의 `prevent_destroy` 블록 3개를 로컬에서만 지우고(커밋하지 않는다) 삭제 보호를 끈 뒤 이 폴더를 지운다. 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다. 자세한 내용은 "NRAG Aurora" 절의 "정리"에 있다.
+9. **NRAG Aurora를 지운다.** 먼저 동기화 작업과 앱의 Aurora 경로를 끈다. `nrag-aurora/main.tf`의 `prevent_destroy` 블록 3개를 로컬에서만 지우고(커밋하지 않는다) 삭제 보호를 끈 뒤 이 폴더를 지운다. 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다. 자세한 내용은 "NRAG Aurora" 절의 "정리"에 있다.
    ```powershell
    cd nrag-aurora
    terraform plan -destroy   # 16 to destroy여야 한다. prevent_destroy 오류가 나면 블록부터 지운다
@@ -731,14 +873,14 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 16 destroyed.`여야 한다.
-9. **CD 역할을 지운다.** GitHub Environment 비밀값과 워크플로는 저장소에서 따로 지운다. 이 폴더는 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다.
+10. **CD 역할을 지운다.** GitHub Environment 비밀값과 워크플로는 저장소에서 따로 지운다. 이 폴더는 상태 버킷을 쓰므로 상태 버킷을 지우기 전에 실행한다.
    ```powershell
    cd github-oidc
    terraform destroy
    ```
    마지막 줄이 `Destroy complete! Resources: 5 destroyed.`여야 한다.
-10. **상태 버킷을 지운다.** 버전 관리가 켜져 있어 이전 버전까지 지워야 한다. S3 콘솔에서 상태 버킷을 고르고 **비우기(Empty)** 다음 **삭제(Delete)** 를 누른다.
-11. **삭제 확인:** 아래 명령이 모두 빈 결과나 NotFound(404) 오류를 내야 한다.
+11. **상태 버킷을 지운다.** 버전 관리가 켜져 있어 이전 버전까지 지워야 한다. S3 콘솔에서 상태 버킷을 고르고 **비우기(Empty)** 다음 **삭제(Delete)** 를 누른다.
+12. **삭제 확인:** 아래 명령이 모두 빈 결과나 NotFound(404) 오류를 내야 한다.
    ```powershell
    aws budgets describe-budgets --account-id (aws sts get-caller-identity --query Account --output text) --query "Budgets[?BudgetName=='cs-learning-monthly']"
    aws ce get-anomaly-monitors --query "AnomalyMonitors[?contains(MonitorName, '$o')]"
@@ -758,6 +900,16 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    aws iam get-role --role-name "$o-db-backup"                # NoSuchEntity
    aws iam get-role --role-name "$o-nrag-sync-stg"            # NoSuchEntity
    aws iam get-role --role-name "$o-nrag-sync-prd"            # NoSuchEntity
+   aws elbv2 describe-load-balancers --region ap-northeast-2 --names "$o-cs-app"   # LoadBalancerNotFound
+   aws ecs describe-clusters --region ap-northeast-2 --clusters "$o-cs-app" --query "clusters[?status=='ACTIVE'].clusterName"
+   aws ecr describe-repositories --region ap-northeast-2 --query "repositories[?starts_with(repositoryName, '$o-cs-app-')].repositoryName"
+   aws iam get-role --role-name "$o-cs-app-stg-deploy"      # NoSuchEntity
+   aws iam get-role --role-name "$o-cs-app-stg-execution"   # NoSuchEntity
+   aws iam get-role --role-name "$o-cs-app-stg-task"        # NoSuchEntity
+   aws route53 list-hosted-zones --query "HostedZones[].Name"   # 앱 도메인이 없어야 한다
+   aws secretsmanager list-secrets --region ap-northeast-2 --include-planned-deletion --filters "Key=name,Values=$o-cs-app-" --query "SecretList[].[Name,DeletedDate]" --output text   # 모두 DeletedDate가 있어야 한다
+   aws logs describe-log-groups --region ap-northeast-2 --log-group-name-prefix "/ecs/$o-cs-app-" --query "logGroups[].logGroupName"
+   aws acm list-certificates --region ap-northeast-2 --query "CertificateSummaryList[].DomainName"   # 앱 도메인이 없어야 한다
    aws rds describe-db-clusters --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora"   # DBClusterNotFoundFault
    aws ec2 describe-vpcs --region ap-northeast-2 --filters "Name=tag:Name,Values=$o-nrag-aurora" --query "Vpcs[].VpcId"
    aws secretsmanager list-secrets --region ap-northeast-2 --include-planned-deletion --filters "Key=name,Values=$o-nrag-" --query "SecretList[].[Name,DeletedDate]" --output text   # 모두 DeletedDate가 있어야 한다
@@ -770,7 +922,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 - 비용 이상 탐지 모니터 이름은 콘솔에서 `Daily summaries`로 잘못 저장돼 있었다. 가져오기가 끝난 뒤 `<owner>-cs-learning-cost-monitor`로 고쳤다(제자리 변경).
 - `alerts.tf` 리소스 이름을 바꾸면 토픽과 구독이 새로 만들어지므로 확인 메일 2통을 다시 눌러야 한다.
 - `sts_event_region`은 백엔드 `BEDROCK_REGION`과 같아야 한다. 백엔드 리전을 바꾸면 이 값도 바꾼다.
-- 로컬 검사: `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate`. `infra/`, `infra/github-oidc/`, `infra/vercel-oidc/`, `infra/db-backup/`, `infra/nrag-aurora/`에서 각각 실행한다. PR CI에서는 Terraform을 실행하지 않는다. `main` 병합 뒤의 CD만 실행한다.
+- 로컬 검사: `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate`. `infra/`, `infra/github-oidc/`, `infra/vercel-oidc/`, `infra/db-backup/`, `infra/nrag-aurora/`, `infra/nrag-sync/`, `infra/app/`에서 각각 실행한다. `infra/app/`은 `terraform test`(모의 공급자)도 돌린다. PR CI에서는 Terraform을 실행하지 않는다. `main` 병합 뒤의 CD만 실행한다.
 - provider를 올릴 때는 `terraform providers lock -platform=windows_amd64 -platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64`로 잠금 파일을 갱신해 커밋한다.
 
 ### 백업 이미지 다운로드 진단 보완 (MEG-94)

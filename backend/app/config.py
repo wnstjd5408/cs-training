@@ -28,6 +28,7 @@ ENV_PRD = "prd"
 APP_ENVS = (ENV_LOCAL, ENV_STG, ENV_PRD)
 
 # stg·prd가 시작할 때 있어야 하는 값. 없으면 요청을 받은 뒤에야 500이 나는 것들이다.
+# IMAGE_STORAGE는 다르다. 빠졌을 때 곧 없앨 Supabase를 조용히 쓰지 않게 한다(MEG-350, 2026-12-23 사람 결정).
 # DB·인증·이미지 저장소를 AWS로 옮기면(MEG-327·303·336) 그 이슈에서 이 목록을 함께 바꾼다.
 REQUIRED_WHEN_DEPLOYED = (
     "ALLOWED_ORIGINS",
@@ -35,6 +36,7 @@ REQUIRED_WHEN_DEPLOYED = (
     "SUPABASE_SECRET_KEY",
     "NOTE_IMAGE_BUCKET",
     "GLOSSARY_IMAGE_BUCKET",
+    "IMAGE_STORAGE",
     "AI_DAILY_BUDGET_USD",
     "AI_MONTHLY_BUDGET_USD",
     "AI_INPUT_USD_PER_MTOK",
@@ -71,6 +73,22 @@ def app_env(environ: Mapping[str, str] | None = None) -> str | None:
 def deployed_outside_vercel(environ: Mapping[str, str] | None = None) -> bool:
     """Vercel 밖에 배포된 환경(stg·prd)인지."""
     return app_env(environ) in (ENV_STG, ENV_PRD)
+
+
+# 이미지 저장소(MEG-350). 로컬·Vercel은 비어 있으면 Supabase다. stg·prd는 필수다(REQUIRED_WHEN_DEPLOYED).
+IMAGE_STORAGE = "IMAGE_STORAGE"
+IMAGE_STORAGE_SUPABASE = "supabase"
+IMAGE_STORAGE_S3 = "s3"
+
+
+def image_storage(environ: Mapping[str, str] | None = None) -> str:
+    """supabase 또는 s3. 모르는 값은 오류다. 오타 때문에 조용히 Supabase를 쓰지 않게 한다."""
+    env = os.environ if environ is None else environ
+    value = env.get(IMAGE_STORAGE, "").strip() or IMAGE_STORAGE_SUPABASE
+    if value not in (IMAGE_STORAGE_SUPABASE, IMAGE_STORAGE_S3):
+        # 값 자체는 오류 문구에 넣지 않는다.
+        raise ConfigError(f"IMAGE_STORAGE must be {IMAGE_STORAGE_SUPABASE} or {IMAGE_STORAGE_S3}")
+    return value
 
 
 def check_required_settings() -> None:

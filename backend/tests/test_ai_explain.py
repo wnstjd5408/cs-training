@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import httpx
 import pytest
 from botocore.exceptions import ClientError, ConnectTimeoutError
 from fastapi import FastAPI
@@ -15,11 +16,12 @@ from fastapi.testclient import TestClient
 from app import ai_explain, session
 from app.ai_explain import AiRuntime, Picked, get_ai_runtime, pick_term_and_sentence
 from app.ai_ledger import AiBudget, AiLimitReached, LedgerKeyExists, Reservation
-from app.bedrock import AiConfigError, BedrockSettings
+from app.bedrock import AiCallError, AiConfigError, BedrockSettings
 from app.common import install_common_layer
 from app.errors import FIELD_MESSAGES
+from app.image_storage import S3ImageStorage
 from app.rate_limit import AI_EXPLAIN
-from app.supabase import SupabaseUnavailable, get_supabase
+from app.supabase import SupabaseClient, SupabaseUnavailable, get_supabase
 from support import FakeSupabase, cookie, origin
 
 MEMBER = "00000000-0000-4000-8000-00000000000a"
@@ -681,6 +683,43 @@ def test_a_term_that_joined_the_glossary_during_the_call_is_answered_from_the_gl
     response = explain(client)
 
     assert response.json()["source"] == "glossary" and response.json()["body_markdown"] == "사전 설명"
+
+
+def test_an_s3_credential_failure_after_the_ai_call_is_a_500_and_the_retry_makes_no_new_call(
+    client, fake, ledger, bedrock, caplog
+):
+    """MEG-350: 호출하는 사이 이미지가 있는 사전 용어가 됐는데 S3 서명을 못 하면, 비용을 쓴 뒤이므로 500이다(1.4.4)."""
+
+    def failed_credentials():
+        raise AiCallError("credentials", "CredentialRetrievalError")
+
+    def join_glossary(**arguments):
+        fake.terms["unknownword"] = term_row(
+            7, "unknownword", "UnknownWord", source="glossary", glossary_entries={"body_markdown": "사전 설명"},
+            glossary_images=[{"id": 3, "storage_path": "terms/7/hidden-term.png", "alt": None}])
+        fake.ai_terms = set()
+        fake.glossary.append({"id": 7, "key": "unknownword", "label": "UnknownWord"})
+        return {"outcome": "glossary", "term_id": 7, "explanation_id": None, "body": None, "review_status": None}
+
+    s3 = SupabaseClient(
+        "https://project.supabase.co", "sb_secret_test", httpx.Client(transport=httpx.MockTransport(lambda _: None)),
+        glossary_image_bucket="private-glossary", images=S3ImageStorage(failed_credentials))
+    working_url = fake.glossary_image_url
+    fake.store_ai_explanation = join_glossary
+    fake.glossary_image_url = s3.glossary_image_url
+
+    response = explain(client)
+
+    assert_error(response, 500, "internal_error")
+    assert (bedrock.calls, ledger.settled) == (1, [(1, "usage")])
+    for private in ("hidden-term", "private-glossary"):
+        assert private not in response.text + caplog.text
+
+    # 다시 보내면 사전 용어로 바로 답한다. AI를 부르기 전 실패라 503이고, S3가 돌아오면 200이다.
+    assert_error(explain(client), 503, "service_unavailable")
+    fake.glossary_image_url = working_url
+    assert explain(client).json()["source"] == "glossary"
+    assert (bedrock.calls, len(ledger.reserve_calls)) == (1, 1)
 
 
 # --- AC-4: 사용자별 요청 제한 ---
