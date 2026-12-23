@@ -1,7 +1,7 @@
 # 공개 저장소라서 계정마다 다른 값은 terraform.tfvars(커밋 안 함)로만 넘긴다.
 
 variable "owner" {
-  description = "공용 실습 계정의 리소스 주인. 이메일 @ 앞부분. infra/app의 owner와 같은 값을 쓴다(태스크 역할을 이 이름으로 찾는다)."
+  description = "공용 실습 계정의 리소스 주인. 이메일 @ 앞부분. infra/app의 owner와 같은 값을 쓴다(태스크 역할을 이 이름으로 가리킨다)."
   type        = string
 
   validation {

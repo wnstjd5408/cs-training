@@ -2,13 +2,19 @@
 # 설계: MEG-336 이미지 S3 이전 설계 점검 v4 4절·6절 A. 이 폴더는 사람이 로컬에서만 plan·apply한다.
 #
 # infra/app과 폴더를 나눈 까닭: 앱 기반을 지워도 이미지는 남긴다. 태스크 역할은 infra/app이 만들고, 여기서는
-# 이름으로 찾아 정책만 붙인다. infra/app을 먼저 적용해야 plan이 된다. 지울 때는 이 폴더의 정책을 먼저 뗀다.
-# 다른 폴더가 붙인 정책이 남아 있으면 역할을 지울 수 없다(infra/README.md "앱 이미지 버킷" 절).
+# 이름으로 가리켜 정책만 붙인다. 역할을 데이터 소스로 조회하지 않는다. 조회하면 앱 기반을 먼저 지운 뒤에는
+# plan·destroy가 실패해 버킷을 관리하거나 지울 수 없다. 대신 역할이 없어도 plan은 되고, 정책을 붙이는 apply에서 실패한다.
+# 앱 기반을 지울 때는 이 폴더의 정책을 먼저 뗀다. 다른 폴더가 붙인 정책이 남아 있으면 역할을 지울 수 없다
+# (infra/README.md "앱 이미지 버킷" 절).
 #
 # 정책은 jsonencode로 쓴다. 모의 공급자 시험(tests/)이 내용을 읽어 확인한다.
 
 locals {
   envs = toset(var.environments)
+
+  # infra/app/iam.tf의 aws_iam_role.task와 이름이 같아야 한다. 그 역할에는 경로(path)가 없다.
+  task_role_name = { for e in var.environments : e => "${var.owner}-cs-app-${e}-task" }
+  task_role_arn  = { for e, name in local.task_role_name : e => "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${name}" }
 
   # 삭제 작업(storage_delete_jobs)이 버킷 이름으로 노트와 사전을 구분하므로 합치지 않는다.
   # prefix는 앱과 가져오기 스크립트의 저장 규칙이다(backend/scripts/import_notion.py, backend/app/admin_glossary.py).
@@ -29,11 +35,7 @@ locals {
   }
 }
 
-data "aws_iam_role" "task" {
-  for_each = local.envs
-
-  name = "${var.owner}-cs-app-${each.key}-task"
-}
+data "aws_caller_identity" "current" {}
 
 # ---------------------------------------------------------------------------
 # 버킷. 구성은 infra/db-backup과 같고 "최근 8개 보관" 조건만 없다.
@@ -164,7 +166,7 @@ resource "aws_s3_bucket_policy" "image" {
         Principal = "*"
         Action    = "s3:*"
         Resource  = "${each.value.arn}/*"
-        Condition = { ArnNotEquals = { "aws:PrincipalArn" = concat(var.image_admin_arns, [data.aws_iam_role.task[each.value.env].arn]) } }
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = concat(var.image_admin_arns, [local.task_role_arn[each.value.env]]) } }
       },
       # 지운 이미지를 다시 보거나 완전히 지우는 것은 관리자만 한다. 태스크 역할에 권한이 잘못 붙어도 막는다.
       {
@@ -205,7 +207,7 @@ resource "aws_iam_role_policy" "image" {
   for_each = local.envs
 
   name = "app-images"
-  role = data.aws_iam_role.task[each.key].name
+  role = local.task_role_name[each.key]
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [

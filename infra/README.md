@@ -834,7 +834,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 
 **적용 순서 (사람, 로컬)**
 
-태스크 역할을 이름으로 찾으므로 `app/`을 같은 환경에 먼저 적용해야 한다(stg는 적용했다).
+`app/`을 같은 환경에 먼저 적용해야 한다(stg는 적용했다). 이 폴더는 태스크 역할을 조회하지 않고 이름으로 가리킨다. 그래서 역할이 없거나 `owner`가 `app/`과 달라도 plan은 되고, 정책을 붙이는 apply에서 `NoSuchEntity`로 실패한다. 이때 버킷은 이미 만들어졌을 수 있다. `owner`가 틀렸다면 값만 고쳐 다시 적용하지 말고, 만들어진 버킷을 어떻게 할지 먼저 확인한다.
 
 1. 계획을 만든다. `owner`는 `app/`과 같은 값이다. `image_admin_arns`에는 apply하는 본인의 ARN을 넣는다. SSO로 로그인했으면 "DB·이미지 백업" 절의 `backup_admin_arns`처럼 경로가 들어간 역할 ARN을 넣는다.
    ```powershell
@@ -871,7 +871,9 @@ cd infra\app-images
 terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to destroy
 ```
 
-태스크 역할이 없는 동안에는 이 폴더의 plan이 이름 조회에서 실패한다. `app/`을 다시 적용한 뒤 이 폴더를 적용하면 정책이 다시 붙는다. 버킷까지 지울 때는 "정리(삭제) 방법" 7단계를 따른다.
+태스크 역할이 없는 동안 이 폴더의 plan에는 정책 추가(stg만이면 `1 to add`)가 계속 나온다. 이때는 그대로 apply하지 않는다. 버킷 정책의 관리자 ARN처럼 버킷 쪽만 바꿀 때는 `"-target=aws_s3_bucket_policy.image"`로 좁혀 적용한다. `app/`을 다시 적용한 뒤 이 폴더를 적용하면 정책이 다시 붙는다.
+
+버킷까지 지울 때는 "정리(삭제) 방법" 7단계의 앞부분(`app-images/`)을 따른다. 태스크 역할이 이미 없어도 된다. 정책을 먼저 뗐으므로 지워지는 리소스는 15개가 아니라 14개다(stg만일 때).
 
 ## 정리(삭제) 방법
 
@@ -916,7 +918,7 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    git checkout -- main.tf
    cd ..
    ```
-   마지막 줄이 `Destroy complete! Resources: 15 destroyed.`여야 한다(stg만일 때).
+   마지막 줄이 `Destroy complete! Resources: 15 destroyed.`여야 한다(stg만일 때). `app/`을 먼저 지워 정책을 이미 뗐다면 14개다.
 
    그다음 앱 기반을 지운다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
    ```powershell

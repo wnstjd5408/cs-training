@@ -3,19 +3,9 @@
 #
 # These tests check the resources this configuration declares. They do not prove how AWS evaluates the
 # policies; the README "앱 이미지 버킷" section lists what a person checks after apply.
-mock_provider "aws" {}
-
-override_data {
-  target = data.aws_iam_role.task["stg"]
-  values = {
-    arn = "arn:aws:iam::000000000000:role/test-owner-cs-app-stg-task"
-  }
-}
-
-override_data {
-  target = data.aws_iam_role.task["prd"]
-  values = {
-    arn = "arn:aws:iam::000000000000:role/test-owner-cs-app-prd-task"
+mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "000000000000" }
   }
 }
 
@@ -39,6 +29,12 @@ run "stg_buckets" {
   assert {
     condition     = alltrue([for b in values(aws_s3_bucket.image) : b.force_destroy != true])
     error_message = "Terraform must not empty an image bucket."
+  }
+
+  # The cleanup steps remove this line locally. Lifecycle settings are not readable as attributes, so read the file.
+  assert {
+    condition     = length(regexall("(?m)^\\s*prevent_destroy = true\\s*$", file("${path.module}/main.tf"))) == 1
+    error_message = "main.tf must keep prevent_destroy = true on the image buckets (cleanup edits are not committed)."
   }
 
   assert {
@@ -107,7 +103,7 @@ run "task_role_permissions" {
   command = apply
 
   assert {
-    condition     = keys(aws_iam_role_policy.image) == ["stg"] && data.aws_iam_role.task["stg"].name == "test-owner-cs-app-stg-task" && aws_iam_role_policy.image["stg"].role == "test-owner-cs-app-stg-task"
+    condition     = keys(aws_iam_role_policy.image) == ["stg"] && aws_iam_role_policy.image["stg"].role == "test-owner-cs-app-stg-task"
     error_message = "The policy attaches to the stg task role created by infra/app."
   }
 
