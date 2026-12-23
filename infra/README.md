@@ -745,13 +745,17 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    terraform apply plan.tfplan
    Remove-Item plan.tfplan
    ```
-5. 앱 시크릿 값을 넣는다. 값은 저장소 밖 임시 파일로 넣고 바로 지운다. 키는 아래 셋이다(stg). prd는 `SUPABASE_SECRET_KEY`만 넣는다.
+5. 앱 시크릿 값을 넣는다. 값은 저장소 밖 임시 파일로 넣고 바로 지운다. 키는 아래 넷이다(stg). prd는 `SUPABASE_SECRET_KEY`와 `SESSION_SIGNING_KEY`만 넣는다.
    - `SUPABASE_SECRET_KEY`: stg Supabase의 secret key(`sb_secret_`로 시작). 지금 Vercel staging 값과 같은 것을 쓴다. 공개 키(`sb_publishable_`)를 넣으면 태스크는 시작하지만 DB 함수 호출이 거부돼 노트 목록 등이 500(`SupabaseConfigError`)이 된다(MEG-348).
+   - `SESSION_SIGNING_KEY`: 세션 쿠키 서명과 속도 제한 키 해시에 쓰는 무작위 값(MEG-353). 32자 이상이고 환경마다 다르게 만든다. 비었거나 짧으면 앱이 시작하지 않는다. 아래 명령은 값을 화면에 내지 않고 클립보드에 넣는다.
+     ```powershell
+     python -c "import secrets; print(secrets.token_urlsafe(32))" | Set-Clipboard
+     ```
    - `SITE_PASSWORD`: 스테이징 공용 비밀번호. 한 줄, 16~128자(사용자 이름은 `cs`).
    - `SITE_BYPASS_TOKEN`: 노트 동기화 우회 값. 한 줄, 32~128자의 `A-Z a-z 0-9 _ -`.
    ```powershell
    $name = terraform output -json app_secret_names | ConvertFrom-Json
-   # 저장소 밖에 {"SUPABASE_SECRET_KEY":"...","SITE_PASSWORD":"...","SITE_BYPASS_TOKEN":"..."} 형식의 파일을 만든다
+   # 저장소 밖에 {"SUPABASE_SECRET_KEY":"...","SESSION_SIGNING_KEY":"...","SITE_PASSWORD":"...","SITE_BYPASS_TOKEN":"..."} 형식의 파일을 만든다
    aws secretsmanager put-secret-value --region ap-northeast-2 --secret-id $name.stg --secret-string "file://$env:TEMP\cs-app-stg.json" --query Name
    Remove-Item "$env:TEMP\cs-app-stg.json"
    ```
@@ -760,6 +764,13 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    ```powershell
    aws ecs update-service --region ap-northeast-2 --cluster <owner>-cs-app --service <owner>-cs-app-stg --force-new-deployment --query "service.deployments[0].rolloutState"
    ```
+   **이미 도는 환경에 새 키를 더할 때**(예: `SESSION_SIGNING_KEY`)는 아래 순서를 지킨다. 값이 없는데 태스크 정의가 그 키를 참조하면 새 태스크가 시작하지 않는다.
+
+   1. **시크릿에 값을 넣는다.** 위 명령은 JSON 전체를 바꾼다. 새 키만 넣지 말고 기존 키와 값도 모두 넣는다.
+   2. **plan을 확인하고 apply한다.** 새 태스크 정의 버전만 생기고 실행 중인 서비스는 바뀌지 않는다.
+   3. **배포한다.** 다음 `staging` 병합을 기다리거나, 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다([AWS 앱 배포](../docs/app-deploy.md)). 위의 `--force-new-deployment`는 옛 태스크 정의를 다시 쓰므로 새 키가 연결되지 않는다.
+
+   `SESSION_SIGNING_KEY`를 처음 연결하거나 값을 바꾸면 사용자는 다시 로그인해야 한다. 이미 받은 액세스 쿠키는 만료될 때까지(최대 1시간) 쓸 수 있고, 그 뒤 옛 리프레시 쿠키가 거절되고 지워진다. 속도 제한 횟수도 새로 센다. 이 키를 연결하기 전 버전으로 되돌려도 다시 로그인해야 한다.
 6. 적용 뒤 읽기 전용으로 확인한다. 모의 시험은 이 폴더 밖에서 더한 규칙·경로를 보지 못하므로 아래로 본다.
    ```powershell
    $o   = "<owner>"
@@ -785,7 +796,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 - 5MB가 넘는 요청은 길이를 알리든 안 알리든 413으로 끝난다(502가 아니다).
 - 태스크를 바꿀 때 옛 태스크는 ALB 연결 비우기(120초)를 마친 뒤 종료된다.
 
-**prd를 더할 때** (따로 승인받은 뒤): GitHub Environment `app-deploy-prd`를 만들어 `main`만 허용하고, `terraform.tfvars`에 `environments = ["stg", "prd"]`와 `app_settings.prd`를 넣은 뒤 plan·apply한다. 루트 주소는 전환 이슈(9번)까지 Vercel을 가리킨다.
+**prd를 더할 때** (따로 승인받은 뒤): GitHub Environment `app-deploy-prd`를 만들어 `main`만 허용하고, `terraform.tfvars`에 `environments = ["stg", "prd"]`와 `app_settings.prd`를 넣은 뒤 plan·apply한다. 첫 배포 전에 5단계대로 prd 앱 시크릿에 값을 넣는다. 루트 주소는 전환 이슈(9번)까지 Vercel을 가리킨다.
 
 **되돌리기:** "정리(삭제) 방법"의 앱 기반 단계를 따른다.
 
