@@ -195,16 +195,16 @@ variable "app_settings" {
     error_message = "IMAGE_STORAGE가 supabase인데 버킷 이름이 S3 이미지 버킷이다. 되돌릴 때는 버킷 이름 두 개도 Supabase 버킷으로 함께 바꾼다."
   }
 
-  # 인증 설정 네 개(AUTH_PROVIDER, COGNITO_*)는 여기서는 선택 값이다. 다만 앱은 stg·prd에서 AUTH_PROVIDER가 없으면
-  # 시작하지 않는다(MEG-360). cognito는 Aurora 전환 전까지 여기서 막는다. DB가 Supabase일 때 켜면 새 사용자 ID에 맞는 프로필이 없어
+  # AUTH_PROVIDER는 필수다(MEG-360). 이름이 아예 없으면 아래 필수 값 검사가 막고, 여기서는 적은 값을 본다. COGNITO_* 세 개는 선택 값이다.
+  # cognito는 Aurora 전환 전까지 여기서 막는다. DB가 Supabase일 때 켜면 새 사용자 ID에 맞는 프로필이 없어
   # 모든 로그인이 401이 된다(MEG-303 설계 7절). 풀 ID와 클라이언트 ID는 infra/app-auth의 output에서 얻는다.
   # 공백을 떼지 않고 비교한다. 이 값은 그대로 컨테이너에 들어가므로, 앞뒤 공백이 붙은 값을 통과시키면
   # 앱이 값을 엄격히 비교할 때 태스크가 시작하지 못한다.
   validation {
     condition = alltrue([
-      for env, settings in var.app_settings : contains(["", "supabase"], lookup(settings, "AUTH_PROVIDER", ""))
+      for env, settings in var.app_settings : lookup(settings, "AUTH_PROVIDER", "supabase") == "supabase"
     ])
-    error_message = "AUTH_PROVIDER는 지금 supabase만 쓴다(앞뒤 공백·대문자 없이). 비우면 이 검사는 통과하지만 앱이 stg·prd에서 시작하지 않으므로 반드시 넣는다. cognito는 Aurora 전환 뒤에 허용한다."
+    error_message = "AUTH_PROVIDER는 지금 supabase만 쓴다(빈 값·앞뒤 공백·대문자 없이). cognito는 Aurora 전환 뒤에 허용한다."
   }
 
   # 앱은 stg·prd에서 아래 값이 없으면 시작하지 않는다(backend/app/config.py REQUIRED_WHEN_DEPLOYED).
@@ -212,12 +212,12 @@ variable "app_settings" {
     condition = alltrue([
       for env in var.environments : alltrue([
         for k in [
-          "SUPABASE_URL", "NOTE_IMAGE_BUCKET", "GLOSSARY_IMAGE_BUCKET", "IMAGE_STORAGE",
+          "SUPABASE_URL", "NOTE_IMAGE_BUCKET", "GLOSSARY_IMAGE_BUCKET", "IMAGE_STORAGE", "AUTH_PROVIDER",
           "AI_DAILY_BUDGET_USD", "AI_MONTHLY_BUDGET_USD", "AI_INPUT_USD_PER_MTOK", "AI_OUTPUT_USD_PER_MTOK",
         ] : trimspace(lookup(lookup(var.app_settings, env, {}), k, "")) != ""
       ])
     ])
-    error_message = "environments의 각 환경에 app_settings 필수 값 8개가 있어야 한다(terraform.tfvars.example 참고)."
+    error_message = "environments의 각 환경에 app_settings 필수 값 9개가 있어야 한다(terraform.tfvars.example 참고)."
   }
 
   validation {

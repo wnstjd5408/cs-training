@@ -377,6 +377,45 @@ def test_passwords_with_whitespace_never_reach_cognito(aws, provider, password):
     assert aws.calls == []
 
 
+# InvalidParameterException: 이메일 형식 거절만 입력 오류다
+def invalid_parameter(message: str, **extra) -> tuple[int, dict]:
+    return 400, {"__type": "InvalidParameterException", "message": message, **extra}
+
+
+@pytest.mark.parametrize("message", ["Invalid email address format.", "Invalid email address format"])
+def test_a_rejected_email_format_is_an_input_error(aws, provider, message):
+    aws.answers = [invalid_parameter(message)]
+
+    with pytest.raises(AccountInputRejected) as info:
+        create(provider)
+    assert info.value.field == "email"
+    assert aws.operations == ["AdminCreateUser"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # 풀의 로그인 방식이나 필수 속성이 앱과 맞지 않을 때의 문구. 이메일을 말해도 설정 오류다.
+        invalid_parameter("Username should be an email."),
+        invalid_parameter("Attributes did not conform to the schema: email: The attribute is required"),
+        invalid_parameter("1 validation error detected: Value at 'userPoolId' failed to satisfy constraint"),
+        invalid_parameter("Invalid email address format. Check the user pool configuration."),
+        # 문서에 뜻이 없는 reasonCode로는 판단하지 않는다.
+        invalid_parameter("Something else", reasonCode="Invalid email address format."),
+        (400, {"__type": "InvalidParameterException"}),
+        # 같은 문구라도 오류 종류가 다르면 입력 오류가 아니다.
+        (400, {"__type": "ResourceNotFoundException", "message": "Invalid email address format."}),
+    ],
+)
+def test_other_invalid_parameters_stay_config_errors(aws, provider, answer):
+    aws.answers = [answer]
+
+    with pytest.raises(AuthConfigError) as info:
+        create(provider)
+    assert_clean(info.value)
+    assert aws.operations == ["AdminCreateUser"]
+
+
 # 7줄: 호출 한도 초과
 @pytest.mark.parametrize("call", [sign_in, refresh, get_user, revoke, delete])
 def test_throttling_is_unavailable(aws, provider, call):
@@ -806,6 +845,19 @@ def test_refused_issuance_deletes_nothing(aws, api, code, status, expected):
     response = issue(client)
 
     assert (response.status_code, response.json()["error"]["code"]) == (status, expected)
+    assert aws.operations == ["GetUser", "AdminCreateUser"]
+
+
+def test_a_rejected_email_names_the_field_without_the_upstream_text(aws, api, caplog):
+    _, client = api
+    message = "Invalid email address format."
+    aws.answers = [OPERATOR_USER, invalid_parameter(message)]
+
+    response = issue(client)
+
+    assert response.status_code == 422
+    assert [(f["name"], f["reason"]) for f in response.json()["error"]["fields"]] == [("email", "invalid_value")]
+    assert message not in response.text and message not in caplog.text
     assert aws.operations == ["GetUser", "AdminCreateUser"]
 
 

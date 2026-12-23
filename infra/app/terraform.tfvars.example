@@ -20,7 +20,7 @@ app_settings = {
     # s3로 바꿀 때는 위 버킷 이름 두 개도 infra/app-images의 bucket_names 출력 값으로 함께 바꾼다.
     # 한쪽만 바꾸면 plan이 멈춘다. 절차는 infra/README.md "stg에서 S3를 단독으로 켜 보기".
     IMAGE_STORAGE = "supabase"
-    # 인증 공급자. 없으면 앱이 시작하지 않는다(MEG-360). 지금은 supabase만 되고, cognito는 Aurora 전환 뒤에 허용한다.
+    # 인증 공급자(필수, MEG-360). 없거나 비우면 plan이 멈춘다. 지금은 supabase만 되고, cognito는 Aurora 전환 뒤에 허용한다.
     AUTH_PROVIDER = "supabase"
     # cognito일 때만 앱이 읽는다(선택, MEG-354). 풀 ID와 클라이언트 ID는 infra/app-auth의 output 값이다.
     # COGNITO_REGION       = "ap-northeast-2"

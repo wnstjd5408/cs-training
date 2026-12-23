@@ -931,7 +931,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 - **배포와 Terraform의 경계:** 서비스가 쓰는 태스크 정의 버전과 태스크 수는 배포 워크플로(6번 이슈)만 바꾼다. Terraform은 둘의 차이를 무시한다. Terraform으로 환경변수를 바꾸면 새 태스크 정의 버전만 생기고, 다음 배포 때 반영된다.
 - **역할 경계:** 실행 역할은 자기 환경의 이미지·로그·앱 시크릿만 다룬다. 태스크 역할은 Bedrock 생성 모델(글로벌 추론 프로필), 서울 Titan, Data API, 자기 환경의 NRAG reader 시크릿만 쓴다. 이미지 버킷 권한은 `app-images/`가, Cognito 사용자 풀 권한은 `app-auth/`가 따로 붙인다. 배포 역할은 자기 환경의 ECR 저장소에 올리고, 자기 환경의 서비스만 바꾸고, 자기 환경의 두 역할만 넘길 수 있다. 태스크 정의 등록은 자기 환경 패밀리(`<owner>-cs-app-<env>`)에만 할 수 있고, 서비스에는 그 패밀리 버전만 올릴 수 있다. 조회·목록은 리소스를 지정할 수 없어 모든 패밀리에 열려 있다.
 - **실행 역할 신뢰:** AWS 문서 예시대로 조건 없이 `ecs-tasks.amazonaws.com`만 받는다. 태스크 역할은 이 계정 ECS 리소스(`aws:SourceAccount`·`aws:SourceArn`)로 좁힌다.
-- **app_settings:** 허용한 이름 15개만 받는다(`variables.tf`). 그중 인증 설정 4개(`AUTH_PROVIDER`, `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`)는 plan에서는 선택 값이다. 그러나 **`AUTH_PROVIDER`가 없으면 앱이 시작하지 않으므로** 켜진 환경마다 넣는다(MEG-360). 이미 적용한 stg에는 아래 "`AUTH_PROVIDER`를 stg에 넣을 때"를 먼저 한다. `COGNITO_*` 세 개는 `cognito`일 때만 앱이 읽는다. `AUTH_PROVIDER`는 지금 `supabase`만 받는다("앱 인증 사용자 풀" 절의 "앱을 Cognito로 바꿀 때", MEG-354). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 8개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 `supabase`와 `s3`를 받는다. `s3`는 이미지 버킷과 권한(`app-images/`)을 적용한 stg에서만 받고, prd는 plan에서 막는다(MEG-359). 저장소와 버킷 이름 두 개는 함께 바꿔야 한다. `s3`인데 버킷 이름이 `<owner>-cs-learning-{note,glossary}-images-<env>`가 아니거나, `supabase`인데 버킷 이름이 그 S3 이름이면 plan이 멈춘다. 바꾸는 절차는 "stg에서 S3를 단독으로 켜 보기" 절에 있다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
+- **app_settings:** 허용한 이름 15개만 받는다(`variables.tf`). **`AUTH_PROVIDER`는 필수다**(MEG-360). 켜진 환경에 없거나 비어 있으면 plan이 멈춘다. 이미 적용한 stg에는 아래 "`AUTH_PROVIDER`를 stg에 넣을 때"를 먼저 한다. `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`는 선택 값이고 `cognito`일 때만 앱이 읽는다. `AUTH_PROVIDER`는 지금 `supabase`만 받는다("앱 인증 사용자 풀" 절의 "앱을 Cognito로 바꿀 때", MEG-354). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 9개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 `supabase`와 `s3`를 받는다. `s3`는 이미지 버킷과 권한(`app-images/`)을 적용한 stg에서만 받고, prd는 plan에서 막는다(MEG-359). 저장소와 버킷 이름 두 개는 함께 바꿔야 한다. `s3`인데 버킷 이름이 `<owner>-cs-learning-{note,glossary}-images-<env>`가 아니거나, `supabase`인데 버킷 이름이 그 S3 이름이면 plan이 멈춘다. 바꾸는 절차는 "stg에서 S3를 단독으로 켜 보기" 절에 있다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
 - **ARN 참조:** VPC(`Name` 태그), 클러스터, NRAG reader 시크릿, GitHub OIDC 공급자를 이름으로 찾는다. `nrag-aurora/`와 `github-oidc/`를 적용한 뒤에만 plan이 된다.
 - **시간 과금:** ALB, 실행 중인 Fargate 태스크, 공인 IPv4 주소(ALB·태스크), 호스팅 영역, 시크릿이 과금된다. stg 태스크는 쓰지 않을 때 0개로 둘 수 있다. ALB와 호스팅 영역은 0개여도 과금되므로 수업이 끝나면 "정리(삭제) 방법"대로 지운다.
 - **시험:** `tests/boundaries.tftest.hcl`이 모의 공급자로 위 경계를 확인한다. AWS를 부르지 않는다.
@@ -1055,13 +1055,13 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 
 **`AUTH_PROVIDER`를 stg에 넣을 때** (MEG-360, 사람, **PR을 병합하기 전**)
 
-앱은 stg·prd에서 `AUTH_PROVIDER`가 없으면 시작하지 않는다. 빠뜨리고 병합하면 stg 자동 배포가 실패한다. 이 이름은 지금 `staging`의 Terraform도 받으므로 PR 브랜치가 아니라 최신 `staging`에서 적용한다.
+앱은 stg·prd에서 `AUTH_PROVIDER`가 없으면 시작하지 않는다. 빠뜨리고 병합하면 stg 자동 배포가 실패한다. 이 이름은 병합 전 `staging`의 Terraform도 받으므로 PR 브랜치가 아니라 최신 `staging`에서 적용한다. 다만 병합 전 `staging`은 이 값을 빠뜨려도 plan이 통과하므로, 2단계에서 `AUTH_PROVIDER`가 더해지는지 꼭 확인한다. 병합한 뒤에는 이 값이 없으면 `infra\app`의 모든 plan이 멈춘다.
 
 1. `infra\app`의 `terraform.tfvars`에서 `app_settings.stg`에 `AUTH_PROVIDER = "supabase"`를 넣는다. 앞뒤 공백 없이 소문자로 적는다. `cognito`는 plan이 거부한다.
 2. 위 `IMAGE_STORAGE` 절차의 3~4번과 같은 명령으로 plan을 만들고 적용한다. `aws_ecs_task_definition.app["stg"]` 교체 하나, `Plan: 1 to add, 0 to change, 1 to destroy.`가 나와야 한다(stg만일 때). 백엔드 환경변수에 `AUTH_PROVIDER`가 더해지는 것 말고 다른 변경이 있으면 적용하지 말고 PR에 알린다.
 3. PR을 병합한다. 자동 배포가 새 태스크 정의의 값을 함께 가져간다.
 
-빠뜨리고 병합했으면 1~2번을 하고, 실패한 배포 작업을 **Re-run failed jobs**로 다시 돌린다.
+빠뜨리고 병합했으면 최신 `staging`에서 1~2번을 하고, 실패한 배포 작업을 **Re-run failed jobs**로 다시 돌린다.
 
 **prd를 더할 때** (따로 승인받은 뒤): GitHub Environment `app-deploy-prd`를 만들어 `main`만 허용하고, `terraform.tfvars`에 `environments = ["stg", "prd"]`와 `app_settings.prd`를 넣은 뒤 plan·apply한다. 첫 배포 전에 5단계대로 prd 앱 시크릿에 값을 넣는다. 루트 주소는 전환 이슈(9번)까지 Vercel을 가리킨다.
 
@@ -1217,7 +1217,7 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 지금은 `app/variables.tf`가 `AUTH_PROVIDER = "cognito"`를 거부한다. 앱에 Cognito 코드는 있지만(MEG-360), DB가 Supabase인 동안 켜면 새 사용자 ID에 맞는 프로필이 없어 모든 로그인이 401이 된다. 다음이 끝난 뒤에 푼다.
 
 1. Aurora 전환 준비(MEG-327)가 끝난다. 앱 시크릿에 `SESSION_SIGNING_KEY`(32자 이상)가 있어야 한다. `cognito`에서는 없으면 앱이 시작하지 않는다.
-2. `app/variables.tf`의 `AUTH_PROVIDER` 값 검사에서 `cognito`를 허용하고, 인증 설정 4개를 필수로 바꾸고, `app/tests/boundaries.tftest.hcl`의 `reject_cognito_auth_provider_until_cutover`를 그에 맞게 고치는 PR을 병합한다.
+2. `app/variables.tf`의 `AUTH_PROVIDER` 값 검사에서 `cognito`를 허용하고, `cognito`일 때 `COGNITO_*` 세 개를 필수로 바꾸고, `app/tests/boundaries.tftest.hcl`의 `reject_cognito_auth_provider_until_cutover`를 그에 맞게 고치는 PR을 병합한다.
 3. `app/terraform.tfvars`의 `app_settings.<env>`에 `AUTH_PROVIDER`, `COGNITO_REGION`(`terraform output region`), `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`(위 output 값)를 넣어 적용한다. `cognito`는 Aurora 전환과 같은 배포에서만 켠다.
 
 `COGNITO_*` 세 개는 지금도 `AUTH_PROVIDER = "supabase"`와 함께 미리 넣어 둘 수 있다. `supabase`인 동안 앱은 이 세 개를 읽지 않는다.

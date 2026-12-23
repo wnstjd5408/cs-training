@@ -60,6 +60,9 @@ _SESSION_ENDED = frozenset({_NOT_AUTHORIZED, _USER_GONE, "RefreshTokenReuseExcep
 _NOTHING_TO_REVOKE = frozenset({"UnauthorizedException", _NOT_AUTHORIZED, "UnsupportedTokenTypeException"})
 _EMAIL_TAKEN = frozenset({"AliasExistsException", "UsernameExistsException"})
 _PASSWORD_REJECTED = frozenset({"InvalidPasswordException", "PasswordHistoryPolicyViolationException"})
+# InvalidParameterException은 이메일 형식 거절과 풀 설정 오류에 함께 쓰인다. 문구 전체가 이것일 때만 입력 거절로 본다.
+# AWS 문서에 없는 문구라 바뀔 수 있다. 그때는 422 대신 설정 오류(500)로 드러난다.
+_EMAIL_FORMAT_REJECTED = re.compile(r"\s*invalid email address format\.?\s*", re.IGNORECASE)
 
 _RATE_LIMIT_CODES = frozenset({"TooManyRequestsException", "ThrottlingException", "Throttling"})
 # 자격증명이 만료됐거나 무효다. 요청은 처리되지 않았고 새 자격증명을 받으면 풀린다.
@@ -108,6 +111,13 @@ def _error_code(error: Exception) -> str:
         code = str(error.response.get("Error", {}).get("Code", ""))
         return code if _CODE_SHAPE.fullmatch(code) else "-"
     return type(error).__name__
+
+
+def _email_rejected(error: Exception) -> bool:
+    """문구는 비교만 하고 예외나 로그에 옮기지 않는다."""
+    if not isinstance(error, ClientError) or _error_code(error) != "InvalidParameterException":
+        return False
+    return _EMAIL_FORMAT_REJECTED.fullmatch(str(error.response["Error"].get("Message", ""))) is not None
 
 
 def _kind(error: Exception) -> str:
@@ -359,6 +369,8 @@ class CognitoAuthProvider:
             code, kind = _error_code(error), _kind(error)
             if code in _EMAIL_TAKEN:
                 raise EmailExists() from None
+            if _email_rejected(error):
+                raise AccountInputRejected("email") from None
             if code in _PASSWORD_REJECTED:
                 raise AccountInputRejected("initial_password") from None
             if kind == _RATE_LIMITED:
