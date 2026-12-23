@@ -16,7 +16,8 @@ app_settings = {
     AI_MONTHLY_BUDGET_USD  = "<Vercel staging과 같은 값>"
     AI_INPUT_USD_PER_MTOK  = "<Vercel staging과 같은 값>"
     AI_OUTPUT_USD_PER_MTOK = "<Vercel staging과 같은 값>"
-    # 이미지 저장소(supabase 또는 s3). 필수다. s3로 바꿀 때는 위 버킷 이름 두 개도 S3 버킷으로 바꾼다.
+    # 이미지 저장소. 필수이고 지금은 supabase만 된다. s3는 MEG-349(버킷·권한) 적용 뒤 허용한다.
+    # 그 뒤 s3로 바꿀 때는 위 버킷 이름 두 개도 S3 버킷으로 바꾼다.
     IMAGE_STORAGE = "supabase"
     # 기능 플래그(CS_AGENT_* 등)도 Vercel staging에 있는 것만 같은 값으로 옮긴다.
   }

@@ -154,13 +154,13 @@ variable "app_settings" {
     error_message = "app_settings에는 허용한 이름만 쓴다(variables.tf 참고). 비밀값은 앱 시크릿에 넣는다."
   }
 
-  # 모르는 값이면 앱이 시작하지 않으므로 plan에서 먼저 막는다(backend/app/config.py image_storage).
-  # 없거나 빈 값은 아래 필수 값 검사가 막는다.
+  # 앱은 s3도 받지만(backend/app/config.py image_storage), S3 버킷과 태스크 역할의 S3 권한이 아직 없어 여기서 막는다.
+  # MEG-349가 둘을 만들면 "s3"를 더한다. 없거나 빈 값은 아래 필수 값 검사가 막는다.
   validation {
     condition = alltrue([
-      for env, settings in var.app_settings : contains(["", "supabase", "s3"], trimspace(lookup(settings, "IMAGE_STORAGE", "")))
+      for env, settings in var.app_settings : contains(["", "supabase"], trimspace(lookup(settings, "IMAGE_STORAGE", "")))
     ])
-    error_message = "IMAGE_STORAGE는 supabase 또는 s3다."
+    error_message = "IMAGE_STORAGE는 지금 supabase만 쓴다. s3는 MEG-349(버킷·권한) 적용 뒤 허용한다."
   }
 
   # 앱은 stg·prd에서 아래 값이 없으면 시작하지 않는다(backend/app/config.py REQUIRED_WHEN_DEPLOYED).

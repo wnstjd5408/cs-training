@@ -580,7 +580,7 @@ run "image_storage_reaches_the_backend" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
-        IMAGE_STORAGE          = "s3"
+        IMAGE_STORAGE          = "supabase"
       }
     }
   }
@@ -588,9 +588,31 @@ run "image_storage_reaches_the_backend" {
   assert {
     condition = contains([
       for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.environment if c.name == "backend"
-    ][0], { name = "IMAGE_STORAGE", value = "s3" })
+    ][0], { name = "IMAGE_STORAGE", value = "supabase" })
     error_message = "The backend must receive IMAGE_STORAGE from app_settings."
   }
+}
+
+# The app supports s3, but the bucket and the task role permission do not exist until MEG-349.
+run "reject_s3_image_storage_until_meg_349" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "s3"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
 }
 
 run "reject_unknown_image_storage" {
