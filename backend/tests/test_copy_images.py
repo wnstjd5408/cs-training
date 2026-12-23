@@ -223,9 +223,48 @@ def test_copy_without_apply_writes_nothing(world, to):
 def test_preview_counts_files_the_app_cannot_read(world):
     w = world(supabase={A: (b"1", PNG), "old/x.png": (b"2", PNG)}, rows=[A])
 
-    w.run("copy", "--to", "s3")
+    assert w.run("copy", "--to", "s3") == copy_images.EXIT_DIFFERENT
 
-    assert "앱이 읽는 위치 밖의 파일 1개" in w.output
+    assert "밖의 파일: 원본 1개, 대상 0개" in w.output
+    assert "DB 행이 없는 원본 파일 1개" in w.output
+
+
+TERM_FILES = {"terms/7/x.webp": (b"term", WEBP)}
+
+
+@pytest.mark.parametrize("to", ["s3", "supabase"])
+def test_apply_refuses_a_target_bucket_of_the_other_table(world, to):
+    """비공개 노트 이미지를 공개인 사전 버킷에 올리지 않는다."""
+    w = world(
+        supabase=FILES if to == "s3" else TERM_FILES, s3=TERM_FILES if to == "s3" else FILES, rows=FILES
+    )
+
+    assert w.run("copy", "--to", to) == copy_images.EXIT_DIFFERENT
+    assert w.run("copy", "--to", to, "--apply") == copy_images.EXIT_DIFFERENT
+
+    assert "원본 0개, 대상 1개" in w.output and "복사할 수 없다" in w.output
+    assert w.supabase.writes == w.s3.writes == []
+
+
+@pytest.mark.parametrize("to", ["s3", "supabase"])
+def test_apply_refuses_a_source_that_does_not_fit_the_table(world, to):
+    w = world(
+        supabase=FILES if to == "s3" else {}, s3={} if to == "s3" else FILES, rows=TERM_FILES, table="glossary_images"
+    )
+
+    assert w.run("copy", "--to", to, "--apply") == copy_images.EXIT_DIFFERENT
+
+    assert "원본 3개, 대상 0개" in w.output
+    assert w.supabase.writes == w.s3.writes == []
+
+
+def test_an_empty_comparison_asks_to_check_the_settings(world):
+    w = world()
+
+    assert w.run("verify") == 0
+    assert "모두 0개" in w.output
+    assert w.run("copy", "--to", "s3") == 0
+    assert "모두 0개" in w.output
 
 
 # --- AC-2: 다시 실행해도 같고, 다른 파일은 덮어쓰지 않는다 ---
@@ -308,8 +347,8 @@ def test_verify_passes_only_when_everything_matches(world):
         (FILES, {**FILES, A: (b"ONE", PNG)}, FILES, "다름 1개"),
         (FILES, {**FILES, A: (b"one!", PNG)}, FILES, "다름 1개"),
         (FILES, {**FILES, A: (b"one", WEBP)}, FILES, "다름 1개"),
-        (FILES, FILES, [*FILES, "notes/9/none"], "S3: 파일 없는 행 1개, 행 없는 파일 0개"),
-        (FILES, FILES, [A, B], "S3: 파일 없는 행 0개, 행 없는 파일 1개"),
+        (FILES, FILES, [*FILES, "notes/9/none"], "  Supabase: 파일 없는 행 1개, 행 없는 파일 0개\n  S3: 파일 없는 행 1개, 행 없는 파일 0개"),
+        (FILES, FILES, [A, B], "  Supabase: 파일 없는 행 0개, 행 없는 파일 1개\n  S3: 파일 없는 행 0개, 행 없는 파일 1개"),
     ],
 )
 def test_verify_fails_on_any_difference(world, supabase, s3, rows, message):
@@ -340,7 +379,7 @@ def test_glossary_uses_its_own_table_and_prefix(world):
     w = world(supabase=files, rows=files, table="glossary_images")
 
     assert w.run("copy", "--to", "s3", "--apply") == 0
-    assert "밖의 파일 0개" in w.output
+    assert "밖의 파일: 원본 0개, 대상 0개" in w.output
 
 
 def test_folder_markers_are_not_images(world):
@@ -349,6 +388,14 @@ def test_folder_markers_are_not_images(world):
     )
 
     assert w.run("verify") == 0
+
+
+def test_a_folder_marker_with_content_stops(world):
+    """`/`로 끝나도 내용이 있으면 조용히 건너뛰지 않는다."""
+    w = world(supabase=FILES, s3={**FILES, "notes/": (b"data", PNG)}, rows=FILES)
+
+    assert w.run("verify") == 1
+    assert "허용하지 않는 객체 경로" in w.output
 
 
 def test_paths_that_differ_only_in_case_stay_separate(world):

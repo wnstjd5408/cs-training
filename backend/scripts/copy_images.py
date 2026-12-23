@@ -12,7 +12,8 @@ copy는 --apply가 없으면 아무것도 쓰지 않는다. --to supabase는 되
 대조 기준은 양쪽의 키·크기·SHA-256·Content-Type과 --dump(COPY 형식 데이터 덤프)의 이미지 행이다.
 
 환경변수: SUPABASE_URL, SUPABASE_SECRET_KEY. AWS 자격증명은 boto3 기본 순서로 찾는다(AWS_PROFILE 등).
-종료 코드: 0 = 정상, 3 = 다른 것이 있다(copy 미리 보기에서는 내용이 다른 파일이 있다), 그 밖 = 실행 실패.
+이 표의 위치(APP_PREFIXES) 밖에 있는 파일이 어느 한쪽에라도 있으면 --apply를 붙여도 쓰지 않는다.
+종료 코드: 0 = 정상, 3 = 다른 것이 있거나 위치 밖의 파일 때문에 복사하지 않았다, 그 밖 = 실행 실패.
 출력에는 개수와 크기만 남긴다. 경로·버킷 이름·URL·비밀값·외부 오류 원문은 쓰지 않는다.
 """
 
@@ -207,6 +208,11 @@ def _total(images: dict[str, Image], paths: list[str] | None = None) -> str:
     return f"{len(chosen)}개({sum(images[path].size for path in chosen)}바이트)"
 
 
+def _warn_if_empty(images: dict[str, Image], rows: list[str]) -> None:
+    if not images and not rows:
+        print("주의: 파일과 DB 행이 모두 0개다. 환경, 표, 버킷, 덤프를 맞게 골랐는지 확인한다")
+
+
 def verify(supabase: Side, s3: Side, rows: list[str]) -> int:
     in_supabase, in_s3 = inventory(supabase), inventory(s3)
     result = difference(in_supabase, in_s3, rows)
@@ -220,6 +226,7 @@ def verify(supabase: Side, s3: Side, rows: list[str]) -> int:
             f"  {name}: 파일 없는 행 {len(result.rows_without_file[name])}개, "
             f"행 없는 파일 {len(result.files_without_row[name])}개"
         )
+    _warn_if_empty({**in_supabase, **in_s3}, rows)
     print("대조 결과: 일치" if result.same else "대조 결과: 불일치")
     return 0 if result.same else EXIT_DIFFERENT
 
@@ -229,14 +236,25 @@ def copy(supabase: Side, s3: Side, to: str, rows: list[str], prefix: str, apply:
     in_source, in_target = inventory(source), inventory(target)
     missing = sorted(in_source.keys() - in_target.keys())
     differing = conflicts(in_source, in_target)
-    without_file = compare(list(in_source), rows).missing_files
-    outside = [path for path in in_source if not path.startswith(prefix)]
+    against_rows = compare(list(in_source), rows)
+    outside_source, outside_target = (
+        [path for path in images if not path.startswith(prefix)] for images in (in_source, in_target)
+    )
     print(f"원본 {_total(in_source)}, 대상 {_total(in_target)}, DB 행 {len(rows)}개")
     print(
         f"  복사할 파일 {_total(in_source, missing)}, 내용이나 형식이 달라 덮어쓰지 않는 파일 {len(differing)}개, "
         f"대상에만 있는 파일 {len(in_target.keys() - in_source.keys())}개"
     )
-    print(f"  원본에 파일이 없는 DB 행 {len(without_file)}개, 앱이 읽는 위치 밖의 파일 {len(outside)}개")
+    print(
+        f"  원본에 파일이 없는 DB 행 {len(against_rows.missing_files)}개, "
+        f"DB 행이 없는 원본 파일 {len(against_rows.extra_files)}개"
+    )
+    print(f"  앱이 읽는 위치 밖의 파일: 원본 {len(outside_source)}개, 대상 {len(outside_target)}개")
+    _warn_if_empty(in_source, rows)
+    if outside_source or outside_target:
+        # 노트와 사전 버킷을 바꿔 넣으면 비공개 노트 이미지가 공개인 사전 버킷에 올라갈 수 있다. 쓰기 전에 멈춘다.
+        print("복사할 수 없다: 이 표의 위치 밖에 있는 파일이 있다. 아무것도 쓰지 않았다. 표와 버킷의 짝을 확인한다")
+        return EXIT_DIFFERENT
     if not apply:
         print("미리 보기: 아무것도 쓰지 않았다. 복사하려면 --apply를 붙인다")
         return EXIT_DIFFERENT if differing else 0
