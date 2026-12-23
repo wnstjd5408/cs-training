@@ -98,6 +98,8 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 
 표·열·제약의 원본은 `supabase/migrations/`의 마이그레이션 SQL이다. 아래는 역할 요약이다.
 
+Aurora로 옮길 스키마는 `db/migrations/`에 따로 있고 아직 원격에 적용하지 않았다. 구조를 바꾸는 PR은 두 폴더를 함께 고치며, 허용 목록에 없는 차이는 CI가 막는다. Aurora에서는 RLS 대신 환경별 역할(`cs_api_<env>` 등)의 권한으로 접근을 막는다. 규칙과 역할은 [db/README.md](../db/README.md)를 따른다. (MEG-355)
+
 **보안 기본값:** 모든 표에 RLS를 켜고 `anon`·`authenticated` 권한을 회수한다. 앱이 도는 동안에는 FastAPI(`service_role`)만 접근한다. 처음 한 번 실행하는 가져오기 스크립트도 노트를 기록한다(자격증명은 2절 5번). 원자 작업 SQL 함수와 남은 스키마 보강은 별도 스키마 PR에서 만들고, AI는 원격 DB에 쓰지 않으므로 병합 뒤 사람이 적용한다(D-008).
 
 | 영역 | 표 | 역할 |
