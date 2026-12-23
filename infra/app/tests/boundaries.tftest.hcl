@@ -716,7 +716,30 @@ run "reject_supabase_with_s3_bucket" {
   expect_failures = [var.app_settings]
 }
 
+run "reject_supabase_with_s3_note_bucket" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-note-images-stg"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
 # prd has no image buckets yet. The names follow the rule, so only the environment is wrong.
+# No run here checks the <env> part of the bucket name rule: while prd rejects s3, a rule pinned to "stg" passes too.
+# When prd is allowed, add a run where prd uses s3 with the stg bucket names and expect it to fail.
 run "reject_s3_image_storage_in_prd" {
   command = plan
 
