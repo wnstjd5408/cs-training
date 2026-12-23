@@ -438,11 +438,24 @@ run "deploy_roles_are_isolated" {
   }
 }
 
+# Every required value is set, so only the allow list can reject the reserved name.
 run "reject_reserved_app_setting" {
   command = plan
 
   variables {
-    app_settings = { stg = { AI_AUTH_MODE = "oidc" } }
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AI_AUTH_MODE           = "oidc"
+      }
+    }
   }
 
   expect_failures = [var.app_settings]

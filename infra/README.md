@@ -787,9 +787,9 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 
 **`IMAGE_STORAGE`를 stg에 넣을 때** (MEG-350, 사람, **PR을 병합하기 전**)
 
-앱은 stg·prd에서 `IMAGE_STORAGE`가 없으면 시작하지 않는다. 빠뜨리고 병합하면 stg 자동 배포가 실패하고 옛 태스크가 계속 돈다. 병합 전 `staging`의 Terraform은 이 이름을 거부하므로 PR 브랜치에서 적용한다.
+앱은 stg·prd에서 `IMAGE_STORAGE`가 없으면 시작하지 않는다. 빠뜨리고 병합하면 stg 자동 배포가 실패하고 옛 태스크가 계속 돈다. stg 태스크가 0개였으면 도는 태스크가 없고 stg가 열리지 않는다. 병합 전 `staging`의 Terraform은 이 이름을 거부하므로 PR 브랜치에서 적용한다.
 
-1. PR 브랜치 `meg-350-image-storage-select`를 받은 작업 폴더에서 `infra\app`으로 간다. `terraform.tfvars`는 커밋하지 않는 파일이라, stg를 적용할 때 쓴 것을 이 폴더에 둔다.
+1. PR 브랜치 `meg-350-image-storage-select`를 받은 작업 폴더에서 `infra\app`으로 간다. `terraform.tfvars`는 커밋하지 않는 파일이라, stg를 적용할 때 쓴 것을 이 폴더에 둔다. `infra/backend.hcl`도 stg 적용 때 쓴 파일을 이 worktree의 `infra/`에 둔다(커밋하지 않는다).
 2. `terraform.tfvars`의 `app_settings.stg`에 `IMAGE_STORAGE = "supabase"`를 넣는다. 버킷 이름은 그대로 둔다.
 3. plan을 만든다.
    ```powershell
