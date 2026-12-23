@@ -161,7 +161,7 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
   )
 
   // 이미지가 실패하면 URL만 새로 받는다. 폼을 다시 그리지 않으므로 작성 중인 설명과 고른 파일은 그대로다.
-  const { urlOf, isBroken, onImageError } = useImageRefresh(term?.id ?? null)
+  const { urlOf, isBroken, onImageError, onImageLoad } = useImageRefresh(term?.id ?? null)
   const shownImages: GlossaryImage[] = detail.images.filter((image) => !removedIds.includes(image.id))
 
   function handlePick(event: ChangeEvent<HTMLInputElement>) {
@@ -277,7 +277,13 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
                 {image.alt ? ` (${image.alt})` : ''}
               </p>
             ) : (
-              <img className={styles.image} src={urlOf(image)} alt={image.alt || '설명 이미지'} onError={() => onImageError(image.id, urlOf(image))} />
+              <img
+                className={styles.image}
+                src={urlOf(image)}
+                alt={image.alt || '설명 이미지'}
+                onLoad={() => onImageLoad(image.id)}
+                onError={() => onImageError(image.id, urlOf(image))}
+              />
             )}
             <Button
               aria-disabled={busy ? 'true' : undefined}

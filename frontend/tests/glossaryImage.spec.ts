@@ -25,6 +25,14 @@ async function routeImages(page: Page, beforeExpired: (url: string) => Promise<v
 
 const loaded = (page: Page, name: string) => page.getByRole('img', { name }).evaluate((el) => el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0)
 
+// name(새 URL의 표시)으로 받은 이미지가 열릴 때까지 기다린다.
+const expectShown = (page: Page, name: string) => expect.poll(() => page.getByRole('img', { name: '합성 그림 3' })
+  .evaluate((el, part) => el instanceof HTMLImageElement && el.src.includes(part) && el.complete && el.naturalWidth > 0, `/signed/3${name}.png?state=fresh`)).toBe(true)
+
+// 열려 있던 이미지의 URL이 만료된 뒤 브라우저가 이미지를 다시 받는 상황을 만든다. 같은 주소는 브라우저가 메모리에서 꺼내 쓸 수 있어 만료된 주소로 바꾼다.
+const expireAgain = (page: Page) => page.getByRole('img', { name: '합성 그림 3' })
+  .evaluate((el) => { (el as HTMLImageElement).src = (el as HTMLImageElement).src.replace('state=fresh', 'state=expired') })
+
 type Reply = { status?: number; json: unknown }
 
 // 노트에서 사전 용어를 골라 AI 설명 시트를 연다. E09는 만료된 이미지 URL을, E06은 reads가 정한 응답을 준다.
@@ -106,7 +114,21 @@ test('AC-1 AI 설명 시트: 앞선 E06이 끝난 뒤 처음 실패한 이미지
   expect(calls).toEqual({ explain: 1, read: 2, views: 0 })
 })
 
-test('AC-1 AI 설명 시트: E06이 매번 다른 만료 URL을 줘도 이미지마다 한 번만 새로 받는다', async ({ page }) => {
+test('AC-1·AC-3 AI 설명 시트: 다시 열린 이미지가 또 만료되면 URL을 새로 받고, 이어서 실패하면 멈춘다', async ({ page }) => {
+  await routeImages(page)
+  // 세 번째로 받은 URL은 바로 실패한다.
+  const calls = await openAiSheet(page, [image(3, 'expired')], (count) => ({ json: entry([image(3, count < 3 ? 'fresh' : 'expired', `-${count}`)]) }))
+  await expectShown(page, '-1')
+  await expireAgain(page)
+  await expectShown(page, '-2')
+  expect(calls.read).toBe(2)
+  await expireAgain(page)
+  await expect(page.getByText('이미지를 불러오지 못했어요 (합성 그림 3)')).toBeVisible()
+  await page.waitForTimeout(300)
+  expect(calls).toEqual({ explain: 1, read: 3, views: 0 })
+})
+
+test('AC-1 AI 설명 시트: E06이 매번 다른 만료 URL을 줘도 이어진 실패에는 한 번만 새로 받는다', async ({ page }) => {
   const requested = await routeImages(page)
   const calls = await openAiSheet(page, [image(3, 'expired')], (count) => ({ json: entry([image(3, 'expired', `-${count}`)]) }))
   await expect(page.getByText('이미지를 불러오지 못했어요 (합성 그림 3)')).toBeVisible()
@@ -132,7 +154,7 @@ for (const [name, reply, imageRequests] of [
 }
 
 // 운영자 용어 폼을 열고, 첫 이미지가 실패하기 전에 설명을 고치고 파일을 고른다. 그 뒤 release를 부르면 이미지가 실패한다.
-async function openEditedForm(page: Page, refreshed: Image[]) {
+async function openEditedForm(page: Page, refreshed: (count: number) => Image[]) {
   let released = false
   let release = () => {}
   const held = new Promise<void>((resolve) => {
@@ -165,7 +187,7 @@ async function openEditedForm(page: Page, refreshed: Image[]) {
   await page.route('**/api/glossary/7', (route) => {
     if (!released) return route.fulfill({ json: entry([image(3, 'expired')], '처음 설명') })
     calls.refresh += 1
-    return route.fulfill({ json: entry(refreshed, '서버에서 바뀐 설명') })
+    return route.fulfill({ json: entry(refreshed(calls.refresh), '서버에서 바뀐 설명') })
   })
   await page.setViewportSize({ width: 1280, height: 900 })
   // 이미지 응답을 붙잡고 있어 load 이벤트가 오지 않으므로 DOM까지만 기다린다.
@@ -183,7 +205,7 @@ async function expectInputsKept(page: Page) {
 }
 
 test('AC-1·AC-2·AC-3 용어 폼: 만료된 이미지를 다시 불러와도 작성 중인 설명과 고른 파일이 남고 그대로 저장된다', async ({ page }) => {
-  const { calls, release } = await openEditedForm(page, [image(3, 'fresh')])
+  const { calls, release } = await openEditedForm(page, () => [image(3, 'fresh')])
   release()
   await expect.poll(() => loaded(page, '합성 그림 3')).toBe(true)
   expect(calls.refresh).toBe(1)
@@ -196,8 +218,19 @@ test('AC-1·AC-2·AC-3 용어 폼: 만료된 이미지를 다시 불러와도 �
   expect(calls.ai).toBe(0)
 })
 
+test('AC-1·AC-2·AC-3 용어 폼: 오래 열어 두어 이미지가 두 번 만료돼도 다시 보이고 입력이 남는다', async ({ page }) => {
+  const { calls, release } = await openEditedForm(page, (count) => [image(3, 'fresh', `-${count}`)])
+  release()
+  await expectShown(page, '-1')
+  await expireAgain(page)
+  await expectShown(page, '-2')
+  expect(calls.refresh).toBe(2)
+  expect(calls.ai).toBe(0)
+  await expectInputsKept(page)
+})
+
 test('AC-1·AC-2·AC-3 용어 폼: 새 URL도 실패하면 대체 글을 보이고, 입력이 남으며 그 이미지를 지울 수 있다', async ({ page }) => {
-  const { calls, release, requested } = await openEditedForm(page, [image(3, 'expired', '-again')])
+  const { calls, release, requested } = await openEditedForm(page, () => [image(3, 'expired', '-again')])
   release()
   const fallback = page.getByText('이미지를 불러오지 못했어요 (합성 그림 3)')
   await expect(fallback).toBeVisible()
