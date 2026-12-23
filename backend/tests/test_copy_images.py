@@ -455,6 +455,25 @@ def test_credential_failure_is_reported(world, monkeypatch):
     assert "NoCredentialsError" in w.output
 
 
+@pytest.mark.parametrize("option", ["--supabase-bucket", "--s3-bucket"])
+@pytest.mark.parametrize("name", ["", ".", "..", ".images", "-images", "_images", "a..b", "a..", "a/b", "a\n"])
+def test_unsafe_bucket_names_are_rejected(world, monkeypatch, option, name):
+    w = world(supabase=FILES, s3=FILES, rows=FILES)
+    monkeypatch.setattr(copy_images, "make_supabase_side", lambda *_: pytest.fail("요청 전에 멈춰야 한다"))
+    buckets = {"--supabase-bucket": SUPABASE_BUCKET, "--s3-bucket": S3_BUCKET, option: name}
+
+    code = copy_images.main(
+        ["verify", "--table", "note_images", "--dump", str(w.dump), *(f"{key}={value}" for key, value in buckets.items())]
+    )
+
+    assert code == 2
+
+
+@pytest.mark.parametrize("name", ["a", "note-images", "note_images", "Images.v1", "1-images"])
+def test_ordinary_bucket_names_are_accepted(name):
+    assert copy_images._BUCKET.fullmatch(name)
+
+
 def test_bad_settings_stop_before_any_request(world, monkeypatch, capsys):
     w = world(supabase=FILES, rows=FILES)
     arguments = ["verify", "--table", "note_images", "--dump", str(w.dump), "--s3-bucket", S3_BUCKET]

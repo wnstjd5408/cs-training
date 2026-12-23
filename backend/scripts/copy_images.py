@@ -41,7 +41,8 @@ from scripts.backup_images import BackupError, compare, download_all, dump_row_p
 EXIT_DIFFERENT = 3
 # 앱 태스크 역할이 읽을 수 있는 위치(설계 점검 v4 4절). 밖에 있는 파일은 S3로 옮겨도 앱에서 열리지 않는다.
 APP_PREFIXES = {"note_images": "notes/", "glossary_images": "terms/"}
-_BUCKET = re.compile(r"[A-Za-z0-9._-]+")
+# 버킷 이름은 Storage URL 경로에 들어간다. 상위 경로를 뜻하는 "."과 ".."을 받지 않는다.
+_BUCKET = re.compile(r"(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 class CopyError(Exception):
