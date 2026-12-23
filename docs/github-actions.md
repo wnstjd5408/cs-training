@@ -96,7 +96,8 @@ Environment 비밀값 이름은 `AWS_ROLE_ARN`, `BACKUP_BUCKET`, `SUPABASE_DB_UR
 |---|---|
 | Product changed files | PR이면 바뀐 파일 목록으로 문서만 바뀐 PR인지 판정한다. push는 항상 "문서만 바뀐 PR 아님" |
 | Product backend unit | `tests/`에서 `integration/`과 `test_account_issuance_local.py`를 제외한 pytest 전체 |
-| Product backend SQL | `tests/integration/` 전체. 격리된 PostgreSQL에서 실제 SQL 함수 검사. `supabase/migrations/`와 `db/migrations/`의 구조를 비교하고, 기존 SQL 시험을 Aurora 스키마에서 한 번 더 실행([db/README.md](../db/README.md)) |
+| Product backend SQL | `tests/integration/` 전체. 격리된 PostgreSQL에서 실제 SQL 함수 검사. `supabase/migrations/`와 `db/migrations/`의 구조도 비교([db/README.md](../db/README.md)) |
+| Product backend SQL (Aurora) | 기존 SQL 시험을 Aurora 스키마(`db/migrations/`)에서 한 번 더 실행. 구조 비교와 역할 시험은 제외. Product backend SQL과 동시에 실행 |
 | Product frontend build | lint와 TypeScript·Vite build |
 | Product frontend E2E | 기본 Playwright + notes 전용 설정. 로컬 서버와 합성 데이터만 사용. 문서만 바뀐 PR에서는 skip |
 | Product CI | 위 결과가 모두 success인지 확인하는 최종 필수 검사 후보 |
