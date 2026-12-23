@@ -97,6 +97,9 @@ class SessionTokens:
 class AuthProvider(Protocol):
     """장애는 SupabaseUnavailable(503), 설정 오류는 SupabaseConfigError(500)로 낸다(backend_errors.py)."""
 
+    # revoke_session이 리프레시 토큰으로 끊는지. True면 액세스 토큰이 만료됐어도 갱신하지 않고 바로 끊는다.
+    revokes_by_refresh_token: bool
+
     def sign_in_with_password(self, email: str, password: str, forwarded_for: str | None = None) -> AuthSession | None:
         """맞으면 새 세션, 계정 없음·비밀번호 틀림이면 None이다. 둘을 구분하지 않는다."""
 
@@ -154,6 +157,8 @@ def _is_user_rejection(response: httpx.Response, operation: str, extra: frozense
 
 class SupabaseAuthProvider:
     """Supabase Auth(/auth/v1). 요청과 공통 오류 처리는 SupabaseClient의 것을 쓴다(secret key, D-007)."""
+
+    revokes_by_refresh_token = False
 
     def __init__(self, request: Callable[..., httpx.Response], headers: Callable[..., dict[str, str]]):
         self._request = request

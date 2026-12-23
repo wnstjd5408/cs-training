@@ -17,7 +17,6 @@ from app.auth_provider import (
     AccountInputRejected, AuthCreationUncertain, AuthProvider, AuthRateLimited, AuthSession, EmailExists, SessionTokens,
     cleanup_id_of,
 )
-from app.cognito_auth import CognitoAuthProvider
 from app.config import SESSION_COOKIE
 from app.errors import FIELD_MESSAGES, ApiError, request_id_of
 from app.net import client_ip, ip_bucket
@@ -128,10 +127,10 @@ def _end_browser_session(request: Request, auth: AuthProvider) -> None:
     """이 요청의 세션 쿠키가 가리키는 Auth 세션을 끊는다. Auth 오류는 그대로 올린다.
 
     액세스 토큰이 만료됐으면 리프레시 쿠키로 갱신해서 얻은 토큰으로 끊는다. 리프레시 토큰이 Auth에
-    살아 남지 않게 한다. Cognito는 리프레시 토큰으로 바로 끊는다. 먼저 갱신하면 쿠키에 있던 옛 토큰이 회전 유예
-    시간(60초) 동안 살아 있어, 복사해 둔 쿠키로 로그아웃한 세션을 이어 갈 수 있다.
+    살아 남지 않게 한다. 리프레시 토큰으로 끊는 공급자(Cognito)는 갱신하지 않고 바로 끊는다. 먼저 갱신하면 쿠키에
+    있던 옛 토큰이 회전 유예 시간(60초) 동안 살아 있어, 복사해 둔 쿠키로 로그아웃한 세션을 이어 갈 수 있다.
     """
-    if isinstance(auth, CognitoAuthProvider):
+    if auth.revokes_by_refresh_token:
         auth.revoke_session(SessionTokens(
             access_token=request.cookies.get(SESSION_COOKIE), refresh_token=refresh_token_to_revoke(request)
         ))

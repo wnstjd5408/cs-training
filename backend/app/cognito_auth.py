@@ -187,6 +187,8 @@ def _make_client(region: str, credentials: Mapping[str, str | None] | None) -> A
 class CognitoAuthProvider:
     """AuthProvider의 Cognito 구현. 사용자 IP(forwarded_for)는 넘기지 않는다. IP별 제한은 앱이 한다(rate_limit.py)."""
 
+    revokes_by_refresh_token = True
+
     def __init__(
         self,
         settings: CognitoSettings,

@@ -186,7 +186,9 @@ def test_provider_exposes_only_the_interface():
     def public(cls):
         return {name for name in vars(cls) if not name.startswith("_")}
 
-    assert public(CognitoAuthProvider) == public(AuthProvider)
+    # 값이 없는 속성 선언은 vars에 나오지 않아 따로 더한다.
+    assert public(CognitoAuthProvider) == public(AuthProvider) | {"revokes_by_refresh_token"}
+    assert CognitoAuthProvider.revokes_by_refresh_token is True
 
 
 def test_sign_in_uses_the_admin_flow_and_takes_the_user_id_from_sub(aws, provider):

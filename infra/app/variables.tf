@@ -204,7 +204,7 @@ variable "app_settings" {
     condition = alltrue([
       for env, settings in var.app_settings : contains(["", "supabase"], lookup(settings, "AUTH_PROVIDER", ""))
     ])
-    error_message = "AUTH_PROVIDER는 지금 supabase만 쓴다(비워도 된다. 앞뒤 공백·대문자 없이). cognito는 앱의 Cognito 구현과 Aurora 전환 뒤에 허용한다."
+    error_message = "AUTH_PROVIDER는 지금 supabase만 쓴다(앞뒤 공백·대문자 없이). 비우면 이 검사는 통과하지만 앱이 stg·prd에서 시작하지 않으므로 반드시 넣는다. cognito는 Aurora 전환 뒤에 허용한다."
   }
 
   # 앱은 stg·prd에서 아래 값이 없으면 시작하지 않는다(backend/app/config.py REQUIRED_WHEN_DEPLOYED).
