@@ -55,13 +55,14 @@
    gh variable list --env app-deploy-stg --repo wnstjd5408/cs-training
    ```
 3. 저장소 **Settings → Secrets and variables → Actions → Variables**에서 저장소 변수 `APP_DEPLOY_STG_ENABLED`를 `true`로 만든다. 이때부터 `staging` 병합마다 배포가 돈다.
-4. 첫 배포는 다음 `staging` 병합 때 돈다. Actions의 `Product tests` 실행에서 `App deploy (stg) / Deploy stg` 작업을 본다.
+4. 첫 배포는 다음 `staging` 병합 때 돈다. Actions의 `Product tests` 실행에서 `App deploy (stg) / Deploy stg` 작업을 본다. 기다리지 않으려면 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌려도 된다(그 커밋이 아직 `staging`의 최신일 때). 이때 Vercel `Staging CD`도 같은 커밋으로 다시 돈다.
 5. 끝나면 `https://<APP_HOST>/health`가 `{"status":"ok"}`를 내고, 화면 주소는 사용자 이름 `cs`와 `SITE_PASSWORD`를 묻는다.
 
 **첫 배포가 실패하면**
 
-- 등록 단계에서 `AccessDenied ... RegisterTaskDefinition`이 나오면 배포 역할의 등록 권한 범위 문제다. infra/README "첫 배포 전에 남은 일"의 대체 방법을 따른다.
+- 등록 단계에서 `AccessDenied ... RegisterTaskDefinition`이 나오면 배포 역할의 등록 권한 문제다. 첫 stg 배포는 지금 권한(자기 패밀리로 좁힘)으로 등록이 됐다. 역할 정책을 바꾼 뒤라면 `infra/app/`의 배포 역할 정책을 본다.
 - 서비스가 안정되지 않으면(`did not become stable`, `circuit breaker`) 로그의 ECS 이벤트 요약을 본다. 시크릿 키가 빠졌거나 형식이 틀리면 태스크가 시작하지 않는다(infra/README 5단계). 자세한 컨테이너 로그는 CloudWatch 로그 그룹 `/ecs/<owner>-cs-app-stg`에서 본다.
+- 배포는 성공했는데 화면의 노트 목록이 500이면, 앱 시크릿의 `SUPABASE_SECRET_KEY`가 secret key(`sb_secret_`)인지 본다. 공개 키(`sb_publishable_`)가 들어가면 태스크는 시작하지만 DB 함수 호출이 거부된다(MEG-348). 값을 고친 뒤 태스크를 새로 띄운다(infra/README 5단계).
 - 첫 배포 전에는 되돌릴 버전이 없다. 설정을 고쳤으면 다시 실행(`Re-run failed jobs`)한다. 다시 실행은 그 커밋이 아직 브랜치의 최신일 때만 배포한다. 코드를 고쳤으면 새 커밋을 병합한다.
 
 ## 되돌리기
