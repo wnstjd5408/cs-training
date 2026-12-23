@@ -120,24 +120,29 @@ def _quote_path(path: str) -> str:
 
 
 def list_objects(fetch: Fetch, bucket: str, prefix: str = "") -> list[str]:
-    """버킷의 모든 파일 경로. Storage 목록 API는 폴더를 한 단계씩만 보여 줘서 폴더마다 다시 부른다.
+    """버킷의 모든 파일 경로."""
+    return [path for path, _ in list_entries(fetch, bucket, prefix)]
+
+
+def list_entries(fetch: Fetch, bucket: str, prefix: str = "") -> list[tuple[str, dict]]:
+    """버킷의 모든 파일 경로와 목록 항목(metadata.mimetype 등). Storage 목록 API는 폴더를 한 단계씩만 보여 줘서 폴더마다 다시 부른다.
 
     폴더 항목은 id가 null이다(Supabase Storage API 동작). 서버 상한이 PAGE_SIZE보다 작아도 빠지지 않게
     빈 쪽이 올 때까지 받는다.
     """
-    paths: list[str] = []
+    entries: list[tuple[str, dict]] = []
     offset = 0
     while True:
         body = {"prefix": prefix, "limit": PAGE_SIZE, "offset": offset, "sortBy": {"column": "name", "order": "asc"}}
         items = json.loads(fetch("POST", f"/storage/v1/object/list/{urllib.parse.quote(bucket, safe='')}", body))
         if not items:
-            return paths
+            return entries
         for item in items:
             name = f"{prefix}{item['name']}"
             if item.get("id") is None:
-                paths.extend(list_objects(fetch, bucket, f"{name}/"))
+                entries.extend(list_entries(fetch, bucket, f"{name}/"))
             elif item["name"] != PLACEHOLDER_NAME:
-                paths.append(name)
+                entries.append((name, item))
         offset += len(items)
         if offset > MAX_ITEMS:
             raise BackupError("Storage 목록이 끝나지 않는다")

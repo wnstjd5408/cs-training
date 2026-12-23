@@ -20,6 +20,9 @@ mock_provider "aws" {
   mock_data "aws_route_table" {
     defaults = { routes = [] }
   }
+  mock_data "aws_security_group" {
+    defaults = { id = "sg-0000000000000c1u5" }
+  }
   mock_resource "aws_acm_certificate" {
     defaults = {
       arn = "arn:aws:acm:ap-northeast-2:000000000000:certificate/mock"
@@ -117,7 +120,7 @@ run "network_boundaries" {
       aws_vpc_security_group_egress_rule.app_https.from_port == 443 &&
       aws_vpc_security_group_egress_rule.app_https.to_port == 443
     )
-    error_message = "App tasks may only open TCP 443 connections."
+    error_message = "App tasks may only open TCP 443 connections to the internet (5432 to the cluster is checked in aurora_port_boundaries)."
   }
 
   assert {
@@ -162,6 +165,109 @@ run "network_boundaries" {
   assert {
     condition     = toset(aws_lb.main.subnets) == toset(aws_subnet.alb[*].id) && toset(aws_lb.main.security_groups) == toset([aws_security_group.alb.id]) && !aws_lb.main.internal
     error_message = "The public ALB lives in the ALB subnets with only the ALB security group."
+  }
+}
+
+# MEG-358 AC-2: PostgreSQL (5432) on the Aurora cluster is reachable only from the app task and one-off DB job
+# security groups, never from the internet or any CIDR. infra/nrag-aurora declares no rule on that group
+# (its own test checks that), so the rules below are all the 5432 rules Terraform manages.
+run "aurora_port_boundaries" {
+  command = apply
+
+  assert {
+    condition = (
+      aws_security_group.app.id != aws_security_group.db_job.id &&
+      aws_security_group.app.id != data.aws_security_group.nrag_cluster.id &&
+      aws_security_group.db_job.id != data.aws_security_group.nrag_cluster.id
+    )
+    error_message = "Test setup: mocked security group ids must differ."
+  }
+
+  assert {
+    condition = {
+      for r in [aws_vpc_security_group_ingress_rule.cluster_from_app, aws_vpc_security_group_ingress_rule.cluster_from_db_job] :
+      r.referenced_security_group_id => "${r.security_group_id}|${r.ip_protocol}|${r.from_port}|${r.to_port}"
+      } == {
+      (aws_security_group.app.id)    = "${data.aws_security_group.nrag_cluster.id}|tcp|5432|5432"
+      (aws_security_group.db_job.id) = "${data.aws_security_group.nrag_cluster.id}|tcp|5432|5432"
+    }
+    error_message = "The cluster accepts TCP 5432 only, from the app and DB job security groups."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in [aws_vpc_security_group_ingress_rule.cluster_from_app, aws_vpc_security_group_ingress_rule.cluster_from_db_job] :
+      r.cidr_ipv4 == null && r.cidr_ipv6 == null && r.prefix_list_id == null
+    ])
+    error_message = "5432 must never be opened to a CIDR (including 0.0.0.0/0), an IPv6 range or a prefix list."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in [aws_vpc_security_group_egress_rule.app_to_cluster, aws_vpc_security_group_egress_rule.db_job_to_cluster] :
+      r.referenced_security_group_id == data.aws_security_group.nrag_cluster.id && r.ip_protocol == "tcp" &&
+      r.from_port == 5432 && r.to_port == 5432 && r.cidr_ipv4 == null && r.cidr_ipv6 == null && r.prefix_list_id == null
+    ])
+    error_message = "Outbound 5432 goes only to the cluster security group."
+  }
+
+  assert {
+    condition = (
+      aws_vpc_security_group_egress_rule.app_to_cluster.security_group_id == aws_security_group.app.id &&
+      aws_vpc_security_group_egress_rule.db_job_to_cluster.security_group_id == aws_security_group.db_job.id
+    )
+    error_message = "Each outbound 5432 rule belongs to its own task security group."
+  }
+
+  # A rule added later under another resource name, in any file, would not be covered by the asserts above.
+  # So count the source of EVERY .tf file in this folder (comment lines excluded). A rule that reaches the cluster
+  # group through a local or opens 5432 to a CIDR has to add a rule resource, a reference to the cluster group or a
+  # port number, and each of those changes one of these counts.
+  assert {
+    condition = (
+      # Rule resources of any kind: 5 inbound, 4 outbound, no legacy rule resource and no inline rule block.
+      length(regexall("(?m)^[^#\\n]*\"aws_vpc_security_group_ingress_rule\"", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 5 &&
+      length(regexall("(?m)^[^#\\n]*\"aws_vpc_security_group_egress_rule\"", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 4 &&
+      length(regexall("(?m)^[^#\\n]*aws_security_group_rule|^\\s*(ingress|egress)\\s*[{=]", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 0
+    )
+    error_message = "Security group rule count changed in infra/app: expected 5 inbound and 4 outbound rule resources and no inline or legacy rules."
+  }
+
+  assert {
+    condition = (
+      # The cluster group is named 5 times: its data source and the four rules (two on it, two pointing at it).
+      length(regexall("(?m)^[^#\\n]*nrag_cluster", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 5 &&
+      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*data\\.aws_security_group\\.nrag_cluster\\.id\\s*$", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 2 &&
+      length(regexall("(?m)^\\s*referenced_security_group_id\\s*=\\s*data\\.aws_security_group\\.nrag_cluster\\.id\\s*$", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 2 &&
+      # The port is written once (the local) and used 8 times (from and to of the four rules).
+      length(regexall("(?m)^[^#\\n]*5432", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 1 &&
+      length(regexall("(?m)^[^#\\n]*db_port", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 9
+    )
+    error_message = "Only the four rules in network.tf may reference the cluster security group or port 5432; no file may reach them another way."
+  }
+
+  # The DB job group has no inbound rule, and the app group still accepts only nginx from the ALB.
+  assert {
+    condition = (
+      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*aws_security_group\\.db_job\\.id\\s*$", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 1 &&
+      length(regexall("(?m)^\\s*security_group_id\\s*=\\s*aws_security_group\\.app\\.id\\s*$", join("\n", [for f in fileset(path.module, "*.tf") : file("${path.module}/${f}")]))) == 3
+    )
+    error_message = "Rule count changed: DB job group has one outbound rule only; app group has ALB inbound, HTTPS out and 5432 to the cluster."
+  }
+
+  assert {
+    condition     = aws_security_group.db_job.name == "test-owner-cs-app-db-job" && aws_security_group.db_job.vpc_id == data.aws_vpc.main.id
+    error_message = "The DB job security group lives in the Aurora VPC with the owner prefix."
+  }
+
+  # A changed name or description replaces the group (AC-1). Replacing the app group would hit the running ECS service.
+  assert {
+    condition = { for g in [aws_security_group.alb, aws_security_group.app, aws_security_group.db_job] : g.name => g.description } == {
+      "test-owner-cs-app-alb"    = "Public ALB - HTTP/HTTPS from the internet, nginx port to app tasks only (MEG-345)"
+      "test-owner-cs-app-app"    = "App tasks - nginx port from the ALB only, HTTPS out (MEG-345)"
+      "test-owner-cs-app-db-job" = "One-off DB job tasks - no inbound (MEG-358)"
+    }
+    error_message = "Security group names and descriptions must not change: either one forces a replacement."
   }
 }
 
@@ -595,8 +701,42 @@ run "image_storage_reaches_the_backend" {
   }
 }
 
-# The app supports s3, but the bucket and the task role permission do not exist until MEG-349.
-run "reject_s3_image_storage_until_meg_349" {
+# MEG-359: stg accepts s3 once infra/app-images (MEG-349) is applied. The bucket names must follow that folder's rule.
+run "s3_image_storage_reaches_the_backend" {
+  command = apply
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-note-images-stg"
+        GLOSSARY_IMAGE_BUCKET  = "test-owner-cs-learning-glossary-images-stg"
+        IMAGE_STORAGE          = "s3"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for want in [
+        { name = "IMAGE_STORAGE", value = "s3" },
+        { name = "NOTE_IMAGE_BUCKET", value = "test-owner-cs-learning-note-images-stg" },
+        { name = "GLOSSARY_IMAGE_BUCKET", value = "test-owner-cs-learning-glossary-images-stg" },
+        ] : contains([
+          for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.environment if c.name == "backend"
+      ][0], want)
+    ])
+    error_message = "The backend must receive IMAGE_STORAGE = s3 and both S3 bucket names from app_settings."
+  }
+}
+
+# In the next four runs the only thing wrong is the pairing of IMAGE_STORAGE and the bucket names.
+# s3 with a Supabase bucket name left behind: the app would start and every image would break.
+run "reject_s3_with_supabase_note_bucket" {
   command = plan
 
   variables {
@@ -604,7 +744,128 @@ run "reject_s3_image_storage_until_meg_349" {
       stg = {
         SUPABASE_URL           = "https://stg.example.supabase.co"
         NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "test-owner-cs-learning-glossary-images-stg"
+        IMAGE_STORAGE          = "s3"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_s3_with_supabase_glossary_bucket" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-note-images-stg"
         GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "s3"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# Swapped buckets: the task role may read only notes/ in the note bucket and terms/ in the glossary bucket.
+run "reject_s3_with_swapped_buckets" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-glossary-images-stg"
+        GLOSSARY_IMAGE_BUCKET  = "test-owner-cs-learning-note-images-stg"
+        IMAGE_STORAGE          = "s3"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# Rolling back: IMAGE_STORAGE went back to supabase but a bucket name still points at S3.
+run "reject_supabase_with_s3_bucket" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "test-owner-cs-learning-glossary-images-stg"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_supabase_with_s3_note_bucket" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-note-images-stg"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# prd has no image buckets yet. The names follow the rule, so only the environment is wrong.
+# No run here checks the <env> part of the bucket name rule: while prd rejects s3, a rule pinned to "stg" passes too.
+# When prd is allowed, add a run where prd uses s3 with the stg bucket names and expect it to fail.
+run "reject_s3_image_storage_in_prd" {
+  command = plan
+
+  variables {
+    environments = ["stg", "prd"]
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+      prd = {
+        SUPABASE_URL           = "https://prd.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-note-images-prd"
+        GLOSSARY_IMAGE_BUCKET  = "test-owner-cs-learning-glossary-images-prd"
         IMAGE_STORAGE          = "s3"
         AI_DAILY_BUDGET_USD    = "1"
         AI_MONTHLY_BUDGET_USD  = "10"
@@ -631,6 +892,113 @@ run "reject_unknown_image_storage" {
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
         IMAGE_STORAGE          = "S3"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# MEG-354: the four auth settings are optional. Every other run in this file leaves them out and still passes.
+run "auth_settings_reach_the_backend" {
+  command = apply
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
+        COGNITO_REGION         = "ap-northeast-2"
+        COGNITO_USER_POOL_ID   = "mock-pool-id"
+        COGNITO_CLIENT_ID      = "mock-client-id"
+      }
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for pair in [
+        { name = "AUTH_PROVIDER", value = "supabase" },
+        { name = "COGNITO_REGION", value = "ap-northeast-2" },
+        { name = "COGNITO_USER_POOL_ID", value = "mock-pool-id" },
+        { name = "COGNITO_CLIENT_ID", value = "mock-client-id" },
+      ] : contains([for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.environment if c.name == "backend"][0], pair)
+    ])
+    error_message = "The backend must receive the auth settings from app_settings."
+  }
+}
+
+# The app has no Cognito code yet and the DB is still Supabase. Every required value is set, so only AUTH_PROVIDER is wrong.
+run "reject_cognito_auth_provider_until_cutover" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "cognito"
+        COGNITO_REGION         = "ap-northeast-2"
+        COGNITO_USER_POOL_ID   = "mock-pool-id"
+        COGNITO_CLIENT_ID      = "mock-client-id"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_unknown_auth_provider" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "Supabase"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# The value reaches the container as written, so a padded value must not pass the check.
+run "reject_padded_auth_provider" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = " supabase"
       }
     }
   }
