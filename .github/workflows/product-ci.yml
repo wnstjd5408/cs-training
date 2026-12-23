@@ -142,6 +142,18 @@ jobs:
         run: uv run --no-sync pytest tests/integration --junitxml=sql-results.xml -q
       - name: Require executed SQL tests without skips
         run: uv run --no-sync python scripts/check_test_report.py sql-results.xml
+      # The run above applies supabase/migrations/ and compares it with db/migrations/ (test_aurora_*).
+      # This run repeats the existing SQL tests on db/migrations/ (MEG-355, db/README.md).
+      - name: Existing SQL tests on the Aurora schema
+        env:
+          SQL_TEST_SCHEMA: aurora
+        run: >-
+          uv run --no-sync pytest tests/integration
+          --ignore=tests/integration/test_aurora_schema_sql.py
+          --ignore=tests/integration/test_aurora_roles_sql.py
+          --junitxml=sql-aurora-results.xml -q
+      - name: Require executed Aurora schema tests without skips
+        run: uv run --no-sync python scripts/check_test_report.py sql-aurora-results.xml
       - name: Remove disposable PostgreSQL
         if: always()
         run: |
