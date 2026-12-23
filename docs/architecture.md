@@ -50,7 +50,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 1. 브라우저(React)는 FastAPI(`/api`)만 부른다. 브라우저에는 Supabase 키도 AI 키도 두지 않는다. (결정)
 2. FastAPI는 Supabase DB에 secret key(`service_role`)로 접근한다. 여러 문장을 한 트랜잭션으로 묶어야 하는 원자 작업(한도 예약, 퀴즈 선점, 노트·사전 무효화, 삭제 작업 기록)은 SQL 함수로 만들고 `service_role`에만 EXECUTE를 준다. 나머지 읽기·쓰기는 REST로 한다. (결정)
 3. AI는 FastAPI가 Amazon Bedrock(Converse API)으로 부른다. 인증은 `AI_AUTH_MODE`로 `oidc`(기본)와 `api_key`(대체)를 고른다. AI 자격증명도 FastAPI에만 있다. (결정, D-056) AWS(ECS)에서 실행할 때는 `task_role`을 쓴다(결정, D-082)
-4. 노트 이미지는 비공개 버킷에 두고 FastAPI가 읽기 권한을 확인한 뒤 서명 URL을 내준다. (결정) 사전 이미지 버킷은 공개 읽기이고, 사전 읽기(E06)가 공개 주소를 내준다. (결정, Q7, 2026-11-02) 앱이 도는 동안 두 버킷에 쓰는 것은 FastAPI뿐이다. 예외는 5번의 가져오기 스크립트로, 노트와 노트 이미지를 한 번 기록한다.
+4. 노트 이미지는 비공개 버킷에 두고 FastAPI가 읽기 권한을 확인한 뒤 서명 URL을 내준다. (결정) 사전 이미지 버킷은 공개 읽기이고, 사전 읽기(E06)가 공개 주소를 내준다. (결정, Q7, 2026-11-02) 저장소는 `IMAGE_STORAGE`로 Supabase Storage(기본)와 S3 중에서 고른다. S3에서는 두 버킷이 모두 비공개이고, 사전 이미지도 5분 서명 URL로 내준다. 서명은 태스크 역할로 FastAPI 안에서 한다. (결정, 2026-12-16, MEG-336·MEG-350. 아직 S3를 켠 환경은 없다) 앱이 도는 동안 두 버킷에 쓰는 것은 FastAPI뿐이다. 예외는 5번의 가져오기 스크립트로, 노트와 노트 이미지를 한 번 기록한다.
 5. Notion은 처음 한 번만 쓴다. 운영자가 로컬에서 가져오기 스크립트를 실행하고, 그 뒤로는 앱이 노트의 원본이다. 실시간 동기화는 하지 않는다. 가져오기가 끝나면 Notion 통합 공유를 해제하고 가져오기 전용 키를 폐기한다. (결정) 스크립트는 DB에 노트를, 노트 이미지 버킷에 이미지를 쓴다. 이때 쓰는 Supabase 자격증명은 가져오기 전용 secret key다. 운영자 로컬 환경변수에만 두고, 가져오기가 끝나면 폐기하며, 복구 모드로 다시 실행할 때 새로 발급한다. 별도 키를 발급할 수 있는지는 가져오기 구현 때 확인한다. (결정, D-070)
 
 **신뢰 경계**
@@ -129,7 +129,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 - 노트 읽기(E05)는 사전 용어 전체를 `id` 기준 키셋 페이지네이션(쪽당 1,000개 = PostgREST `max_rows`, 최대 50쪽)으로 읽어 1,000개를 넘는 사전에서도 뒤쪽 용어가 빠지지 않는다. 쪽당 크기는 서버 최대 행 이하로 두면 안 되므로 `supabase/config.toml`의 `max_rows`를 1,000보다 줄이면 안 된다. 읽기 횟수는 용어 수에 따라 늘어나므로(1,000개마다 1회, 꽉 찬 마지막 쪽 뒤에 끝 확인 1회) 규모가 크게 늘면 캐시를 따로 검토한다. 50쪽(5만 개)을 꽉 채우고도 사전 용어가 더 남아 있으면 일부만 주지 않고 오류 로그와 함께 500으로 낸다(정확히 5만 개에서 끝나면 정상). (MEG-141)
 - 처음 가져온 뒤에는 앱의 노트가 원본이다. 가져오기를 다시 실행해도 이미 있는 노트는 덮어쓰지 않고 건너뛴다. 빠진 이미지만 채우므로 중간에 실패해도 다시 실행하면 이어서 끝난다.
 - 가져오기 스크립트의 이미지 보안(제안): Notion 파일 호스트 허용 목록과 https만 받고, 사설·루프백 주소와 리다이렉트는 거부한다(SSRF 차단). 내려받은 파일은 PNG·WebP로 다시 인코딩하고 SVG와 알 수 없는 형식은 거부한다. 파일 크기와 화소 수에 상한을 둔다.
-- 노트·사전 이미지를 지우면 같은 트랜잭션에서 `storage_delete_jobs`에 삭제 작업을 넣고, Storage 객체 삭제는 그 뒤에 시도한다. 실패한 작업은 다음 운영자 삭제 요청 때 다시 시도한다. (제안)
+- 노트·사전 이미지를 지우면 같은 트랜잭션에서 `storage_delete_jobs`에 삭제 작업을 넣고, Storage 객체 삭제는 그 뒤에 시도한다. 실패한 노트 이미지 작업은 다음 노트 삭제 요청 때 다시 시도한다. 사전 이미지 작업은 `pending`으로 남고 자동으로 다시 시도하지 않는다. S3가 일부만 지우면 지운 작업과 지우지 못한 작업을 나눠 기록한다(MEG-350). (제안)
 - 서명 URL은 노트를 읽을 때마다 새로 짧은 유효 시간으로 발급한다. 노트를 비공개로 바꾼 뒤에도 이미 발급된 URL은 유효 시간 동안 열릴 수 있다. 이 한계는 받아들이는 위험으로 기록했다. (제안)
 - 예시·시드에는 합성 데이터만 쓴다. 실제 노트 본문은 저장소에 넣지 않는다(PRD AC-10).
 
@@ -226,6 +226,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 | 의존성 | 용도 | 연결 방식 | 환경변수 |
 |---|---|---|---|
 | Supabase | DB(Postgres)와 이미지 버킷 | FastAPI가 secret key로 REST와 SQL 함수를 부른다(2절 2번) | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` |
+| Amazon S3 | 이미지 버킷. `IMAGE_STORAGE=s3`일 때만 쓴다(켠 환경 없음) | FastAPI가 태스크 역할의 자격증명으로 서명 URL을 만들고 올리기·지우기를 부른다. 서울 리전만 쓴다 | `IMAGE_STORAGE`, `NOTE_IMAGE_BUCKET`, `GLOSSARY_IMAGE_BUCKET` |
 | Amazon Bedrock | AI 설명·퀴즈·꼬리 질문(Converse API) | `oidc`(기본)는 요청의 Vercel OIDC 토큰을 STS 임시 자격증명으로 바꿔 서명한다. `api_key`(대체)는 장기 API 키를 Bearer로 보낸다. `task_role`(ECS 예정)은 태스크 역할의 자격증명으로 서명한다. 절차는 [ai-credentials.md](ai-credentials.md) | `AI_AUTH_MODE`, `AWS_ROLE_ARN`, `AWS_BEARER_TOKEN_BEDROCK`, `BEDROCK_REGION`, `BEDROCK_MODEL_ID` |
 | Notion | 노트 처음 한 번 가져오기. 앱이 도는 동안은 부르지 않는다(2절 5번) | 운영자 로컬의 가져오기 스크립트가 읽기 전용 통합 토큰으로 허용한 데이터베이스만 읽는다. 스크립트는 아직 없다(MEG-85) | `NOTION_TOKEN`, `NOTION_DATABASE_ID` |
 | Vercel | React 화면과 FastAPI 함수 호스팅, OIDC 토큰 발급, 환경변수 보관 | 배포 대상(7절). OIDC 토큰은 요청에 실려 오며 환경변수가 아니다 | 없음 |
@@ -238,6 +239,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 | `SUPABASE_SECRET_KEY` | 백엔드 전용 secret key. RLS를 우회하므로 프런트엔드·로그·URL에 넣지 않는다 | 필수. 용도별로 키를 따로 만든다 | 백엔드(로컬·Vercel) |
 | `NOTE_IMAGE_BUCKET` | 노트 이미지 비공개 버킷 이름. 노트 읽기(E05)가 이 버킷의 서명 URL을 발급한다 | 이미지가 있는 노트를 읽을 때만 필요하다. 비어 있거나 영문·숫자·`.`·`_`·`-` 밖의 글자가 있으면 그 요청이 500이다. 이름이 틀려도 Storage가 오류를 주지 않아 이미지만 빠지고 `stage=storage ... unsigned_images` ERROR 로그가 남는다(MEG-73) | 백엔드(로컬·Vercel) |
 | `GLOSSARY_IMAGE_BUCKET` | 사전 이미지 공개 읽기 버킷 이름. 사전 읽기(E06)가 이 버킷의 공개 주소를 만든다(발급 요청 없음) | 이미지가 있는 용어를 읽을 때만 필요하다. 비어 있거나 영문·숫자·`.`·`_`·`-` 밖의 글자가 있으면 그 요청이 500이다. 버킷이 공개가 아니거나 이름이 틀리면 주소만 열리지 않는다(MEG-75) | 백엔드(로컬·Vercel) |
+| `IMAGE_STORAGE` | 이미지 저장소 `supabase`·`s3`(MEG-350). 바꿀 때는 위 두 버킷 이름도 그 저장소의 버킷으로 함께 바꾼다 | 로컬·Vercel은 비우면 `supabase`. `APP_ENV`가 `stg`·`prd`면 필수이고, 비우면 앱이 시작하지 않는다. 다른 값이면 어느 환경에서든 시작하지 않는다. ECS의 `s3`는 MEG-349(버킷·권한) 적용 전까지 Terraform이 막는다. `s3`는 ECS 태스크 역할의 자격증명을 쓰고, 자격증명을 얻지 못하면 이미지가 있는 요청이 503이다. S3는 파일이 없거나 버킷 이름이 틀려도 서명 URL을 내주므로 `unsigned_images` 로그가 남지 않고 이미지를 열 때 실패한다. S3 오류는 `stage=storage s3 ...` 로그에 오류 코드만 남긴다 | 백엔드(ECS 필수, 로컬·Vercel 선택) |
 | `NOTION_TOKEN` | 가져오기 전용 읽기 통합 토큰 | 가져오기 때만. 끝나면 폐기한다(2절 5번) | 운영자 로컬 |
 | `NOTION_DATABASE_ID` | 가져올 노트 데이터베이스 | 가져오기 때만 | 운영자 로컬 |
 | `AI_AUTH_MODE` | Bedrock 인증 방식 `oidc`·`api_key`·`task_role` | 비우면 `oidc`. 다른 값은 오류. `APP_ENV`가 `stg`·`prd`면 `oidc`로는 시작하지 않는다(MEG-340) | 백엔드(로컬·Vercel·ECS 예정) |
@@ -247,7 +249,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 | `BEDROCK_MODEL_ID` | 호출할 모델 ID. 응답에 내보내지 않는다(5절) | 비우면 `global.openai.gpt-6-luna` | 백엔드(선택) |
 | `AI_DAILY_BUDGET_USD`·`AI_MONTHLY_BUDGET_USD` | AI 하루 전체·월 예산(USD). 한 사용자의 하루 몫은 하루 예산의 50%다 | AI를 부르는 요청에서 필수. 양의 숫자가 아니면 예약 전에 500이고 AI를 부르지 않는다. 금액은 공개 저장소에 쓰지 않는다(2026-11-02 결정, MEG-86) | 백엔드(Vercel·AI를 시험하는 로컬) |
 | `AI_INPUT_USD_PER_MTOK`·`AI_OUTPUT_USD_PER_MTOK` | 모델의 입력·출력 100만 토큰당 단가(USD). 예약액과 정산액 계산에 쓴다. 정산할 때 프롬프트 캐시 토큰도 입력에 넣어 센다. 캐시 읽기는 입력 단가, 캐시 쓰기는 입력 단가의 1.25배다. 예약액은 그대로 입력 추정 × 입력 단가다(MEG-275 4-A) | 위와 같다. 모델을 바꾸면 같이 바꾼다 | 백엔드(Vercel·AI를 시험하는 로컬) |
-| `APP_ENV` | Vercel 밖에서 앱이 도는 환경. `local`·`stg`·`prd`(MEG-338). `stg`·`prd`는 `ALLOWED_ORIGINS`(https만), Supabase 주소·키, 이미지 버킷 두 개, AI 예산·단가(양수), AI 인증 설정이 모두 있어야 시작한다 | 변수가 없으면 `local`이다. 다른 변수와 달리 **빈 값도 오류**이고, 모르는 값이면 앱이 시작하지 않는다. 운영 이미지(`backend/Dockerfile` prod 단계)는 빈 값을 넣어 두므로 실행할 때 반드시 정한다. `VERCEL`·`VERCEL_ENV`와 함께 있으면 `local`만 되고, 그 밖의 값은 시작을 막는다. 그래서 Vercel에는 넣지 않고, ECS에는 Vercel 변수를 옮기지 않는다 | 백엔드(로컬·ECS 예정) |
+| `APP_ENV` | Vercel 밖에서 앱이 도는 환경. `local`·`stg`·`prd`(MEG-338). `stg`·`prd`는 `ALLOWED_ORIGINS`(https만), Supabase 주소·키, 이미지 버킷 두 개, 이미지 저장소(`IMAGE_STORAGE`), AI 예산·단가(양수), AI 인증 설정이 모두 있어야 시작한다 | 변수가 없으면 `local`이다. 다른 변수와 달리 **빈 값도 오류**이고, 모르는 값이면 앱이 시작하지 않는다. 운영 이미지(`backend/Dockerfile` prod 단계)는 빈 값을 넣어 두므로 실행할 때 반드시 정한다. `VERCEL`·`VERCEL_ENV`와 함께 있으면 `local`만 되고, 그 밖의 값은 시작을 막는다. 그래서 Vercel에는 넣지 않고, ECS에는 Vercel 변수를 옮기지 않는다 | 백엔드(로컬·ECS 예정) |
 | `ALLOWED_ORIGINS` | 상태를 바꾸는 요청(POST·PUT·PATCH·DELETE)의 `Origin`으로 받을 출처 목록(쉼표로 구분, `scheme://host[:port]`만). CORS 허용 출처도 같은 값이다 | 비우면 `http://localhost:5173`. `*`·경로가 든 값은 시작할 때 거부한다. Vercel 운영(`VERCEL_ENV=production`)과 `APP_ENV`가 `stg`·`prd`인 곳에서 비우면 앱이 시작하지 않는다 | 백엔드(로컬·Vercel) |
 | `CS_AGENT_DISABLED` | CS Agent "AI에게 질문"의 노출 중단 플래그(spec Q11, MEG-236). 켜면 E27(새 대화)과 E29(질문)가 503 `service_unavailable`이다. E28·E30·E32 읽기와 E31 중단은 그대로 동작한다 | 비우거나 `0`·`false`·`no`·`off`(대소문자·앞뒤 공백 무시)면 꺼짐. 그 밖의 값은 모두 켜짐(잘못 쓴 값도 막는 쪽). 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-노출-중단-meg-236) | 백엔드(Vercel, 끌 때만) |
 | `CS_AGENT_WIKI_ENABLED` | CS Agent 위키 플래그(MEG-252). 켜면 E27 `origin: wiki`를 받고, 위키에서 연 대화를 열고, E29 근거 검색을 노트 임시 검색에서 위키(사전 항목) 검색으로 바꾼다. 꺼져 있으면 지금 동작(E27 `origin: wiki` 422, 노트 검색)이다. 켜는 것은 MEG-253에서 사람이 정한다 | `1`·`true`·`yes`·`on`(대소문자·앞뒤 공백 무시)일 때만 켜짐. 비우거나 그 밖의 값은 꺼짐(잘못 쓴 값이 위키 경로를 열지 않는 쪽). 켜기 전에 T4a 마이그레이션(MEG-249)이 그 환경 DB에 있어야 한다. 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-위키-플래그-meg-252) | 백엔드(Vercel, 켤 때만) |
@@ -261,7 +263,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 - 백업 워크플로(`DB Backup`, 7절)는 앱 환경변수가 아니라 GitHub `db-backup` Environment의 비밀값을 쓴다. `SUPABASE_DB_URL`(세션 풀러 연결 문자열, DB 덤프용), `SUPABASE_URL`·`SUPABASE_SECRET_KEY`(이미지 백업용, 백업 전용 키), `AWS_ROLE_ARN`·`BACKUP_BUCKET`(S3 업로드)이고, 변수는 `GLOSSARY_IMAGE_BUCKET`·`NOTE_IMAGE_BUCKET`이다. 앱이 도는 동안 FastAPI 밖에서 DB를 읽는 예외다(D-072). 설정은 [인프라 가이드](../infra/README.md)의 "DB·이미지 백업" 절을 따른다.
 - 노트 동기화 워크플로(`NRAG Sync`, MEG-306)도 앱 환경변수가 아니라 GitHub `nrag-sync-stg`·`nrag-sync-prd` Environment의 값을 쓴다. 비밀값은 `AWS_ROLE_ARN`(동기화 역할)·`NRAG_CLUSTER_ARN`·`NRAG_SECRET_ARN`(그 환경의 writer 시크릿)이고, 변수는 `NRAG_DATABASE`(`nrag_stg`·`nrag_prd`)·`NRAG_REGION`(`ap-northeast-2`)·`NRAG_NOTES_API_URL`(공개 노트 API를 부를 앱 주소)이다. staging 앱 주소에는 Vercel 배포 보호가 걸려 있어 `nrag-sync-stg`에만 비밀값 `NRAG_NOTES_BYPASS_TOKEN`(Vercel Protection Bypass for Automation 값)을 둔다. 동기화는 이 값을 노트 API 요청의 `x-vercel-protection-bypass` 헤더로만 보낸다. 예약 실행은 저장소 변수 `NRAG_SYNC_SCHEDULE`(`stg`·`prd`·`stg,prd`)에 적힌 환경만 돌고, 비어 있으면 돌지 않는다. 동기화는 FastAPI의 공개 읽기 API(E04·E05)로 공개 노트만 읽으므로 DB를 직접 읽는 예외가 아니다. 서울 Aurora `nrag_chunk`에는 키·해시·벡터만 쓰고 노트 원문은 넣지 않는다. 읽는 코드는 `backend/nrag_sync/`이고 실행·승인 절차는 [동기화 안내](../backend/nrag_sync/README.md)를 따른다.
 - 가져오기 스크립트가 DB·버킷에 쓸 때 쓰는 가져오기 전용 secret key의 변수 이름은 아직 없다. 가져오기 구현(MEG-85)에서 정한다. (미정, D-070)
-- 코드가 환경변수를 읽는 곳은 현재 `backend/app/bedrock.py`(AI 설정), `backend/app/ai_ledger.py`(AI 예산·단가), `backend/app/config.py`(허용 출처), `backend/app/agent.py`(CS Agent 노출 중단), `backend/app/agent_retrieval.py`(CS Agent 위키 플래그·노트 의미 검색 플래그), `backend/app/agent_hybrid_search.py`(노트 의미 검색의 `NRAG_*`), `backend/app/supabase.py`(Supabase 주소·secret key·노트·사전 이미지 버킷), `frontend/src/api/source.ts`(가짜/실제 전환), `frontend/src/agent/availability.ts`(CS Agent 노출 중단의 화면 쪽 값)다. `VITE_API_BASE_URL`은 사용하지 않는다. Notion 변수는 가져오기 구현 때 읽는다.
+- 코드가 환경변수를 읽는 곳은 현재 `backend/app/bedrock.py`(AI 설정), `backend/app/ai_ledger.py`(AI 예산·단가), `backend/app/config.py`(허용 출처·이미지 저장소 선택), `backend/app/agent.py`(CS Agent 노출 중단), `backend/app/agent_retrieval.py`(CS Agent 위키 플래그·노트 의미 검색 플래그), `backend/app/agent_hybrid_search.py`(노트 의미 검색의 `NRAG_*`), `backend/app/supabase.py`(Supabase 주소·secret key·노트·사전 이미지 버킷), `frontend/src/api/source.ts`(가짜/실제 전환), `frontend/src/agent/availability.ts`(CS Agent 노출 중단의 화면 쪽 값)다. `VITE_API_BASE_URL`은 사용하지 않는다. Notion 변수는 가져오기 구현 때 읽는다.
 
 ## 9. 아직 정하지 않은 것
 
