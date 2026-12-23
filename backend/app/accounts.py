@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pydantic_core import PydanticCustomError
 
 from app.auth import (
-    SessionUser, forwarded_ip, get_auth_provider, get_session_user, refresh_cookie_of, require_operator, revoke_quietly,
+    SessionUser, forwarded_ip, get_auth_provider, get_session_user, refresh_cookie_of, refresh_token_to_revoke,
+    require_operator, revoke_quietly,
 )
 from app.auth_provider import (
     AccountInputRejected, AuthCreationUncertain, AuthProvider, AuthRateLimited, AuthSession, EmailExists, SessionTokens,
@@ -121,11 +122,11 @@ def _end_browser_session(request: Request, auth: AuthProvider) -> None:
     살아 남지 않게 한다.
     """
     access_token = request.cookies.get(SESSION_COOKIE)
-    refresh = refresh_cookie_of(request)
     if access_token and auth.revoke_session(
-        SessionTokens(access_token=access_token, refresh_token=refresh.refresh_token if refresh else None)
+        SessionTokens(access_token=access_token, refresh_token=refresh_token_to_revoke(request))
     ):
         return
+    refresh = refresh_cookie_of(request)
     if refresh is None:
         return
     session = auth.refresh_session(refresh.refresh_token, forwarded_ip(request))

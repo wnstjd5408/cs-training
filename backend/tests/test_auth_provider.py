@@ -198,6 +198,57 @@ def test_logout_with_only_a_refresh_cookie_does_not_revoke_before_refreshing(fak
     assert not fake.session_alive(tokens.refresh_token)
 
 
+def test_logout_with_only_an_access_cookie_that_auth_rejects_stops_quietly(fake, caplog):
+    header, tokens = session_of(login(fresh_client(fake)))
+    access_only = {"Cookie": header["Cookie"].split("; ")[0]}
+    fake.expire_access(tokens.access_token)
+    fake.auth_calls.clear()
+
+    with caplog.at_level("WARNING"):
+        response = fresh_client(fake).post("/api/auth/logout", headers={**origin(), **access_only})
+
+    assert response.status_code == 204
+    # 리프레시 쿠키가 없으니 갱신하지 않고 끝낸다. 오류를 삼켜 경고를 남기지도 않는다.
+    assert fake.auth_calls == ["logout"]
+    assert fake.revoke_args == [SessionTokens(access_token=tokens.access_token, refresh_token=None)]
+    assert [record for record in caplog.records if record.levelname in ("WARNING", "ERROR")] == []
+
+
+def broken_signing_key(monkeypatch):
+    def broken(value: str) -> str:
+        raise RuntimeError("signing key unavailable")
+
+    monkeypatch.setattr("app.auth.keyed_hash", broken)
+
+
+def test_logout_still_revokes_when_the_refresh_cookie_cannot_be_read(fake, monkeypatch, caplog):
+    header, tokens = session_of(login(fresh_client(fake)))
+    broken_signing_key(monkeypatch)
+
+    with caplog.at_level("WARNING"):
+        response = fresh_client(fake).post("/api/auth/logout", headers={**origin(), **header})
+
+    assert response.status_code == 204
+    # 쿠키 해석이 실패해도 액세스 토큰으로 하는 폐기는 빠지지 않는다.
+    assert fake.revoke_args == [SessionTokens(access_token=tokens.access_token, refresh_token=None)]
+    assert not fake.session_alive(tokens.access_token)
+    messages = [record.getMessage() for record in caplog.records]
+    assert "stage=auth refresh cookie unreadable: RuntimeError" in messages
+    assert not any(tokens.refresh_token in message for message in messages)
+
+
+def test_deactivated_user_is_still_revoked_when_the_refresh_cookie_cannot_be_read(fake, monkeypatch):
+    header, tokens = session_of(login(fresh_client(fake)))
+    fake.profiles[MEMBER] = Profile(role="member", is_active=False)
+    broken_signing_key(monkeypatch)
+
+    response = fresh_client(fake).get("/api/me", headers=header)
+
+    assert response.json() == {"authenticated": False}
+    assert fake.revoke_args == [SessionTokens(access_token=tokens.access_token, refresh_token=None)]
+    assert not fake.session_alive(tokens.access_token)
+
+
 def test_login_to_an_inactive_account_revokes_the_whole_new_session(fake):
     response = login(fresh_client(fake), email="inactive@example.test", password="inactive-pw")
 

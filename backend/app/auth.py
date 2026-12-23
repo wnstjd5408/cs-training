@@ -60,6 +60,20 @@ def refresh_cookie_of(request: Request) -> RefreshCookie | None:
     return decode_refresh_cookie(keyed_hash, request.cookies.get(REFRESH_COOKIE))
 
 
+def refresh_token_to_revoke(request: Request) -> str | None:
+    """세션을 끊을 때 액세스 토큰과 함께 넘길 리프레시 토큰. 없으면 None이다.
+
+    쿠키를 읽다 난 오류는 종류만 남기고 None으로 돌린다. 이 값이 없어도 끊을 수 있는 공급자(Supabase)의
+    폐기 호출이 쿠키 해석 때문에 빠지지 않게 한다.
+    """
+    try:
+        cookie = refresh_cookie_of(request)
+    except Exception as exc:  # noqa: BLE001 — 폐기는 계속한다
+        logger.warning("stage=auth refresh cookie unreadable: %s", type(exc).__name__)
+        return None
+    return cookie.refresh_token if cookie else None
+
+
 def _refreshed_session(request: Request, auth: AuthProvider) -> AuthSession | None:
     """액세스 토큰이 없거나 거절됐을 때 리프레시 쿠키로 세션을 이어 간다.
 
@@ -108,11 +122,7 @@ def get_session_user(
         # 앱 계정이 아니게 됐다(비활성·profiles 없음). 갱신한 쿠키를 싣지 않고 지우며 Auth 세션도 끊는다.
         # 그대로 두면 다시 활성화될 때 옛 세션이 새 로그인 없이 살아난다.
         stage_clear(request)
-        if refreshed is not None:
-            refresh_token = refreshed.refresh_token
-        else:
-            cookie = refresh_cookie_of(request)
-            refresh_token = cookie.refresh_token if cookie else None
+        refresh_token = refreshed.refresh_token if refreshed is not None else refresh_token_to_revoke(request)
         revoke_quietly(auth, SessionTokens(access_token=token, refresh_token=refresh_token))
         return None
     return SessionUser(user_id=user_id, role=profile.role, display_name=profile.display_name)
