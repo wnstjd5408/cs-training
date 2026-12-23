@@ -9,22 +9,20 @@ AI_LEDGER_TEST_CONTAINER에 컨테이너 이름을 넣지 않으면 건너뛴다
 
 import json
 import os
-import subprocess
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import pytest
+
+import schema_support
 
 CONTAINER = os.environ.get("AI_LEDGER_TEST_CONTAINER")
 pytestmark = pytest.mark.skipif(not CONTAINER, reason="dedicated local PostgreSQL container not selected")
 
 
 def _psql(database, query):
-    return subprocess.run(["docker", "exec", "-i", CONTAINER, "psql", "-U", "postgres", "-d", database,
-                           "-v", "ON_ERROR_STOP=1", "-qAt"], input=query, text=True, encoding="utf-8",
-                          capture_output=True, timeout=60)
+    return schema_support.send(CONTAINER, database, query)
 
 
 def sql(database, query):
@@ -41,26 +39,8 @@ def sql_error(database, query):
 
 @pytest.fixture(scope="module")
 def database():
-    state = subprocess.run(["docker", "inspect", CONTAINER, "--format", "{{json .HostConfig.NetworkMode}}"],
-                           capture_output=True, text=True, check=True)
-    assert json.loads(state.stdout) == "none", "only network-isolated test containers are allowed"
-    name = "meg91_" + uuid.uuid4().hex
-    sql("postgres", """
-      do $$ begin
-        if not exists (select from pg_roles where rolname = 'anon') then create role anon; end if;
-        if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
-        if not exists (select from pg_roles where rolname = 'service_role') then create role service_role bypassrls; end if;
-      end $$;
-    """)
-    sql("postgres", f"create database {name};")
-    try:
-        sql(name, "create schema auth; create table auth.users(id uuid primary key); grant usage on schema public to service_role;")
-        root = Path(__file__).resolve().parents[3]
-        for migration in sorted((root / "supabase" / "migrations").glob("*.sql")):
-            sql(name, migration.read_text(encoding="utf-8"))
+    with schema_support.seeded_database(CONTAINER, "meg91") as name:
         yield name
-    finally:
-        sql("postgres", f"drop database {name} with (force);")
 
 
 @pytest.fixture

@@ -9,16 +9,15 @@ REST 래퍼(SupabaseClient)와 같은 조회를 SQL로 하고, 설명 저장은 
 
 import json
 import os
-import subprocess
 import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 
+import schema_support
 from app import glossary, session
 from app.agent_quiz_material import make_quiz_material
 from app.ai_explain import AiRuntime
@@ -38,14 +37,8 @@ NOW = 1_794_981_600
 STUDY_DAY = date(2026, 11, 18)
 
 
-def _psql(database, query):
-    return subprocess.run(["docker", "exec", "-i", CONTAINER, "psql", "-U", "postgres", "-d", database,
-                           "-v", "ON_ERROR_STOP=1", "-qAt"], input=query, text=True, encoding="utf-8",
-                          capture_output=True, timeout=60)
-
-
 def sql(database, query):
-    result = _psql(database, query)
+    result = schema_support.send(CONTAINER, database, query)
     assert result.returncode == 0, result.stderr
     return result.stdout.strip()
 
@@ -57,26 +50,8 @@ def json_rows(database, query):
 
 @pytest.fixture(scope="module")
 def database():
-    state = subprocess.run(["docker", "inspect", CONTAINER, "--format", "{{json .HostConfig.NetworkMode}}"],
-                           capture_output=True, text=True, check=True)
-    assert json.loads(state.stdout) == "none", "only network-isolated test containers are allowed"
-    name = "meg243_" + uuid.uuid4().hex
-    sql("postgres", """
-      do $$ begin
-        if not exists (select from pg_roles where rolname = 'anon') then create role anon; end if;
-        if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
-        if not exists (select from pg_roles where rolname = 'service_role') then create role service_role bypassrls; end if;
-      end $$;
-    """)
-    sql("postgres", f"create database {name};")
-    try:
-        sql(name, "create schema auth; create table auth.users(id uuid primary key); grant usage on schema public to service_role;")
-        root = Path(__file__).resolve().parents[3]
-        for migration in sorted((root / "supabase" / "migrations").glob("*.sql")):
-            sql(name, migration.read_text(encoding="utf-8"))
+    with schema_support.seeded_database(CONTAINER, "meg243") as name:
         yield name
-    finally:
-        sql("postgres", f"drop database {name} with (force);")
 
 
 class SqlSupabase:

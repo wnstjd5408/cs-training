@@ -41,7 +41,8 @@ locals {
   }
 
   # 앱 시크릿(값은 사람이 넣는다)의 JSON 키. ECS는 키가 없으면 태스크를 시작하지 않는다.
-  backend_secret_keys  = ["SUPABASE_SECRET_KEY"]
+  # 그래서 이름을 더할 때는 시크릿에 값을 먼저 넣고 apply한 뒤 배포한다(infra/README.md "앱 기반" 5단계).
+  backend_secret_keys  = ["SUPABASE_SECRET_KEY", "SESSION_SIGNING_KEY"]
   frontend_secret_keys = { stg = ["SITE_PASSWORD", "SITE_BYPASS_TOKEN"], prd = [] }
 }
 

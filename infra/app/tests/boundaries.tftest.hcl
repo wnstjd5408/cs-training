@@ -260,8 +260,10 @@ run "stg_only_by_default" {
   assert {
     condition = [
       for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.secrets if c.name == "backend"
-    ][0] == [{ name = "SUPABASE_SECRET_KEY", valueFrom = "${aws_secretsmanager_secret.app["stg"].arn}:SUPABASE_SECRET_KEY::" }]
-    error_message = "The backend receives only the Supabase secret key from its own app secret."
+      ][0] == [
+      for k in ["SUPABASE_SECRET_KEY", "SESSION_SIGNING_KEY"] : { name = k, valueFrom = "${aws_secretsmanager_secret.app["stg"].arn}:${k}::" }
+    ]
+    error_message = "The backend receives only the Supabase secret key and the session signing key from its own app secret."
   }
 
   assert {
