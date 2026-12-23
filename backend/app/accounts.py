@@ -15,6 +15,7 @@ from app.errors import FIELD_MESSAGES, ApiError, request_id_of
 from app.net import client_ip, ip_bucket
 from app.rate_limit import LOGIN_FAILURE, LOGIN_IP, WRITE, RateLimiter, get_rate_limiter
 from app.session import decode_refresh_cookie, new_deadline, stage_clear, stage_session
+from app.signing import keyed_hash
 from app.supabase import (
     AccountInputRejected, AuthCreationUncertain, AuthRateLimited, EmailExists, SupabaseClient, get_supabase,
 )
@@ -114,7 +115,7 @@ def _end_browser_session(request: Request, supabase: SupabaseClient) -> None:
     access_token = request.cookies.get(SESSION_COOKIE)
     if access_token and supabase.sign_out(access_token):
         return
-    refresh = decode_refresh_cookie(supabase.keyed_hash, request.cookies.get(REFRESH_COOKIE))
+    refresh = decode_refresh_cookie(keyed_hash, request.cookies.get(REFRESH_COOKIE))
     if refresh is None:
         return
     session = supabase.refresh_session(refresh.refresh_token, forwarded_ip(request))
@@ -160,7 +161,7 @@ def login(
     except Exception as exc:  # noqa: BLE001 — 새 로그인은 이미 성공했다
         logger.warning("stage=auth previous session revoke failed: %s", type(exc).__name__)
     stage_session(
-        request, supabase.keyed_hash, session.access_token, session.refresh_token, session.expires_in, new_deadline()
+        request, keyed_hash, session.access_token, session.refresh_token, session.expires_in, new_deadline()
     )
     return {"user": {"role": profile.role, "display_name": profile.display_name}}
 
