@@ -15,6 +15,7 @@ from app import session
 from app.auth import SessionUser, get_session_user
 from app.errors import ApiError
 from app.glossary_spans import find_spans
+from app.image_storage import SIGNED_URL_SECONDS
 from app.net import client_ip, ip_bucket
 from app.rate_limit import PUBLIC_READ, SIGNED_URL, RateLimiter, get_rate_limiter
 from app.supabase import SupabaseClient, get_supabase
@@ -26,8 +27,6 @@ logger = logging.getLogger("app.notes")
 _MAX_BIGINT = 2**63 - 1
 # notes.id도 bigint다. E05는 경로 값이 틀려도 422가 아니라 404다(1.4.2 E05 행에 422가 없다).
 _NOTE_ID_SHAPE = re.compile(r"[1-9][0-9]{0,18}")
-# 서명 URL 유효 시간(제안값, 2026-10-30 수락). 읽을 때마다 새로 발급한다.
-SIGNED_URL_SECONDS = 5 * 60
 
 
 @router.get("/notes", summary="E04 subjects and notes")
@@ -137,6 +136,7 @@ def read_note(
             # DB 행은 있는데 Storage에 파일이 없다. 그 이미지만 빼고 노트는 준다(2026-10-30 결정).
             # Storage는 버킷 이름이 틀려도 200에 항목별 오류만 준다(2026-10-30 로컬 확인). 파일 누락과 구분할 수
             # 없으므로 하나도 발급되지 않으면 ERROR로 남겨 NOTE_IMAGE_BUCKET 설정을 확인하게 한다.
+            # S3는 파일이 없어도 URL을 발급하므로 이 로그가 남지 않는다. 이미지를 열 때 실패한다(MEG-350).
             level = logging.ERROR if not images else logging.WARNING
             logger.log(level, "stage=storage note_id=%s unsigned_images=%d of %d", note["id"], missing, len(rows))
 

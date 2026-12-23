@@ -9,7 +9,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.ai_ledger import AiBudget
 from app.bedrock import BedrockSettings
-from app.config import allowed_origins, check_required_settings, deployed_outside_vercel
+from app.config import allowed_origins, check_required_settings, deployed_outside_vercel, image_storage
 from app.errors import (
     ApiError,
     handle_api_error,
@@ -46,7 +46,7 @@ def _configure_logging() -> None:
 # API spec 1.4.4: AI 호출이 끝난 뒤의 DB 실패는 503이 아니라 500이다. 그 구간을 가진 엔드포인트는
 # 이 예외를 직접 잡아 internal_error로 바꿔야 한다(E09·E11·E13 구현 때).
 async def _handle_supabase_unavailable(request: Request, exc: SupabaseUnavailable):
-    return await handle_api_error(request, ApiError("service_unavailable", stage="db"))
+    return await handle_api_error(request, ApiError("service_unavailable", stage=exc.stage))
 
 
 async def _handle_supabase_config_error(request: Request, exc: SupabaseConfigError):
@@ -58,6 +58,7 @@ def install_common_layer(app: FastAPI) -> None:
     # 설정 오류는 여기서 터져 잘못된 환경·허용 출처로 뜨지 않게 한다.
     check_required_settings()
     check_signing_key()
+    image_storage()
     if deployed_outside_vercel():
         # 값이 있어도 쓸 수 없으면 AI 요청마다 500이 난다. 오류에는 변수 이름만 나온다(AiConfigError).
         AiBudget.from_env()

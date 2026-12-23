@@ -13,6 +13,8 @@ import pytest
 # 시험 파일이 app.main을 불러올 때는 fixture보다 먼저라서, 셸의 값은 여기서 지운다.
 os.environ.pop("APP_ENV", None)
 os.environ["SESSION_SIGNING_KEY"] = "synthetic-signing-key-for-all-tests"
+# 이미지 저장소(MEG-350)도 정하지 않은 상태(Supabase)에서 시작한다.
+os.environ.pop("IMAGE_STORAGE", None)
 
 from app.agent_retrieval import WIKI_ENV  # noqa: E402
 
