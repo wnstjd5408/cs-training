@@ -417,7 +417,7 @@ CS Agent가 노트 문단을 의미로 찾을 때 쓰는 벡터 저장소다. �
 - DB: 클러스터 하나에 `nrag_stg`·`nrag_prd` 둘(A2). 다른 환경 DB에는 접속 권한이 없다.
 - DB 사용자와 시크릿: 환경마다 질의용 `nrag_reader_<env>`(SELECT만)와 동기화용 `nrag_writer_<env>`(SELECT·INSERT·DELETE)를 둔다. Data API는 시크릿으로 DB 사용자를 고르므로, 시크릿 ARN을 나눠 IAM에서 환경·용도별로 권한을 준다. Terraform은 빈 시크릿만 만들고 값은 사람이 `nrag-db/set-password.ps1`로 넣는다. 그래서 상태 파일에 비밀번호가 남지 않는다. 마스터 비밀번호는 RDS가 관리하는 시크릿에 있고 스키마 적용에만 쓴다.
 - 비밀번호 암호화: Data API는 scram-sha-256으로 저장된 비밀번호만 받는다. 클러스터 파라미터 그룹이 `password_encryption`을 `scram-sha-256`으로 고정한다.
-- 백업과 삭제 보호: 시점 복구 7일, 삭제 보호 켬, 지울 때 최종 스냅숏 `<owner>-nrag-aurora-final`을 남긴다. AWS Backup이 주 1회 백업해 8개(56일)를 보관한다(MEG-358, MEG-327 D2). MEG-358 전에는 백업 1일에 최종 스냅숏이 없었다(A9).
+- 백업과 삭제 보호: 시점 복구 7일, 삭제 보호 켬, 지울 때 최종 스냅숏 `<owner>-nrag-aurora-final`을 남긴다. AWS Backup이 주 1회 백업해 58일 동안 보관한다. 8개가 항상 남고 새 백업 뒤 이틀은 9개다(MEG-358, MEG-327 D2). MEG-358 전에는 백업 1일에 최종 스냅숏이 없었다(A9).
 - 클러스터 파라미터: `password_encryption`과 `shared_preload_libraries`(`pg_stat_statements,pg_cron`)를 정한다. 뒤의 것은 재시작해야 반영된다(아래 "원본 DB 준비").
 - 경보: `ServerlessDatabaseCapacity` 최댓값이 1 ACU를 넘는 상태가 30분(5분 × 6) 이어지면 SNS로 메일을 보낸다. 내려오면 OK 메일도 온다. 경보를 만든 직후 첫 평가에서도 OK 알림이 한 번 나가는데, 보통 구독 확인 전이라 메일로 오지 않는다.
 
@@ -527,7 +527,7 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
 | 시점 복구 | `nrag-aurora/` | 자동 백업 보존 1일 → 7일 |
 | 최종 스냅숏 | `nrag-aurora/` | 클러스터를 지울 때 `<owner>-nrag-aurora-final` 스냅숏을 남긴다 |
 | `pg_cron` | `nrag-aurora/` | 클러스터 파라미터 `shared_preload_libraries = pg_stat_statements,pg_cron`. **writer를 재시작해야 반영된다** |
-| 주간 백업 | `nrag-aurora/` | AWS Backup 볼트·계획 `<owner>-nrag-aurora-weekly`, 역할 `<owner>-nrag-aurora-backup`. 일요일 04:00(KST)에 이 클러스터만 백업하고 56일(8개) 보관한다 |
+| 주간 백업 | `nrag-aurora/` | AWS Backup 볼트·계획 `<owner>-nrag-aurora-weekly`, 역할 `<owner>-nrag-aurora-backup`. 일요일 10:00(KST)에 이 클러스터만 백업하고 58일 보관한다(8개와 이틀 여유. 딱 56일이면 새 백업이 끝나기 전에 8주 전 백업이 만료돼 잠깐 7개가 된다) |
 | 시크릿 | `nrag-aurora/` | 빈 시크릿 `<owner>-cs-db-{owner,authenticator,backup}-{stg,prd}` 6개 |
 | 5432 규칙 | `app/` | 보안 그룹 `<owner>-cs-app-db-job`과 규칙 4개 |
 
@@ -548,6 +548,8 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
 - **백업 역할 권한:** AWS 관리형 정책 `AWSBackupServiceRolePolicyForBackup`을 붙인다. 이 정책은 리소스를 좁히지 않는다. 백업 대상은 계획의 대상 지정이 클러스터 ARN 하나로 정한다. 복원 정책은 붙이지 않았다. 복원 시험은 7번 이슈에서 한다.
 - **비용(추정):** 시크릿 6개 약 USD 2.4, 백업 저장 공간 USD 1 미만(DB 5GB 이하 가정)으로 월 약 USD 3~4가 늘어난다. 보안 그룹·규칙·볼트·계획은 과금이 없다. 실제 금액은 적용 뒤 청구서에서 확인한다.
 - **시험:** `nrag-aurora/tests/backup.tftest.hcl`과 `app/tests/boundaries.tftest.hcl`의 `aurora_port_boundaries`가 모의 공급자로 확인한다. AWS를 부르지 않는다. 실제 plan에 교체가 없는지와 백업 작업이 성공하는지는 아래 절차에서 사람이 확인한다.
+- **시험의 한계:** 규칙 경계는 `.tf` 파일의 리소스 수와 참조 수를 세어 확인한다. 기존 규칙을 지우면서 같은 종류의 규칙을 더하고 개수를 맞추면 통과한다. 모의 공급자라서 `app/`이 클러스터 보안 그룹을 틀린 이름으로 조회해도 통과한다. 실제 규칙은 아래 7단계의 조회로만 확인된다. 그 주 백업이 실패하면 남는 백업은 7개가 된다. 실패 알림은 아직 없다.
+- **로컬 `terraform.tfvars`:** `backup_retention_days = 1`이 적혀 있으면 plan이 변수 검사에서 멈춘다. 그 줄을 지운다.
 
 저장소 루트에서 시작한다. `$o`는 owner다.
 
@@ -555,12 +557,12 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
    ```powershell
    $o = "<owner>"
    aws rds describe-db-cluster-parameters --region ap-northeast-2 --db-cluster-parameter-group-name "$o-nrag-aurora-pg17" --query "Parameters[?ParameterName=='shared_preload_libraries'].[ParameterValue,Source,ApplyType]" --output text
-   # 자동 백업 시간대와 유지 관리 시간대(UTC). 주간 백업은 토요일 19:00~20:00 UTC에 시작한다.
+   # 자동 백업 시간대와 유지 관리 시간대(UTC). 주간 백업은 일요일 01:00~02:00 UTC(10:00~11:00 KST)에 시작한다.
    aws rds describe-db-clusters --region ap-northeast-2 --db-cluster-identifier "$o-nrag-aurora" --query "DBClusters[0].[PreferredBackupWindow,PreferredMaintenanceWindow]" --output text
    # AWS Backup이 이 리전에서 Aurora를 다루도록 켜져 있어야 한다. True여야 한다.
    aws backup describe-region-settings --region ap-northeast-2 --query "ResourceTypeOptInPreference.Aurora"
    ```
-   - 두 시간대 가운데 하나가 토요일 19:00~20:00 UTC와 겹치면 `weekly_backup_schedule`을 다른 시각으로 정한다. 겹칠 때 Aurora 백업이 실패하는지는 확인하지 못했다(RDS 인스턴스에는 이 제한이 있다).
+   - 두 시간대 가운데 하나가 일요일 01:00~02:00 UTC와 겹치면 `weekly_backup_schedule`을 다른 시각으로 정한다. 기본 시각은 서울 리전의 기본 시간대로 알려진 13:00~21:00 UTC를 피해 잡았지만, 그 구간은 문서로 다시 확인하지 않았으므로 이 조회 결과를 따른다. 겹칠 때 Aurora 백업이 실패하는지는 확인하지 못했다(RDS 인스턴스에는 이 제한이 있다).
    - 마지막 값이 `False`면 적용해도 백업이 만들어지지 않는다. 계정 전체 설정이므로 직접 바꾸지 말고 계정 담당자와 먼저 정한다.
 2. **`nrag-aurora/`의 plan을 확인한다.**
    ```powershell
@@ -619,7 +621,7 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
    ```
    두 줄만 나와야 한다. 둘 다 `False tcp 5432 5432 None None sg-…`이고, 끝의 그룹 ID는 `$o-cs-app-app`과 `$o-cs-app-db-job`의 것이어야 한다. CIDR이 있는 줄이나 다른 포트가 있으면 PR에 알린다.
 8. **두 폴더에서 `terraform plan`이 `No changes.`인지 본다.** `nrag-aurora/`의 plan이 클러스터 보안 그룹의 규칙을 지우려 하면 적용하지 말고 PR에 알린다.
-9. **첫 주간 백업을 확인한다.** 다음 일요일 04:00(KST) 뒤에 아래 명령이 `COMPLETED` 한 줄을 내야 한다. 기다리지 않고 역할 권한을 확인하려면 AWS Backup 콘솔에서 이 볼트로 주문형 백업을 한 번 만든다(역할은 `<owner>-nrag-aurora-backup`, 보관 56일).
+9. **첫 주간 백업을 확인한다.** 다음 일요일 10:00(KST) 뒤에 아래 명령이 `COMPLETED` 한 줄을 내야 한다. 기다리지 않고 역할 권한을 확인하려면 AWS Backup 콘솔에서 이 볼트로 주문형 백업을 한 번 만든다(역할은 `<owner>-nrag-aurora-backup`, 보관 58일).
    ```powershell
    aws backup list-recovery-points-by-backup-vault --region ap-northeast-2 --backup-vault-name "$o-nrag-aurora-weekly" --query "RecoveryPoints[].[CreationDate,Status]" --output text
    ```

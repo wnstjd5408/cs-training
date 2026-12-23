@@ -87,8 +87,8 @@ run "no_security_group_rules_here" {
   assert {
     condition = length(flatten([
       for f in fileset(path.module, "*.tf") :
-      regexall("aws_vpc_security_group_(ingress|egress)_rule|aws_security_group_rule|(?m)^\\s*(ingress|egress)\\s*[{=]", file("${path.module}/${f}"))
-    ])) == 0
+      regexall("aws_vpc_security_group_(ingress|egress)_rule|aws_security_group_rule|(?m)^\\s*(ingress|egress)\\s*[{=]|dynamic\\s+\"(ingress|egress)\"", file("${path.module}/${f}"))
+    ])) == 0 && length(aws_security_group.cluster.ingress) == 0 && length(aws_security_group.cluster.egress) == 0
     error_message = "This folder must not declare security group rules (inline rules would also wipe the ones infra/app adds)."
   }
 
@@ -149,11 +149,11 @@ run "weekly_backup" {
   assert {
     condition = length(aws_backup_plan.weekly.rule) == 1 && alltrue([
       for r in aws_backup_plan.weekly.rule :
-      r.schedule == "cron(0 4 ? * SUN *)" && r.schedule_expression_timezone == "Asia/Seoul" &&
+      r.schedule == "cron(0 10 ? * SUN *)" && r.schedule_expression_timezone == "Asia/Seoul" &&
       r.target_vault_name == aws_backup_vault.weekly.name && r.enable_continuous_backup != true &&
-      r.lifecycle[0].delete_after == 56 && r.lifecycle[0].cold_storage_after == null && length(r.copy_action) == 0
+      r.lifecycle[0].delete_after == 58 && r.lifecycle[0].cold_storage_after == null && length(r.copy_action) == 0
     ])
-    error_message = "One weekly rule that keeps backups for 56 days (8 weekly backups) in this folder's vault."
+    error_message = "One weekly rule (Sunday 10:00 KST) that keeps backups for 58 days (8 weekly backups plus two days) in this folder's vault."
   }
 
   assert {
@@ -185,9 +185,11 @@ run "weekly_backup" {
     condition = (
       aws_iam_role_policy_attachment.backup.role == aws_iam_role.backup.name &&
       aws_iam_role_policy_attachment.backup.policy_arn == "arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup" &&
-      length(flatten([for f in fileset(path.module, "*.tf") : regexall("AWSBackupServiceRolePolicyForRestores|aws_iam_role_policy\"", file("${path.module}/${f}"))])) == 0
+      length(flatten([for f in fileset(path.module, "*.tf") : regexall("AWSBackupServiceRolePolicyForRestores|aws_iam_role_policy\"|managed_policy_arns|aws_iam_role_policy_attachments_exclusive|aws_iam_policy_attachment", file("${path.module}/${f}"))])) == 0 &&
+      # Exactly one attachment in the whole folder, so no second managed policy can ride along.
+      length(flatten([for f in fileset(path.module, "*.tf") : regexall("\"aws_iam_role_policy_attachment\"", file("${path.module}/${f}"))])) == 1
     )
-    error_message = "The backup role gets the AWS managed backup policy only (no restore policy, no inline policy)."
+    error_message = "The backup role gets the AWS managed backup policy only (no restore policy, no inline policy, no second attachment)."
   }
 
   assert {

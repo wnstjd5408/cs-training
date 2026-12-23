@@ -103,27 +103,30 @@ variable "shared_preload_libraries" {
   }
 }
 
-# MEG-327 D2: AWS Backup 주간 백업을 8개 남긴다. 7일 간격 × 8 = 56일.
+# MEG-327 D2: AWS Backup 주간 백업을 8개 남긴다. 7일 간격 × 8 = 56일인데, 딱 56일이면 8주 전 백업이
+# 새 백업이 끝나기 전에 만료돼 잠깐 7개가 된다. 이틀 여유를 둔다(매주 새 백업 뒤 이틀 동안은 9개다).
+# 그 주 백업이 실패하면 이 여유로도 7개가 된다.
 variable "weekly_backup_retention_days" {
-  description = "주간 백업 보관 일수(기본 56일 = 8개)"
+  description = "주간 백업 보관 일수(기본 58일 = 8개 + 이틀 여유)"
   type        = number
-  default     = 56
+  default     = 58
 
   validation {
-    condition     = var.weekly_backup_retention_days >= 56
-    error_message = "weekly_backup_retention_days는 56 이상이다(주간 백업 8개, MEG-327 D2)."
+    condition     = var.weekly_backup_retention_days >= 57
+    error_message = "weekly_backup_retention_days는 57 이상이다(주간 백업 8개를 항상 남긴다, MEG-327 D2)."
   }
 }
 
-# 클러스터의 자동 백업 시간대·유지 관리 시간대와 겹치면 이 값을 옮긴다(README "원본 DB 준비").
+# 기본은 일요일 10:00 KST(01:00 UTC)다. 서울 리전의 기본 자동 백업·유지 관리 시간대로 알려진 13:00~21:00 UTC를 피했다
+# (이 구간은 문서로 다시 확인하지 않았다). 실제 시간대와 겹치면 이 값을 옮긴다(README "원본 DB 준비").
 variable "weekly_backup_schedule" {
-  description = "주간 백업 시각(Asia/Seoul 기준 AWS cron). 기본은 일요일 04:00."
+  description = "주간 백업 시각(Asia/Seoul 기준 AWS cron). 기본은 일요일 10:00."
   type        = string
-  default     = "cron(0 4 ? * SUN *)"
+  default     = "cron(0 10 ? * SUN *)"
 
   validation {
     condition     = can(regex("^cron\\([0-9]+ [0-9]+ \\? \\* (SUN|MON|TUE|WED|THU|FRI|SAT) \\*\\)$", var.weekly_backup_schedule))
-    error_message = "weekly_backup_schedule은 요일 하나를 정한 주 1회 cron이어야 한다. 예: cron(0 4 ? * SUN *)"
+    error_message = "weekly_backup_schedule은 요일 하나를 정한 주 1회 cron이어야 한다. 예: cron(0 10 ? * SUN *)"
   }
 }
 

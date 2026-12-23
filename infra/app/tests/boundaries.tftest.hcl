@@ -255,10 +255,19 @@ run "aurora_port_boundaries" {
     error_message = "Rule count changed: DB job group has one outbound rule only; app group has ALB inbound, HTTPS out and 5432 to the cluster."
   }
 
-  # The description cannot change later without replacing the group, and the name is what issue 3 looks up.
   assert {
     condition     = aws_security_group.db_job.name == "test-owner-cs-app-db-job" && aws_security_group.db_job.vpc_id == data.aws_vpc.main.id
     error_message = "The DB job security group lives in the Aurora VPC with the owner prefix."
+  }
+
+  # A changed name or description replaces the group (AC-1). Replacing the app group would hit the running ECS service.
+  assert {
+    condition = { for g in [aws_security_group.alb, aws_security_group.app, aws_security_group.db_job] : g.name => g.description } == {
+      "test-owner-cs-app-alb"    = "Public ALB - HTTP/HTTPS from the internet, nginx port to app tasks only (MEG-345)"
+      "test-owner-cs-app-app"    = "App tasks - nginx port from the ALB only, HTTPS out (MEG-345)"
+      "test-owner-cs-app-db-job" = "One-off DB job tasks - no inbound (MEG-358)"
+    }
+    error_message = "Security group names and descriptions must not change: either one forces a replacement."
   }
 }
 
