@@ -7,7 +7,7 @@ from fastapi import FastAPI
 
 from app.bedrock import AiConfigError, ai_allowed_in_environment
 from app.common import install_common_layer
-from app.config import REQUIRED_WHEN_DEPLOYED, ConfigError, allowed_origins, app_env
+from app.config import REQUIRED_WHEN_DEPLOYED, ConfigError, allowed_origins, app_env, image_storage
 
 SECRET = "do-not-leak-this-value"
 
@@ -70,6 +70,33 @@ def test_complete_settings_start(monkeypatch, deployed, env):
     install_common_layer(app)
 
     assert app.state.allowed_origins == frozenset({"https://app.example.com"})
+
+
+# MEG-350: 이미지 저장소는 필수가 아니다. 정하지 않으면 stg·prd에서도 Supabase로 시작한다.
+@pytest.mark.parametrize("env", ["stg", "prd"])
+@pytest.mark.parametrize(("value", "expected"), [(None, "supabase"), ("", "supabase"), ("supabase", "supabase"), ("s3", "s3")])
+def test_image_storage_is_optional_when_deployed(monkeypatch, deployed, env, value, expected):
+    monkeypatch.setenv("APP_ENV", env)
+    if value is None:
+        monkeypatch.delenv("IMAGE_STORAGE", raising=False)
+    else:
+        monkeypatch.setenv("IMAGE_STORAGE", value)
+
+    install_common_layer(FastAPI())
+
+    assert image_storage() == expected
+
+
+@pytest.mark.parametrize("settings", [{"APP_ENV": "local"}, {"APP_ENV": "stg"}, {"APP_ENV": "prd"}, {"VERCEL": "1"}])
+@pytest.mark.parametrize("value", ["S3", "aws-secret", "s3,supabase"])
+def test_unknown_image_storage_stops_startup_without_the_value(monkeypatch, deployed, settings, value):
+    for name, item in {**settings, "IMAGE_STORAGE": value}.items():
+        monkeypatch.setenv(name, item)
+
+    with pytest.raises(ConfigError) as info:
+        install_common_layer(FastAPI())
+
+    assert str(info.value) == "IMAGE_STORAGE must be supabase or s3"
 
 
 @pytest.mark.parametrize("value", ["http://localhost:5173", "https://app.example.com,http://app.example.com"])

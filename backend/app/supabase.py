@@ -1,7 +1,8 @@
 """Supabase 호출 최소 래퍼. FastAPI만 secret key로 부른다(D-007).
 
 이 파일이 하는 일: 로그인·세션 갱신·로그아웃·세션 토큰 확인(Auth), profiles·과목·노트·사전 용어 조회와 열람 기록(REST),
-노트 이미지 서명 URL 발급과 사전 이미지 공개 주소(Storage), SQL 함수 호출(RPC), CS Agent 대화·턴 읽기와 쓰기(REST).
+SQL 함수 호출(RPC), CS Agent 대화·턴 읽기와 쓰기(REST). 이미지 파일은 image_storage.py에 맡기고(Supabase Storage 또는 S3),
+여기서는 버킷 이름·경로 검사와 삭제 작업 기록만 한다.
 """
 
 import hashlib
@@ -15,9 +16,19 @@ from email.utils import parsedate_to_datetime
 from math import ceil
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote
 
 import httpx
+
+from app.backend_errors import StorageConfigError, StorageUnavailable, SupabaseConfigError, SupabaseUnavailable
+from app.config import IMAGE_STORAGE_S3, image_storage
+from app.image_storage import (
+    DELETE_REJECTED,
+    DELETE_UNAVAILABLE,
+    SIGNED_URL_SECONDS,
+    ImageStorage,
+    S3ImageStorage,
+    SupabaseImageStorage,
+)
 
 _TIMEOUT = httpx.Timeout(5.0, connect=3.0)
 logger = logging.getLogger("app.supabase")
@@ -46,14 +57,6 @@ _TRANSIENT_STATUSES = frozenset({408, 425, 429})
 
 # 버킷 이름은 주소 경로에 그대로 들어간다. 영문·숫자·`.`·`_`·`-`만 받고 `.`·`..`는 막는다.
 _BUCKET_SHAPE = re.compile(r"(?!\.{1,2}$)[A-Za-z0-9._-]+")
-
-
-class SupabaseUnavailable(Exception):
-    """연결 실패, 시간 초과, 5xx. main.py의 처리기가 503으로 바꾼다."""
-
-
-class SupabaseConfigError(Exception):
-    """환경변수가 없거나 키 권한이 거부됐다. main.py의 처리기가 500으로 바꾼다."""
 
 
 class AuthCreationUncertain(SupabaseUnavailable):
@@ -156,12 +159,14 @@ class SupabaseClient:
         http: httpx.Client | None = None,
         note_image_bucket: str | None = None,
         glossary_image_bucket: str | None = None,
+        images: ImageStorage | None = None,
     ):
         self._url = url.rstrip("/")
         self._secret_key = secret_key
         self._http = http or httpx.Client(timeout=_TIMEOUT)
         self._note_image_bucket = note_image_bucket
         self._glossary_image_bucket = glossary_image_bucket
+        self._images = images or SupabaseImageStorage(self._url, self._request, self._headers)
 
     @classmethod
     def from_env(cls) -> "SupabaseClient":
@@ -176,6 +181,7 @@ class SupabaseClient:
             key,
             note_image_bucket=os.environ.get("NOTE_IMAGE_BUCKET", "").strip() or None,
             glossary_image_bucket=os.environ.get("GLOSSARY_IMAGE_BUCKET", "").strip() or None,
+            images=S3ImageStorage() if image_storage() == IMAGE_STORAGE_S3 else None,
         )
 
     def _headers(self, bearer: str | None = None) -> dict[str, str]:
@@ -411,7 +417,8 @@ class SupabaseClient:
         """커밋 뒤 오래된 pending부터 최대 100개. 5회 실패하면 failed로 남겨 SQL 점검 대상으로 둔다.
 
         노트 버킷만 처리한다. 사전 업로드 보상 작업을 건드리면 진행 중인 업로드를 지울 수 있다.
-        한 배치의 Storage 요청이 실패하면 그 배치의 각 작업에 실패 1회를 기록한다.
+        한 배치의 Storage 요청이 실패하면 그 배치의 각 작업에 실패 1회를 기록한다. 일부만 지워졌으면(S3) 지운 작업은
+        성공으로, 나머지는 분류별로 실패 1회를 기록하고 예외를 낸다.
         한도 5회는 기술 검토 4절의 초기 제안값이며 SQL 함수가 집행한다.
         """
         bucket = self._note_bucket()
@@ -421,20 +428,31 @@ class SupabaseClient:
         })
         if not jobs:
             return
-        payload = {"p_job_ids": [int(job["id"]) for job in jobs], "p_bucket": bucket}
+        paths = sorted({job["object_path"] for job in jobs})
+        error: SupabaseUnavailable | SupabaseConfigError | None = None
         try:
-            response = self._request("DELETE", f"/storage/v1/object/{bucket}",
-                                     json={"prefixes": sorted({job["object_path"] for job in jobs})},
-                                     headers=self._headers())
-            if response.status_code != 200:
-                raise SupabaseConfigError(f"storage delete status {response.status_code}")
+            failed = self._images.delete(bucket, paths)
         except (SupabaseUnavailable, SupabaseConfigError) as exc:
             # 외부 응답·예외 원문에는 경로·비밀값이 있을 수 있어 고정 분류만 저장한다.
-            kind = "storage_unavailable" if isinstance(exc, SupabaseUnavailable) else "storage_rejected"
-            self.rpc("note_image_delete_result", {**payload, "p_error_kind": kind})
-            raise
+            kind = DELETE_UNAVAILABLE if isinstance(exc, SupabaseUnavailable) else DELETE_REJECTED
+            failed, error = dict.fromkeys(paths, kind), exc
         # 성공 기록의 DB 오류를 Storage 실패로 세지 않는다. 다음 요청에서 멱등 삭제를 재시도한다.
-        self.rpc("note_image_delete_result", {**payload, "p_error_kind": None})
+        for kind in (None, DELETE_UNAVAILABLE, DELETE_REJECTED):
+            job_ids = [int(job["id"]) for job in jobs if failed.get(job["object_path"]) == kind]
+            if job_ids:
+                self.rpc("note_image_delete_result", {"p_job_ids": job_ids, "p_bucket": bucket, "p_error_kind": kind})
+        if error is not None:
+            raise error
+        self._raise_if_not_deleted(failed)
+
+    @staticmethod
+    def _raise_if_not_deleted(failed: dict[str, str]) -> None:
+        """일부를 지우지 못했으면 예외를 낸다. 경로 대신 개수만 담는다."""
+        if not failed:
+            return
+        if DELETE_REJECTED in failed.values():
+            raise StorageConfigError(f"storage delete left {len(failed)} objects")
+        raise StorageUnavailable(f"storage delete left {len(failed)} objects")
 
     def list_glossary_terms(self) -> list[dict[str, Any]]:
         """사전 용어(glossary_entries 행이 있는 terms, S8)의 id·key·label을 id 오름차순으로 전부 준다.
@@ -1017,7 +1035,8 @@ class SupabaseClient:
         return bucket
 
     def glossary_image_url(self, storage_path: str) -> str:
-        """사전 이미지 공개 버킷의 주소(기술 검토 Q7 결정 (a), 2026-11-02). 발급 요청 없이 만든다.
+        """사전 이미지를 여는 주소. Supabase는 공개 버킷 주소(기술 검토 Q7 결정 (a), 2026-11-02), S3는 5분 서명 URL이다
+        (MEG-336 결정, 2026-12-16). 둘 다 저장소에 묻지 않고 만든다.
 
         버킷 이름은 GLOSSARY_IMAGE_BUCKET이다. 없거나 모양이 틀리면 설정 오류(500)다. 주소 안에 버킷 이름과
         경로가 들어가는 것은 E06의 예외로 받아들였다(2026-11-02 김준성, API spec 1.9·10.5).
@@ -1026,7 +1045,7 @@ class SupabaseClient:
         bucket = self._glossary_bucket()
         if any(segment in ("", ".", "..") for segment in storage_path.split("/")):
             raise SupabaseConfigError("glossary image storage_path has an empty or dot segment")
-        return f"{self._url}/storage/v1/object/public/{bucket}/{quote(storage_path, safe='/')}"
+        return self._images.glossary_url(bucket, storage_path, SIGNED_URL_SECONDS)
 
     # --- E19~E23 운영자 사전 (MEG-81). 여러 문장을 묶는 쓰기는 SQL 함수(마이그레이션 20261102160000)로 한다. ---
 
@@ -1088,16 +1107,7 @@ class SupabaseClient:
 
     def upload_glossary_image(self, object_path: str, data: bytes, content_type: str) -> None:
         """E22 2단계. 같은 경로가 있으면 덮어쓰지 않고 실패한다. 연결 실패·5xx는 SupabaseUnavailable(503)이다."""
-        bucket = self._glossary_bucket()
-        response = self._request(
-            "POST",
-            f"/storage/v1/object/{bucket}/{quote(object_path, safe='/')}",
-            content=data,
-            headers={**self._headers(), "Content-Type": content_type, "x-upsert": "false"},
-        )
-        if response.status_code != 200:
-            # 버킷 없음·크기·형식 제한·키 권한. 앱이 먼저 검사하므로 나오면 설정 문제다.
-            raise SupabaseConfigError(f"storage upload status {response.status_code}")
+        self._images.upload(self._glossary_bucket(), object_path, data, content_type)
 
     def add_glossary_image(self, term_id: int, object_path: str, alt: str | None, job_id: int) -> int | None:
         """E22 3단계. 이미지 행을 넣고 1단계 작업을 지운다. 그 사이 사전 설명이 지워졌으면 None이다."""
@@ -1108,68 +1118,30 @@ class SupabaseClient:
         return None if result is None else int(result)
 
     def remove_glossary_objects(self, jobs: list[dict[str, Any]]) -> None:
-        """삭제 작업의 객체를 지우고 작업을 done으로 바꾼다. 실패하면 예외를 내고 작업은 pending으로 남는다."""
+        """삭제 작업의 객체를 지우고 작업을 done으로 바꾼다. 지우지 못한 작업은 pending으로 남고 예외를 낸다."""
         if not jobs:
             return
-        bucket = self._glossary_bucket()
-        response = self._request(
-            "DELETE",
-            f"/storage/v1/object/{bucket}",
-            json={"prefixes": [job["object_path"] for job in jobs]},
-            headers=self._headers(),
-        )
-        if response.status_code != 200:
-            raise SupabaseConfigError(f"storage delete status {response.status_code}")
-        ids = ",".join(str(int(job["job_id"])) for job in jobs)
-        done = self._request(
-            "PATCH",
-            "/rest/v1/storage_delete_jobs",
-            params={"id": f"in.({ids})", "status": "eq.pending"},
-            json={"status": "done", "done_at": datetime.now(timezone.utc).isoformat()},
-            headers={**self._headers(), "Prefer": "return=minimal"},
-        )
-        if done.status_code not in (200, 204):
-            raise SupabaseConfigError(f"storage_delete_jobs update status {done.status_code}")
+        failed = self._images.delete(self._glossary_bucket(), [job["object_path"] for job in jobs])
+        ids = ",".join(str(int(job["job_id"])) for job in jobs if job["object_path"] not in failed)
+        if ids:
+            done = self._request(
+                "PATCH",
+                "/rest/v1/storage_delete_jobs",
+                params={"id": f"in.({ids})", "status": "eq.pending"},
+                json={"status": "done", "done_at": datetime.now(timezone.utc).isoformat()},
+                headers={**self._headers(), "Prefer": "return=minimal"},
+            )
+            if done.status_code not in (200, 204):
+                raise SupabaseConfigError(f"storage_delete_jobs update status {done.status_code}")
+        self._raise_if_not_deleted(failed)
 
     def sign_note_images(self, paths: list[str], expires_in: int) -> dict[str, str]:
-        """노트 이미지 비공개 버킷의 서명 URL을 한 번에 받는다. 파일이 없어 발급되지 않은 경로는 결과에서 빠진다.
+        """노트 이미지 비공개 버킷의 서명 URL을 한 번에 받는다. 발급되지 않은 경로는 결과에서 빠진다.
 
+        Supabase는 파일이 없으면 발급하지 않는다. S3는 파일이 없어도 발급하고, 그 URL을 열 때 실패한다.
         버킷 이름은 NOTE_IMAGE_BUCKET이다. 없거나 모양이 틀리면 설정 오류(500)다.
         """
-        bucket = self._note_image_bucket
-        if not bucket or not _BUCKET_SHAPE.fullmatch(bucket):
-            raise SupabaseConfigError("NOTE_IMAGE_BUCKET is not set or invalid")
-        response = self._request(
-            "POST",
-            f"/storage/v1/object/sign/{bucket}",
-            json={"expiresIn": expires_in, "paths": paths},
-            headers=self._headers(),
-        )
-        if response.status_code != 200:
-            # 버킷 없음·키 권한 거부. 5xx·일시 상태는 _request가 이미 SupabaseUnavailable로 바꿨다.
-            raise SupabaseConfigError(f"storage sign status {response.status_code}")
-        try:
-            items = [(item["path"], item.get("signedURL"), item.get("error")) for item in response.json()]
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise SupabaseUnavailable("malformed storage response") from None
-        signed = {}
-        for path, signed_path, error in items:
-            url = self._signed_url(signed_path) if not error and isinstance(signed_path, str) else None
-            # 발급되지 않았거나 모양이 이상한 항목은 그 이미지만 뺀다. 호출 쪽이 빠진 수를 로그에 남긴다.
-            if url is not None:
-                signed[path] = url
-        return signed
-
-    def _signed_url(self, signed_path: str) -> str | None:
-        """Storage의 서명 경로(/object/sign/{버킷}/{경로}?token=...)를 브라우저가 열 수 있는 주소로 만든다.
-
-        Storage는 경로를 인코딩하지 않고 준다(공백·`?`·`&`가 그대로 온다, 2026-10-30 로컬 확인). 토큰 앞의
-        마지막 `?`에서 나눠 경로만 인코딩한다. 토큰은 base64url이라 그대로 둔다.
-        """
-        path, separator, query = signed_path.rpartition("?")
-        if not separator or not query.startswith("token="):
-            return None
-        return f"{self._url}/storage/v1{quote(path, safe='/')}?{query}"
+        return self._images.sign(self._note_bucket(), paths, expires_in)
 
     # --- CS Agent 대화·턴 (MEG-234, API spec v0.2 3·4·8절) ---
     # 표는 20261118140000_cs_agent_conversations.sql이 만든다. 남의 행은 없는 행과 같게 None이다(user_id 필터).

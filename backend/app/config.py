@@ -73,6 +73,22 @@ def deployed_outside_vercel(environ: Mapping[str, str] | None = None) -> bool:
     return app_env(environ) in (ENV_STG, ENV_PRD)
 
 
+# 이미지 저장소(MEG-350). 비어 있으면 모든 환경에서 Supabase다. stg·prd에서 필수로 바꾸는 일은 S3로 옮길 때 한다.
+IMAGE_STORAGE = "IMAGE_STORAGE"
+IMAGE_STORAGE_SUPABASE = "supabase"
+IMAGE_STORAGE_S3 = "s3"
+
+
+def image_storage(environ: Mapping[str, str] | None = None) -> str:
+    """supabase 또는 s3. 모르는 값은 오류다. 오타 때문에 조용히 Supabase를 쓰지 않게 한다."""
+    env = os.environ if environ is None else environ
+    value = env.get(IMAGE_STORAGE, "").strip() or IMAGE_STORAGE_SUPABASE
+    if value not in (IMAGE_STORAGE_SUPABASE, IMAGE_STORAGE_S3):
+        # 값 자체는 오류 문구에 넣지 않는다.
+        raise ConfigError(f"IMAGE_STORAGE must be {IMAGE_STORAGE_SUPABASE} or {IMAGE_STORAGE_S3}")
+    return value
+
+
 def check_required_settings() -> None:
     """stg·prd에서 빠진 설정이 있으면 시작을 막는다. 오류에는 변수 이름만 쓴다."""
     if not deployed_outside_vercel():
