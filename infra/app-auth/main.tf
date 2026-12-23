@@ -38,7 +38,9 @@ resource "aws_cognito_user_pool" "app" {
   # username_attributes(이메일이 곧 Username)를 쓰지 않는 까닭: 계정을 옮길 때 Username에 옛 ID를 넣어
   # 옛 ID → 새 ID(sub) 대응표를 만든다(설계 6절 ⑤).
   # 별칭은 확인된 이메일에만 동작한다. 앱과 가져오기가 email_verified=true로 계정을 만든다.
-  # auto_verified_attributes는 켜지 않는다. 이 풀은 메일을 보내지 않는다.
+  # auto_verified_attributes는 켜지 않는다. 메일을 보내지 않는 것은 설정이 아니라 부르는 쪽이 지킨다.
+  # email_configuration이 없어도 Cognito 기본 발송은 살아 있고, AdminCreateUser는 MessageAction=SUPPRESS가
+  # 없으면 초대 메일을 보낸다. 앱(④)과 운영자가 SUPPRESS로 계정을 만드는 동안에만 메일이 나가지 않는다.
   alias_attributes = ["email"]
 
   # [바꿀 수 없음] Username과 이메일 별칭의 대소문자를 구분하지 않는다.
@@ -137,7 +139,8 @@ resource "aws_cognito_user_pool_client" "app" {
   # 앱은 토큰을 HttpOnly 쿠키로만 내려 주므로(backend/app/session.py _COOKIE_FLAGS) 페이지 스크립트(XSS)는 읽지 못한다.
   # 사용자가 자기 브라우저에서 쿠키를 꺼내 쓰는 것은 막지 못한다.
   # 설정으로는 막을 수 없다. 리소스 서버와 allowed_oauth_scopes는 관리형 로그인(OAuth)에만 적용되고,
-  # 이 범위를 빼면 앱이 요청마다 부르는 GetUser도 거절된다. 앱 구현 이슈(설계 6절 ④)에서 다룬다
+  # AWS 문서("Troubleshoot Amazon Cognito")는 GetUser도 이 범위가 있어야 한다고 하므로, 범위를 빼면 앱이
+  # 요청마다 부르는 GetUser도 거절될 것으로 본다(실제로 해 보지는 않았다). 앱 구현 이슈(설계 6절 ④)에서 다룬다
   # (infra/README.md "알려진 남은 위험").
   write_attributes = ["locale"]
 

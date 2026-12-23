@@ -722,6 +722,29 @@ run "reject_unknown_auth_provider" {
   expect_failures = [var.app_settings]
 }
 
+# The value reaches the container as written, so a padded value must not pass the check.
+run "reject_padded_auth_provider" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = " supabase"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
 run "reject_unknown_environment" {
   command = plan
 

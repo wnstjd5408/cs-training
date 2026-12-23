@@ -896,7 +896,8 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 
 **구성**
 
-- **풀 `<owner>-cs-app-<env>`:** Essentials 요금제(월 활성 사용자 1만 명까지 무료, 공용 계정의 다른 풀과 무료 구간을 나눠 쓴다). 자체 가입을 끄고 운영자만 계정을 만든다. 계정 복구는 `admin_only`라 밖에서 재설정 메일을 보내게 할 수 없다. MFA는 끈다. 비밀번호는 8자 이상이고 문자 종류를 강제하지 않는다(사람 결정 2026-12-23). 삭제 보호와 `prevent_destroy`를 켠다. 이 풀은 메일을 보내지 않는다.
+- **풀 `<owner>-cs-app-<env>`:** Essentials 요금제(월 활성 사용자 1만 명까지 무료, 공용 계정의 다른 풀과 무료 구간을 나눠 쓴다). 자체 가입을 끄고 운영자만 계정을 만든다. 계정 복구는 `admin_only`라 밖에서 재설정 메일을 보내게 할 수 없다. MFA는 끈다. 비밀번호는 8자 이상이고 문자 종류를 강제하지 않는다(사람 결정 2026-12-23). 삭제 보호와 `prevent_destroy`를 켠다.
+- **메일:** 메일 설정(`email_configuration`)과 자동 확인을 두지 않았지만, 이것만으로 메일이 안 나가는 것은 아니다. Cognito 기본 발송은 살아 있고 `AdminCreateUser`는 `MessageAction=SUPPRESS`가 없으면 초대 메일을 보낸다. 앱과 운영자가 `SUPPRESS`로 계정을 만드는 동안에만 메일이 나가지 않는다. 콘솔에서 계정을 만들 때도 초대 메일을 보내지 않도록 고른다. 앱 쪽 조건은 앱 구현 이슈(MEG-303 설계 6절 ④)의 AC로 넣는다.
 - **로그인 이름:** `Username`은 앱이 만든 UUID이고 사용자는 이메일(별칭)로 로그인한다. 대소문자를 구분하지 않는다. 별칭은 확인된 이메일에만 동작하므로 계정을 만들 때 `email_verified=true`를 함께 넣는다.
 - **클라이언트 `<owner>-cs-app-<env>-backend`:** 비밀이 없다. 로그인 흐름은 `ADMIN_USER_PASSWORD_AUTH` 하나다. IAM 서명이 필요해 밖에서 부를 수 없다. 토큰 회전을 켜고(유예 60초) 토큰 폐기를 켠다. 없는 계정도 비밀번호가 틀린 것과 같은 오류를 낸다. 액세스·ID 토큰은 1시간, 리프레시 토큰은 7일이다.
 - **`REFRESH_TOKEN_AUTH`를 넣지 않은 까닭:** AWS 문서는 토큰 회전을 켜면 이 흐름을 끄라고 한다. 갱신은 `GetTokensFromRefreshToken`으로 한다.
@@ -915,8 +916,14 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 - **무엇이 되는가:** `AdminInitiateAuth`로 받은 액세스 토큰에는 `aws.cognito.signin.user.admin` 범위가 들어 있다(AWS 문서: API 인증으로 받은 토큰은 이 범위를 갖는다). 이 범위의 토큰으로는 IAM 서명 없이 자기 계정의 `ChangePassword`, `DeleteUser`, `GlobalSignOut`을 부를 수 있다. 쓰기 속성 제한은 `UpdateUserAttributes`만 막고 이 호출들은 막지 않는다.
 - **영향:** 모두 토큰 주인의 계정에만 미친다. 다른 사람의 계정은 건드릴 수 없다. 비밀번호를 바꿔도 풀의 비밀번호 규칙은 적용된다. 자기 계정을 지우면 `profiles`와 학습 기록은 DB에 남고 그 계정으로는 로그인할 수 없다. 복구는 운영자가 한다.
 - **토큰이 있는 곳:** 앱은 액세스·리프레시 토큰을 `HttpOnly`·`Secure`·`SameSite=Lax` 쿠키로만 내려 준다(`backend/app/session.py`의 `_COOKIE_FLAGS`). 페이지의 스크립트는 토큰을 읽지 못하므로 XSS로는 이 길을 쓸 수 없다. 사용자가 자기 브라우저의 개발자 도구에서 쿠키 값을 꺼내는 것은 막을 수 없다.
-- **설정으로 막지 못하는 까닭:** 리소스 서버와 허용 범위(`allowed_oauth_scopes`)는 관리형 로그인(OAuth 엔드포인트)에만 적용되고 `AdminInitiateAuth` 토큰의 범위를 바꾸지 않는다. 토큰 생성 전 Lambda 트리거로 범위를 빼는 길은 쓰지 않는다. AWS 문서는 `GetUser`도 이 범위가 있어야 한다고 하는데, 앱은 요청마다 `GetUser`로 세션을 확인한다(설계 4.3절). 범위를 빼면 로그인 자체가 깨진다.
+- **설정으로 막지 못하는 까닭:** 리소스 서버와 허용 범위(`allowed_oauth_scopes`)는 관리형 로그인(OAuth 엔드포인트)에만 적용되고 `AdminInitiateAuth` 토큰의 범위를 바꾸지 않는다. 토큰 생성 전 Lambda 트리거로 범위를 빼는 길은 쓰지 않는다. AWS 문서("Troubleshoot Amazon Cognito")는 `GetUser`도 이 범위가 있어야 한다고 하는데, 앱은 요청마다 `GetUser`로 세션을 확인한다(설계 4.3절). 그래서 범위를 빼면 세션 확인이 거절될 것으로 본다. 실제로 해 보지는 않았다.
 - **다음 일:** 앱의 Cognito 구현 이슈(MEG-303 설계 6절 ④)에서 다룬다. 사용자가 Cognito에서 직접 지운 계정과 직접 바꾼 비밀번호를 앱이 어떻게 받아들이는지(세션 없음 처리, 운영 절차)를 그 이슈의 조건으로 적는다.
+
+**한계**
+
+- 모의 시험(`tests/boundaries.tftest.hcl`)은 이 폴더가 선언한 리소스의 값만 본다. Cognito가 그 설정을 받아들이는지는 apply 때 드러나고, 이 폴더에 새 리소스(예: 두 번째 정책)를 더하는 변경은 시험이 알아채지 못한다.
+- 공용 실습 계정에서 Cognito 사용자 풀 생성이 허용되는지(조직 정책)는 확인하지 않았다. 막혀 있으면 apply의 첫 리소스에서 `AccessDenied`가 난다.
+- `app/variables.tf`의 `IMAGE_STORAGE` 검사는 앞뒤 공백을 떼고 비교하지만 컨테이너에는 적은 값이 그대로 간다. `AUTH_PROVIDER`는 공백을 떼지 않고 비교하도록 했고, `IMAGE_STORAGE`는 MEG-350의 범위라 이 이슈에서 바꾸지 않았다. tfvars에는 공백 없이 적는다.
 
 **만든 뒤 바꿀 수 없는 설정**
 
