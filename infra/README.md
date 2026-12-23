@@ -406,6 +406,103 @@ aws s3api list-object-versions --bucket $bucket --prefix db/latest/backup.tar --
 
 새 Supabase 프로젝트로 옮겨야 할 때는 Supabase 문서 "Backup and restore using CLI"의 순서(roles → schema → data)를 따른다. 이미지는 `images.tar`를 풀어 `files/` 폴더를 같은 경로로 다시 올린다.
 
+## 이미지 S3 이전·대조 (MEG-352)
+
+**사람이 로컬에서 `copy` 미리 보기 → `copy --apply` → `verify` 순서로 실행한다.** 스크립트는 `backend/scripts/copy_images.py`다. S3 버킷과 권한(MEG-349)을 적용한 뒤에 쓸 수 있고, 2026-12-23 현재 실제 저장소에서 실행한 적은 없다.
+
+스크립트가 지키는 것은 다음과 같다.
+
+- `--apply`가 없으면 아무것도 쓰지 않는다.
+- 대상에 없는 파일만 올린다. 내용이나 Content-Type이 다른 파일은 덮어쓰지 않고 개수로 알린다. 어느 쪽에서도 파일을 지우지 않는다.
+- 중간에 멈춰도 다시 실행하면 남은 파일만 올린다.
+- 출력에는 표 이름과 개수, 크기만 남긴다.
+
+**준비**
+
+1. 이미지 행이 든 데이터 덤프를 만든다. 파일의 경로와 대조할 기준이다. 이미지 표는 `public`에만 있으므로 비밀번호 해시가 든 `auth` 스키마는 받지 않는다. `public`에도 사용자 데이터가 있으므로 저장소 폴더 밖에 두고, 끝나면 지운다.
+   ```powershell
+   npx supabase db dump --db-url $env:SUPABASE_DB_URL --data-only --use-copy --schema public -f $env:TEMP\images-data.sql
+   ```
+   되돌릴 때처럼 앱이 다른 Postgres를 쓰고 있으면 그 DB를 `pg_dump --data-only --schema=public`(COPY 형식)으로 덤프한다.
+2. 환경변수를 넣는다. 값은 이슈, PR, 채팅에 옮기지 않는다.
+
+   | 이름 | 내용 |
+   |---|---|
+   | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | 옮길 환경의 Supabase 주소와 secret key |
+   | `SUPABASE_DB_URL` | 1번 덤프에만 쓰는 연결 문자열 |
+   | `AWS_PROFILE` | 같은 환경의 이미지 버킷에 `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`를 할 수 있는 관리자 프로필. 앱의 태스크 역할에는 목록 권한이 없어 쓸 수 없다 |
+
+   **Supabase와 S3가 같은 환경인지 직접 확인한다.** 스크립트는 stg와 prd를 구분하지 못한다.
+
+**Supabase → S3**
+
+노트와 사전은 표와 버킷이 다르므로 따로 실행한다. 아래 짝을 섞지 않는다.
+
+| 표 | Supabase 버킷 | S3 버킷 | 파일 위치 |
+|---|---|---|---|
+| `note_images` | 노트(비공개) | 노트 | `notes/` |
+| `glossary_images` | 사전(**공개 읽기**) | 사전 | `terms/` |
+
+**`--apply` 전에 표와 버킷 두 개의 짝을 눈으로 확인한다.** 어느 한쪽에라도 다른 위치의 파일이 있으면 스크립트가 쓰지 않고 멈춘다. 그러나 대상 버킷이 비어 있으면 잘못 짝지은 것을 알아내지 못한다. 되돌릴 때 짝을 섞으면 비공개 노트 이미지가 공개 버킷에 올라갈 수 있다.
+
+```powershell
+cd backend
+$target = "--table", "note_images", "--supabase-bucket", "<Supabase 노트 버킷>", "--s3-bucket", "<S3 노트 버킷>", "--dump", "$env:TEMP\images-data.sql"
+uv run python -m scripts.copy_images copy --to s3 @target          # 미리 보기
+uv run python -m scripts.copy_images copy --to s3 @target --apply  # 복사한 뒤 양쪽을 다시 읽어 대조
+uv run python -m scripts.copy_images verify @target                # 대조만 다시
+```
+
+전환일에는 쓰기를 멈추고 `storage_delete_jobs`의 `pending` 작업을 모두 처리한 다음 덤프를 새로 만들고 실행한다. 쓰기가 계속되거나 삭제 작업이 남아 있으면 "행 없는 파일"로 실패할 수 있다.
+
+**결과 읽기**
+
+| 종료 코드 | 뜻 |
+|---|---|
+| 0 | `verify`와 `--apply`는 양쪽 파일과 DB 행이 모두 같다. 미리 보기는 복사를 막을 것이 없다는 뜻일 뿐이며, 대조 통과가 아니다 |
+| 3 | 다른 것이 있다. 미리 보기에서는 내용이 다른 파일이나 앱이 읽는 위치 밖의 파일이 있다 |
+| 1, 2 | 실행 실패. 1은 연결, 권한, 덤프 오류이고 2는 인수나 환경변수 오류다 |
+
+| 출력 | 확인할 것 |
+|---|---|
+| 파일 없는 행 | 화면에서 깨질 이미지다. 원본에 파일이 있는지 본다 |
+| 행 없는 파일 | 남은 삭제 작업이나 덤프 뒤에 올린 파일인지 본다 |
+| 대상에만 있는 파일, S3에만 n개 | **전날 복사한 뒤 앱에서 지운 이미지**인지 본다. Supabase에서만 지워지고 S3에는 남는다. 미리 보기는 0이어도 `--apply`와 `verify`는 3으로 끝난다. 아래 방법으로 경로를 찾아 사람이 S3에서 지운다 |
+| 내용이나 형식이 다름 | 어느 쪽이 맞는지 사람이 정한다. 아래 방법으로 경로를 찾아 맞지 않는 파일을 사람이 지우고 다시 실행한다 |
+| 앱이 읽는 위치 밖의 파일 | 표와 버킷을 잘못 짝지었는지 먼저 본다. 짝이 맞는데도 있으면 앱 역할이 S3에서 읽을 수 없는 파일이므로, 까닭을 확인해 정리해야 복사할 수 있다 |
+| 모두 0개 | 환경이나 버킷을 잘못 골랐는지 본다. 비어 있는 것끼리도 "일치"로 끝나므로 개수를 예상한 값과 비교한다 |
+
+**어느 파일이 다른지 찾기**
+
+스크립트는 경로를 출력하지 않는다. 양쪽을 로컬에 내려받아 비교한다. 결과에 경로가 나오므로 이슈, PR, 채팅에 옮기지 않는다.
+
+```powershell
+# backend 폴더에서 실행한다. $check는 새 폴더여야 한다.
+$check = "$env:TEMP\images-check"
+uv run python -m scripts.backup_images --bucket "<Supabase 노트 버킷>" --table note_images --dump "$env:TEMP\images-data.sql" --out "$check\supabase"
+aws s3 cp "s3://<S3 노트 버킷>/" "$check\s3\files" --recursive --only-show-errors
+function Get-Images($folder) {
+  Push-Location $folder
+  Get-ChildItem -Recurse -File | ForEach-Object { [pscustomobject]@{ Path = Resolve-Path -Relative -LiteralPath $_.FullName; Hash = (Get-FileHash -LiteralPath $_.FullName).Hash } }
+  Pop-Location
+}
+Compare-Object @(Get-Images "$check\supabase\files") @(Get-Images "$check\s3\files") -Property Path, Hash | Sort-Object Path | Format-Table Path, SideIndicator
+```
+
+- `<=`는 Supabase에만, `=>`는 S3에만 있는 파일이다. 같은 경로가 두 번 나오면 내용이 다른 파일이다.
+- DB 행과 Supabase 파일의 차이는 `$check\supabase\manifest.json`의 `missing_files`(파일 없는 행)와 `extra_files`(행 없는 파일)에 있다.
+- 여기에 나오지 않는데 "내용이나 형식이 다름"이 있으면 Content-Type만 다른 것이다. Supabase 값은 SQL Editor에서 `select name, metadata->>'mimetype' from storage.objects where bucket_id = '<버킷>'`으로, S3 값은 `aws s3api head-object --bucket <버킷> --key <경로> --query ContentType`으로 본다.
+- 확인이 끝나면 `$check` 폴더를 지운다.
+
+`verify`가 0이어도 앱의 읽기 권한까지 확인한 것은 아니다. 전환한 뒤 화면에서 이미지를 열어 본다.
+
+**되돌리기 (S3 → Supabase)**
+
+1. 쓰기를 멈추고, 지금 앱이 쓰는 DB를 새로 덤프한다.
+2. `--to supabase`로 바꿔 미리 보기와 `--apply`를 차례로 실행한다. 전환 뒤 S3에 새로 올린 이미지가 Supabase에 복사된다.
+3. 전환 뒤 S3에서 지운 이미지는 Supabase에 남아 있어 "Supabase에만 n개"로 실패한다. `storage_delete_jobs`에서 전환 뒤 `done`이 된 경로를 확인해 사람이 Supabase에서도 지운다. 스크립트는 지우지 않는다.
+4. `verify`가 0인지 확인한다.
+
 ## NRAG Aurora (MEG-306)
 
 CS Agent가 노트 문단을 의미로 찾을 때 쓰는 벡터 저장소다. 설계는 MEG-306 "Aurora 아키텍처 설계 v0.3"(결정 A1~A10)을 따른다. 동기화 작업이 Supabase 노트를 문단으로 나눠 임베딩을 넣고, FastAPI가 질의할 때 읽는다. 앱·동기화의 IAM 권한은 아래 "NRAG 앱·동기화 권한" 절에 있고, 앱·동기화 코드는 이 폴더에 없다.
