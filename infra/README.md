@@ -28,6 +28,7 @@ AWS 계정의 비용 경보, 감사 로그, 감사 이벤트 알림을 Terraform
 | `nrag-aurora/` | VPC `<owner>-nrag-aurora`(사설 서브넷 2개, 인바운드 없는 보안 그룹), Aurora PostgreSQL Serverless v2 클러스터 `<owner>-nrag-aurora`·writer 1대·파라미터 그룹, 시크릿 `<owner>-nrag-{reader,writer}-{stg,prd}`, ACU 경보·SNS 토픽 `<owner>-nrag-aurora-alerts` | ap-northeast-2 | 새로 만듦(MEG-306). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. DB 안의 스키마는 `nrag-db/`. "NRAG Aurora" 절 참고 |
 | `nrag-sync/` | IAM 역할 `<owner>-nrag-sync-stg`·`<owner>-nrag-sync-prd`(GitHub OIDC)와 동기화 정책 | 글로벌(조회·호출 리전 ap-northeast-2) | 새로 만듦(MEG-306). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "NRAG 앱·동기화 권한" 절 참고 |
 | `app/` | `nrag-aurora` VPC 안의 인터넷 게이트웨이·공개 서브넷 4개·보안 그룹 2개, Route 53 호스팅 영역, ACM 인증서, ALB `<owner>-cs-app`, ECR `<owner>-cs-app-<env>-{backend,frontend}`, ECS 클러스터·서비스, 로그 그룹, 시크릿 `<owner>-cs-app-<env>`, IAM 역할 `<owner>-cs-app-<env>-{execution,task,deploy}` | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-345). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 기반" 절 참고 |
+| `app-images/` | 이미지 버킷 `<owner>-cs-learning-{note,glossary}-images-<env>`(공개 차단·SSE-S3·TLS 강제·버전 관리·14일 보관), `app/` 태스크 역할에 붙이는 이미지 권한 정책 `app-images` | ap-northeast-2(정책은 글로벌) | 새로 만듦(MEG-349). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 이미지 버킷" 절 참고 |
 
 `imports.tf`의 `import` 블록이 콘솔 리소스를 상태로 가져온다. 가져온 리소스는 `plan`에서 변경·삭제가 0건이어야 한다.
 
@@ -793,9 +794,9 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 - **ALB:** HTTP는 HTTPS로 돌린다. 주소(Host 헤더)가 맞지 않으면 403이다. 유휴 시간은 120초이고(AI 설명 최악 약 65초), `X-Forwarded-For`는 덧붙이기·포트 없음이다(MEG-339). 상태 확인은 nginx `/health`다. stg에서는 `/api/health`가 401이라 쓰지 않는다(MEG-344).
 - **태스크:** nginx(frontend)와 FastAPI(backend) 두 컨테이너, 종료 대기 120초. 백엔드는 `AI_AUTH_MODE=task_role`(D-082)로 태스크 역할을 쓴다. stg nginx는 `SITE_ACCESS=password`, prd는 `public`이다(D-083). ECS Exec는 끈다. 켜면 태스크 안에서 시크릿을 볼 수 있다.
 - **배포와 Terraform의 경계:** 서비스가 쓰는 태스크 정의 버전과 태스크 수는 배포 워크플로(6번 이슈)만 바꾼다. Terraform은 둘의 차이를 무시한다. Terraform으로 환경변수를 바꾸면 새 태스크 정의 버전만 생기고, 다음 배포 때 반영된다.
-- **역할 경계:** 실행 역할은 자기 환경의 이미지·로그·앱 시크릿만 다룬다. 태스크 역할은 Bedrock 생성 모델(글로벌 추론 프로필), 서울 Titan, Data API, 자기 환경의 NRAG reader 시크릿만 쓴다. 배포 역할은 자기 환경의 ECR 저장소에 올리고, 자기 환경의 서비스만 바꾸고, 자기 환경의 두 역할만 넘길 수 있다. 태스크 정의 등록은 자기 환경 패밀리(`<owner>-cs-app-<env>`)에만 할 수 있고, 서비스에는 그 패밀리 버전만 올릴 수 있다. 조회·목록은 리소스를 지정할 수 없어 모든 패밀리에 열려 있다.
+- **역할 경계:** 실행 역할은 자기 환경의 이미지·로그·앱 시크릿만 다룬다. 태스크 역할은 Bedrock 생성 모델(글로벌 추론 프로필), 서울 Titan, Data API, 자기 환경의 NRAG reader 시크릿만 쓴다. 이미지 버킷 권한은 `app-images/`가 따로 붙인다. 배포 역할은 자기 환경의 ECR 저장소에 올리고, 자기 환경의 서비스만 바꾸고, 자기 환경의 두 역할만 넘길 수 있다. 태스크 정의 등록은 자기 환경 패밀리(`<owner>-cs-app-<env>`)에만 할 수 있고, 서비스에는 그 패밀리 버전만 올릴 수 있다. 조회·목록은 리소스를 지정할 수 없어 모든 패밀리에 열려 있다.
 - **실행 역할 신뢰:** AWS 문서 예시대로 조건 없이 `ecs-tasks.amazonaws.com`만 받는다. 태스크 역할은 이 계정 ECS 리소스(`aws:SourceAccount`·`aws:SourceArn`)로 좁힌다.
-- **app_settings:** 허용한 이름 11개만 받는다(`variables.tf`). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 8개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 지금 `supabase`만 받는다. 앱에는 `s3` 선택지가 있지만 S3 버킷과 태스크 역할 권한이 아직 없어 plan에서 막고, MEG-349(버킷·권한) 적용 뒤 허용한다. 그 뒤 `s3`로 바꿀 때는 버킷 이름 두 개도 S3 버킷으로 함께 바꾼다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
+- **app_settings:** 허용한 이름 11개만 받는다(`variables.tf`). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 8개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 지금 `supabase`만 받는다. 앱에는 `s3` 선택지가 있지만 S3 버킷과 태스크 역할 권한이 아직 없어 plan에서 막고, MEG-349(버킷·권한) 적용 뒤 허용한다("앱 이미지 버킷" 절의 "앱을 S3로 바꿀 때"). 그 뒤 `s3`로 바꿀 때는 버킷 이름 두 개도 S3 버킷으로 함께 바꾼다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
 - **ARN 참조:** VPC(`Name` 태그), 클러스터, NRAG reader 시크릿, GitHub OIDC 공급자를 이름으로 찾는다. `nrag-aurora/`와 `github-oidc/`를 적용한 뒤에만 plan이 된다.
 - **시간 과금:** ALB, 실행 중인 Fargate 태스크, 공인 IPv4 주소(ALB·태스크), 호스팅 영역, 시크릿이 과금된다. stg 태스크는 쓰지 않을 때 0개로 둘 수 있다. ALB와 호스팅 영역은 0개여도 과금되므로 수업이 끝나면 "정리(삭제) 방법"대로 지운다.
 - **시험:** `tests/boundaries.tftest.hcl`이 모의 공급자로 위 경계를 확인한다. AWS를 부르지 않는다.
@@ -920,6 +921,69 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 
 **되돌리기:** "정리(삭제) 방법"의 앱 기반 단계를 따른다.
 
+## 앱 이미지 버킷 (MEG-349)
+
+노트·사전 이미지를 담을 비공개 S3 버킷과, 앱 태스크 역할이 그 버킷을 쓰는 권한이다. 설계는 MEG-336 "이미지 S3 이전 설계 점검 v4"의 4절과 6절 A를 따른다. stg만 승인했다(2026-12-23). **이 폴더를 적용해도 앱은 계속 Supabase Storage를 쓴다.** 앱을 S3로 바꾸는 일은 아래 "앱을 S3로 바꿀 때"에서 따로 한다.
+
+**구성**
+
+- **버킷:** 환경마다 `<owner>-cs-learning-note-images-<env>`와 `<owner>-cs-learning-glossary-images-<env>`. 공개 차단 4개, ACL 끔, SSE-S3, 버전 관리를 켠다.
+- **보관:** 지우거나 덮어쓴 이미지는 14일 동안 이전 버전으로 남고 그 뒤에는 복구할 수 없다(2026-12-16 결정). 별도 백업은 없다. 끊긴 업로드 조각은 1일 뒤 지운다.
+- **버킷 정책:** TLS가 아닌 요청을 거부한다. 객체는 `image_admin_arns`(관리자)와 그 환경의 태스크 역할만 다룬다. 이전 버전을 읽거나 지우는 일, 수명 주기·버전 관리·복제·Object Lock 설정을 바꾸는 일은 관리자만 한다. 다른 사용자가 파일 이름 목록을 보는 것(`ListBucket`)은 막지 않는다. 버킷 정책 변경도 `db-backup/`과 같은 까닭으로 막지 않는다.
+- **`prevent_destroy`:** 버킷에 켜 두었다. `environments`에서 환경을 빼거나 `terraform destroy`를 실행하면 plan 단계에서 멈춘다.
+
+| 태스크 역할 권한 | 노트 버킷 `notes/*` | 사전 버킷 `terms/*` |
+|---|---|---|
+| `s3:GetObject` | 허용 | 허용 |
+| `s3:PutObject` | 없음 | 허용 |
+| `s3:DeleteObject` | 허용 | 허용 |
+| `s3:ListBucket`, `s3:DeleteObjectVersion` | 없음 | 없음 |
+
+`ListBucket`이 없어 앱이 없는 파일을 열면 404가 아니라 403이 나온다. 403을 곧바로 권한 문제로 판단하지 않는다.
+
+**적용 순서 (사람, 로컬)**
+
+`app/`을 같은 환경에 먼저 적용해야 한다(stg는 적용했다). 이 폴더는 태스크 역할을 조회하지 않고 이름으로 가리킨다. 그래서 역할이 없거나 `owner`가 `app/`과 달라도 plan은 되고, 정책을 붙이는 apply에서 `NoSuchEntity`로 실패한다. 이때 버킷은 이미 만들어졌을 수 있다. `owner`가 틀렸다면 값만 고쳐 다시 적용하지 말고, 만들어진 버킷을 어떻게 할지 먼저 확인한다.
+
+1. 계획을 만든다. `owner`는 `app/`과 같은 값이다. `image_admin_arns`에는 apply하는 본인의 ARN을 넣는다. SSO로 로그인했으면 "DB·이미지 백업" 절의 `backup_admin_arns`처럼 경로가 들어간 역할 ARN을 넣는다.
+   ```powershell
+   cd infra\app-images
+   Copy-Item terraform.tfvars.example terraform.tfvars   # owner와 image_admin_arns를 채운다
+   aws sts get-caller-identity --query Arn --output text
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `Plan: 15 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. 버킷 2개에 설정까지 7개씩, 역할 정책 1개).
+2. 적용하고 다시 plan한다. 버킷 이름은 이슈나 PR에 옮기지 않는다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   terraform plan     # No changes.여야 한다
+   terraform output bucket_names
+   ```
+3. 관리자가 아닌 자격증명이 있으면 객체 읽기가 거부되는지 확인한다. 없으면 이슈에 미검증으로 남긴다.
+
+**앱을 S3로 바꿀 때** (MEG-336 분할안 E, 이 폴더를 적용한 뒤)
+
+지금은 `app/variables.tf`가 `IMAGE_STORAGE = "s3"`를 거부한다. PR을 병합해도 버킷은 사람이 apply해야 생기므로 이 제한은 MEG-349에서 풀지 않았다. E에서 다음 순서로 푼다.
+
+1. `app/variables.tf`의 `IMAGE_STORAGE` 값 검사에서 버킷이 있는 환경(stg)만 `s3`를 허용하고, `app/tests/boundaries.tftest.hcl`의 `reject_s3_image_storage_until_meg_349`를 그에 맞게 고치는 PR을 병합한다. prd는 버킷을 만들 때까지 계속 막는다.
+2. 이미지를 S3로 복사하고 대조한다.
+3. `app/terraform.tfvars`의 `app_settings.stg`에서 `IMAGE_STORAGE`를 `s3`로, `NOTE_IMAGE_BUCKET`과 `GLOSSARY_IMAGE_BUCKET`을 위 `bucket_names`의 `note`와 `glossary` 값으로 함께 바꿔 적용한다. 다음 배포 때 반영된다.
+
+**prd를 더할 때** (따로 승인받은 뒤): `app/`의 prd를 먼저 적용하고 `environments = ["stg", "prd"]`로 바꿔 plan·apply한다.
+
+**이미지는 남기고 `app/`만 지울 때:** 이 폴더가 붙인 정책이 남아 있으면 태스크 역할을 지울 수 없다. 앱 기반을 지우기 전에 정책만 뗀다.
+
+```powershell
+cd infra\app-images
+terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to destroy
+```
+
+태스크 역할이 없는 동안 이 폴더의 plan에는 정책 추가(stg만이면 `1 to add`)가 계속 나온다. 이때는 그대로 apply하지 않는다. 버킷 정책의 관리자 ARN처럼 버킷 쪽만 바꿀 때는 `"-target=aws_s3_bucket_policy.image"`로 좁혀 적용한다. `app/`을 다시 적용한 뒤 이 폴더를 적용하면 정책이 다시 붙는다.
+
+버킷까지 지울 때는 "정리(삭제) 방법" 7단계의 앞부분(`app-images/`)을 따른다. 태스크 역할이 이미 없어도 된다. 정책을 먼저 뗐으므로 지워지는 리소스는 15개가 아니라 14개다(stg만일 때).
+
 ## 정리(삭제) 방법
 
 수업이 끝나면 이 폴더가 만든 리소스와 상태 버킷을 모두 지운다. 사람이 PowerShell에서 실행한다. `$o`는 owner, `$log`는 로그 버킷 이름, `$state`는 상태 버킷 이름이다.
@@ -956,7 +1020,16 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 9 destroyed.`여야 한다.
-7. **앱 기반을 지운다.** 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
+7. **앱 이미지 버킷과 앱 기반을 지운다.** `app-images/`를 적용했다면 먼저 지운다. 이 폴더가 붙인 정책이 남아 있으면 태스크 역할이 지워지지 않는다. 앱이 S3를 쓰고 있었다면 서비스를 먼저 멈추고, 보관할 이미지를 내려받는다. 버전 관리가 켜져 있으므로 S3 콘솔에서 이미지 버킷마다 **비우기(Empty)** 를 누른다. `app-images/main.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
+   ```powershell
+   cd app-images
+   terraform destroy
+   git checkout -- main.tf
+   cd ..
+   ```
+   마지막 줄이 `Destroy complete! Resources: 15 destroyed.`여야 한다(stg만일 때). `app/`을 먼저 지워 정책을 이미 뗐다면 14개다.
+
+   그다음 앱 기반을 지운다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
    ```powershell
    cd app
    aws ecs update-service --region ap-northeast-2 --cluster "$o-cs-app" --service "$o-cs-app-stg" --desired-count 0 --query service.desiredCount
@@ -1015,6 +1088,8 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    aws iam get-role --role-name "$o-cs-app-stg-deploy"      # NoSuchEntity
    aws iam get-role --role-name "$o-cs-app-stg-execution"   # NoSuchEntity
    aws iam get-role --role-name "$o-cs-app-stg-task"        # NoSuchEntity
+   aws s3api head-bucket --bucket "$o-cs-learning-note-images-stg"       # 404
+   aws s3api head-bucket --bucket "$o-cs-learning-glossary-images-stg"   # 404
    aws route53 list-hosted-zones --query "HostedZones[].Name"   # 앱 도메인이 없어야 한다
    aws secretsmanager list-secrets --region ap-northeast-2 --include-planned-deletion --filters "Key=name,Values=$o-cs-app-" --query "SecretList[].[Name,DeletedDate]" --output text   # 모두 DeletedDate가 있어야 한다
    aws logs describe-log-groups --region ap-northeast-2 --log-group-name-prefix "/ecs/$o-cs-app-" --query "logGroups[].logGroupName"
@@ -1031,7 +1106,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 - 비용 이상 탐지 모니터 이름은 콘솔에서 `Daily summaries`로 잘못 저장돼 있었다. 가져오기가 끝난 뒤 `<owner>-cs-learning-cost-monitor`로 고쳤다(제자리 변경).
 - `alerts.tf` 리소스 이름을 바꾸면 토픽과 구독이 새로 만들어지므로 확인 메일 2통을 다시 눌러야 한다.
 - `sts_event_region`은 백엔드 `BEDROCK_REGION`과 같아야 한다. 백엔드 리전을 바꾸면 이 값도 바꾼다.
-- 로컬 검사: `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate`. `infra/`, `infra/github-oidc/`, `infra/vercel-oidc/`, `infra/db-backup/`, `infra/nrag-aurora/`, `infra/nrag-sync/`, `infra/app/`에서 각각 실행한다. `infra/app/`은 `terraform test`(모의 공급자)도 돌린다. PR CI에서는 Terraform을 실행하지 않는다. `main` 병합 뒤의 CD만 실행한다.
+- 로컬 검사: `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate`. `infra/`, `infra/github-oidc/`, `infra/vercel-oidc/`, `infra/db-backup/`, `infra/nrag-aurora/`, `infra/nrag-sync/`, `infra/app/`, `infra/app-images/`에서 각각 실행한다. `infra/app/`과 `infra/app-images/`는 `terraform test`(모의 공급자)도 돌린다. PR CI에서는 Terraform을 실행하지 않는다. `main` 병합 뒤의 CD만 실행한다.
 - provider를 올릴 때는 `terraform providers lock -platform=windows_amd64 -platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64`로 잠금 파일을 갱신해 커밋한다.
 
 ### 백업 이미지 다운로드 진단 보완 (MEG-94)
