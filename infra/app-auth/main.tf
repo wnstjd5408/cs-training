@@ -45,9 +45,10 @@ resource "aws_cognito_user_pool" "app" {
 
   # 이메일 자동 확인(MEG-362). AWS 문서: 자동 확인 속성이 없는 풀에서는 CSV 계정 가져오기 작업이 시작되지 않는다
   # (MEG-361). 만든 뒤에도 바꿀 수 있는 설정이다(UpdateUserPool).
-  # 켜면 이메일을 바꿀 때 확인 코드 메일이 나간다. 같은 요청에 email_verified=true를 넣으면 나가지 않는다
+  # 켜면 이메일을 바꿀 때 확인 코드 메일이 나갈 수 있다. 같은 요청에 email_verified=true를 넣으면 나가지 않는다
   # (AdminUpdateUserAttributes 문서). 사용자는 클라이언트 쓰기 속성 제한으로 자기 이메일을 바꿀 수 없다.
-  # 계정 생성(SUPPRESS)과 CSV 가져오기는 이 설정과 상관없이 메일을 보내지 않는다(README "앱 인증 사용자 풀").
+  # 계정 생성(SUPPRESS)은 메일을 보내지 않는다. CSV 가져오기는 보내지 않을 것으로 보지만 문서에 명시가 없어
+  # 첫 연습에서 확인한다(README "앱 인증 사용자 풀").
   auto_verified_attributes = ["email"]
 
   # [바꿀 수 없음] Username과 이메일 별칭의 대소문자를 구분하지 않는다.

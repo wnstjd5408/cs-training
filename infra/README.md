@@ -1131,10 +1131,10 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
   | 동작 | 메일 | 근거 |
   |---|---|---|
   | 앱·운영자가 `AdminCreateUser`로 계정 생성(`SUPPRESS`, `email_verified=true`) | 나가지 않는다 | [AdminCreateUser](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminCreateUser.html): `SUPPRESS`면 메일을 보내지 않는다 |
-  | CSV 가져오기(`email_verified=TRUE`) | 나가지 않는다 | 가져오기 안내 문서: 가져온 사용자에게 메시지를 보내는 단계가 없다. 메일은 비밀번호 재설정 때만 나가고, 이 풀은 재설정이 `admin_only`다 |
-  | 운영자가 `AdminUpdateUserAttributes`로 이메일 변경 | **같은 요청에 `email_verified=true`를 넣지 않으면 확인 코드 메일이 나간다.** 그동안 새 이메일은 확인되지 않은 상태라 그 주소로 로그인할 수 없다 | [AdminUpdateUserAttributes](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminUpdateUserAttributes.html): `email_verified=true`를 함께 넣으면 확인 메시지를 보내지 않는다 |
+  | CSV 가져오기(`email_verified=TRUE`) | **나가지 않을 것으로 본다(미검증).** 첫 연습은 본인이 받을 수 있는 주소 한두 개로 확인한다 | 가져오기 안내 문서는 가져올 때 메일이 나가는지 적지 않는다. 문서가 말하는 메일은 비밀번호 재설정 코드뿐이고, 이 풀은 재설정이 `admin_only`다 |
+  | 운영자가 `AdminUpdateUserAttributes`로 이메일 변경 | **같은 요청에 `email_verified=true`를 넣지 않으면 확인 코드 메일이 나갈 수 있다.** 그동안 새 이메일은 확인되지 않은 상태가 된다. 이 풀은 변경 전 확인(`attributes_require_verification_before_update`)을 켜지 않았으므로, 사용자는 새 이메일로도 원래 이메일로도 로그인하지 못할 수 있다. 복구는 운영자가 `email_verified=true`로 다시 설정한다 | [AdminUpdateUserAttributes](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminUpdateUserAttributes.html): `email_verified=true`를 함께 넣으면 확인 메시지를 보내지 않는다. 넣지 않았을 때 메일이 꼭 나가는지는 이 문서에 없다 |
   | 사용자가 자기 토큰으로 이메일 변경 | 할 수 없다 | 클라이언트 쓰기 속성이 `locale` 하나다(아래) |
-  | 사용자가 자기 토큰으로 확인 코드 요청(`GetUserAttributeVerificationCode`) | 자기 이메일로 나갈 수 있다 | 아래 "알려진 남은 위험"과 같은 길이다. 다른 사람에게는 보낼 수 없다 |
+  | 사용자가 자기 토큰으로 확인 코드 요청(`GetUserAttributeVerificationCode`) | 자기 이메일로 나갈 수 있다 | 아래 "알려진 남은 위험"과 같은 길이다. 다른 사람에게는 보낼 수 없다. 다만 기본 발송 한도는 계정 단위로 알려져 있어(미검증), 한 사용자가 거듭 요청하면 공용 계정의 다른 풀이 쓸 몫을 줄일 수 있다 |
 
   운영자가 이메일을 바꿀 때는 항상 `email_verified=true`를 함께 넣는다. 기본 발송은 하루 발송 수 한도가 낮으므로 대량 메일 경로로 쓰지 않는다.
 - **로그인 이름:** `Username`은 앱이 만든 UUID이고 사용자는 이메일(별칭)로 로그인한다. 대소문자를 구분하지 않는다. 별칭은 확인된 이메일에만 동작하므로 계정을 만들 때 `email_verified=true`를 함께 넣는다.
@@ -1178,7 +1178,7 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 | 클라이언트 비밀 | 없음 | 같은 풀에 새 클라이언트. 모두 다시 로그인한다 |
 | 클라이언트 ID | AWS가 정한다 | 같은 풀에 새 클라이언트 |
 
-요금제, 비밀번호 규칙, 복구 방식, 삭제 보호, MFA, 토큰 수명, 회전, 로그인 흐름, 쓰기 속성은 나중에 바꿀 수 있다. 풀의 리전은 바꿀 수 없다.
+요금제, 비밀번호 규칙, 복구 방식, 삭제 보호, MFA, 이메일 자동 확인, 토큰 수명, 회전, 로그인 흐름, 쓰기 속성은 나중에 바꿀 수 있다. 풀의 리전은 바꿀 수 없다.
 
 **적용 순서 (사람, 로컬, 생성 승인 뒤)**
 
@@ -1192,6 +1192,7 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    terraform plan "-out=plan.tfplan"
    ```
    `Plan: 3 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. 풀 1개, 클라이언트 1개, 역할 정책 1개).
+   **stg 풀은 이미 있다(2026-12-23 적용).** 이메일 자동 확인(MEG-362)만 더할 때는 `Plan: 0 to add, 1 to change, 0 to destroy.`이고 `aws_cognito_user_pool.app["stg"]`가 `update in-place`여야 한다. 계정 가져오기 역할(MEG-361)도 함께 처음 적용하면 그 리소스만큼 `to add`가 늘어난다. 풀에 `must be replaced`나 삭제가 보이면 적용하지 않는다.
 2. 적용하고 다시 plan한다. 풀 ID와 클라이언트 ID는 이슈나 PR에 옮기지 않는다.
    ```powershell
    terraform apply plan.tfplan
@@ -1204,10 +1205,11 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    $pool   = (terraform output -json user_pool_ids | ConvertFrom-Json).stg
    $client = (terraform output -json client_ids | ConvertFrom-Json).stg
    aws cognito-idp describe-user-pool-client --region ap-northeast-2 --user-pool-id $pool --client-id $client --query "UserPoolClient.[ExplicitAuthFlows,WriteAttributes,RefreshTokenRotation,EnableTokenRevocation,PreventUserExistenceErrors]"
-   aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query "UserPool.[UserPoolTier,DeletionProtection,AliasAttributes,UsernameConfiguration.CaseSensitive,AdminCreateUserConfig.AllowAdminCreateUserOnly,AccountRecoverySetting.RecoveryMechanisms[].Name]"
+   aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query "UserPool.[UserPoolTier,DeletionProtection,AliasAttributes,UsernameConfiguration.CaseSensitive,AdminCreateUserConfig.AllowAdminCreateUserOnly,AccountRecoverySetting.RecoveryMechanisms[].Name,AutoVerifiedAttributes]"
    ```
    - 로그인 흐름이 `ALLOW_ADMIN_USER_PASSWORD_AUTH` 하나다. AWS가 `ALLOW_REFRESH_TOKEN_AUTH`를 더했다면 두 번째 plan에 변경이 나온다.
    - 쓰기 속성이 `locale` 하나다(MEG-303 설계 9절 8번).
+   - 풀의 자동 확인 속성이 `email` 하나다(MEG-362).
    - 두 번째 plan이 `No changes.`다.
 
    하나라도 다르면 값을 고쳐 다시 적용하지 말고 이슈에 남긴다.
