@@ -1125,7 +1125,18 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 **구성**
 
 - **풀 `<owner>-cs-app-<env>`:** Essentials 요금제(월 활성 사용자 1만 명까지 무료, 공용 계정의 다른 풀과 무료 구간을 나눠 쓴다). 자체 가입을 끄고 운영자만 계정을 만든다. 계정 복구는 `admin_only`라 밖에서 재설정 메일을 보내게 할 수 없다. MFA는 끈다. 비밀번호는 8자 이상이고 문자 종류를 강제하지 않는다(사람 결정 2026-12-23). 삭제 보호와 `prevent_destroy`를 켠다.
-- **메일:** 메일 설정(`email_configuration`)과 자동 확인을 두지 않았지만, 이것만으로 메일이 안 나가는 것은 아니다. Cognito 기본 발송은 살아 있고 `AdminCreateUser`는 `MessageAction=SUPPRESS`가 없으면 초대 메일을 보낸다. 앱과 운영자가 `SUPPRESS`로 계정을 만드는 동안에만 메일이 나가지 않는다. 콘솔에서 계정을 만들 때도 초대 메일을 보내지 않도록 고른다. 앱 쪽 조건은 앱 구현 이슈(MEG-303 설계 6절 ④)의 AC로 넣는다.
+- **메일:** 메일 설정(`email_configuration`)은 두지 않았다. 그렇다고 메일이 안 나가는 것은 아니다. Cognito 기본 발송은 살아 있고 `AdminCreateUser`는 `MessageAction=SUPPRESS`가 없으면 초대 메일을 보낸다. 앱과 운영자가 `SUPPRESS`로 계정을 만드는 동안에만 메일이 나가지 않는다. 콘솔에서 계정을 만들 때도 초대 메일을 보내지 않도록 고른다. 앱 쪽 조건은 앱 구현 이슈(MEG-303 설계 6절 ④)의 AC로 넣는다.
+- **이메일 자동 확인(MEG-362):** `auto_verified_attributes = ["email"]`을 켠다. AWS 문서에 따르면 자동 확인 속성이 없는 풀에서는 CSV 계정 가져오기 작업이 시작되지 않는다([Importing users from a CSV file](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-using-import-tool-csv-header.html)). 만든 뒤에도 바꿀 수 있는 설정이라 풀을 교체하지 않는다. 켰을 때 메일이 나가는지는 아래와 같다.
+
+  | 동작 | 메일 | 근거 |
+  |---|---|---|
+  | 앱·운영자가 `AdminCreateUser`로 계정 생성(`SUPPRESS`, `email_verified=true`) | 나가지 않는다 | [AdminCreateUser](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminCreateUser.html): `SUPPRESS`면 메일을 보내지 않는다 |
+  | CSV 가져오기(`email_verified=TRUE`) | **나가지 않을 것으로 본다(미검증).** 첫 연습은 본인이 받을 수 있는 주소 한두 개로 확인한다 | 가져오기 안내 문서는 가져올 때 메일이 나가는지 적지 않는다. 문서가 말하는 메일은 비밀번호 재설정 코드뿐이고, 이 풀은 재설정이 `admin_only`다 |
+  | 운영자가 `AdminUpdateUserAttributes`로 이메일 변경 | **같은 요청에 `email_verified=true`를 넣지 않으면 확인 코드 메일이 나갈 수 있다.** 그동안 새 이메일은 확인되지 않은 상태가 된다. 이 풀은 변경 전 확인(`attributes_require_verification_before_update`)을 켜지 않았으므로, 사용자는 새 이메일로도 원래 이메일로도 로그인하지 못할 수 있다. 복구는 운영자가 `email_verified=true`로 다시 설정한다 | [AdminUpdateUserAttributes](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminUpdateUserAttributes.html): `email_verified=true`를 함께 넣으면 확인 메시지를 보내지 않는다. 넣지 않았을 때 메일이 꼭 나가는지는 이 문서에 없다 |
+  | 사용자가 자기 토큰으로 이메일 변경 | 할 수 없다 | 클라이언트 쓰기 속성이 `locale` 하나다(아래) |
+  | 사용자가 자기 토큰으로 확인 코드 요청(`GetUserAttributeVerificationCode`) | 자기 이메일로 나갈 수 있다 | 아래 "알려진 남은 위험"과 같은 길이다. 다른 사람에게는 보낼 수 없다. 다만 기본 발송 한도는 계정 단위로 알려져 있어(미검증), 한 사용자가 거듭 요청하면 공용 계정의 다른 풀이 쓸 몫을 줄일 수 있다 |
+
+  운영자가 이메일을 바꿀 때는 항상 `email_verified=true`를 함께 넣는다. 기본 발송은 하루 발송 수 한도가 낮으므로 대량 메일 경로로 쓰지 않는다.
 - **로그인 이름:** `Username`은 앱이 만든 UUID이고 사용자는 이메일(별칭)로 로그인한다. 대소문자를 구분하지 않는다. 별칭은 확인된 이메일에만 동작하므로 계정을 만들 때 `email_verified=true`를 함께 넣는다.
 - **클라이언트 `<owner>-cs-app-<env>-backend`:** 비밀이 없다. 로그인 흐름은 `ADMIN_USER_PASSWORD_AUTH` 하나다. IAM 서명이 필요해 밖에서 부를 수 없다. 토큰 회전을 켜고(유예 60초) 토큰 폐기를 켠다. 없는 계정도 비밀번호가 틀린 것과 같은 오류를 낸다. 액세스·ID 토큰은 1시간, 리프레시 토큰은 7일이다.
 - **`REFRESH_TOKEN_AUTH`를 넣지 않은 까닭:** AWS 문서는 토큰 회전을 켜면 이 흐름을 끄라고 한다. 갱신은 `GetTokensFromRefreshToken`으로 한다.
@@ -1167,7 +1178,7 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 | 클라이언트 비밀 | 없음 | 같은 풀에 새 클라이언트. 모두 다시 로그인한다 |
 | 클라이언트 ID | AWS가 정한다 | 같은 풀에 새 클라이언트 |
 
-요금제, 비밀번호 규칙, 복구 방식, 삭제 보호, MFA, 토큰 수명, 회전, 로그인 흐름, 쓰기 속성은 나중에 바꿀 수 있다. 풀의 리전은 바꿀 수 없다.
+요금제, 비밀번호 규칙, 복구 방식, 삭제 보호, MFA, 이메일 자동 확인, 토큰 수명, 회전, 로그인 흐름, 쓰기 속성은 나중에 바꿀 수 있다. 풀의 리전은 바꿀 수 없다.
 
 **적용 순서 (사람, 로컬, 생성 승인 뒤)**
 
@@ -1180,7 +1191,8 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    terraform init "-backend-config=../backend.hcl"
    terraform plan "-out=plan.tfplan"
    ```
-   처음이면 `Plan: 6 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. 풀, 클라이언트, 태스크 역할 정책, 가져오기 로그 그룹·역할·역할 정책이 하나씩). MEG-354 때 풀을 이미 적용했다면 가져오기용 3개만 `3 to add`로 나온다.
+   처음이면 `Plan: 6 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. 풀, 클라이언트, 태스크 역할 정책, 가져오기 로그 그룹·역할·역할 정책이 하나씩).
+   **stg 풀은 이미 있다(2026-12-23, MEG-354 적용).** 그 위에 가져오기용 3개(MEG-361)와 이메일 자동 확인(MEG-362)을 더하면 `Plan: 3 to add, 1 to change, 0 to destroy.`이고, 바뀌는 1개는 `aws_cognito_user_pool.app["stg"]`의 `update in-place`여야 한다. 가져오기용 3개를 이미 적용했다면 `0 to add, 1 to change`다. **풀에 `must be replaced`나 삭제가 보이면 적용하지 않는다.**
 2. 적용하고 다시 plan한다. 풀 ID와 클라이언트 ID는 이슈나 PR에 옮기지 않는다.
    ```powershell
    terraform apply plan.tfplan
@@ -1193,10 +1205,11 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    $pool   = (terraform output -json user_pool_ids | ConvertFrom-Json).stg
    $client = (terraform output -json client_ids | ConvertFrom-Json).stg
    aws cognito-idp describe-user-pool-client --region ap-northeast-2 --user-pool-id $pool --client-id $client --query "UserPoolClient.[ExplicitAuthFlows,WriteAttributes,RefreshTokenRotation,EnableTokenRevocation,PreventUserExistenceErrors]"
-   aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query "UserPool.[UserPoolTier,DeletionProtection,AliasAttributes,UsernameConfiguration.CaseSensitive,AdminCreateUserConfig.AllowAdminCreateUserOnly,AccountRecoverySetting.RecoveryMechanisms[].Name]"
+   aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query "UserPool.[UserPoolTier,DeletionProtection,AliasAttributes,UsernameConfiguration.CaseSensitive,AdminCreateUserConfig.AllowAdminCreateUserOnly,AccountRecoverySetting.RecoveryMechanisms[].Name,AutoVerifiedAttributes]"
    ```
    - 로그인 흐름이 `ALLOW_ADMIN_USER_PASSWORD_AUTH` 하나다. AWS가 `ALLOW_REFRESH_TOKEN_AUTH`를 더했다면 두 번째 plan에 변경이 나온다.
    - 쓰기 속성이 `locale` 하나다(MEG-303 설계 9절 8번).
+   - 풀의 자동 확인 속성이 `email` 하나다(MEG-362).
    - 두 번째 plan이 `No changes.`다.
 
    하나라도 다르면 값을 고쳐 다시 적용하지 말고 이슈에 남긴다.
@@ -1228,7 +1241,7 @@ terraform destroy "-target=aws_iam_role_policy.auth"   # stg만이면 1 to destr
 
 **사람이 로컬에서 `export` → 가져오기 작업 → `retry` → `map` → `verify` 순서로 실행한다.** Supabase Auth 계정을 비밀번호 해시째 Cognito로 옮기고, 옛 ID와 새 ID(`sub`)의 대응표를 만든다. 스크립트는 `backend/scripts/import_accounts.py`다. 2026-12-23 현재 스크립트를 실제 Supabase와 Cognito에서 실행한 적은 없다. stg 풀은 AWS CLI로 설정과 CSV 머리글만 조회했다(읽기 전용).
 
-> **지금 풀 설정으로는 가져오기를 시작할 수 없다.** AWS 문서는 자동 확인 속성(`auto_verified_attributes`)이 하나도 없는 풀에서는 가져오기 작업이 시작되지 않는다고 한다. 이 폴더의 풀에는 그 설정이 없고, 2026-12-23에 조회한 stg 풀의 `AutoVerifiedAttributes`도 없음(`null`)이었다. `auto_verified_attributes = ["email"]`을 넣을지 사람이 먼저 정하고, 넣는다면 `main.tf`와 모의 시험을 고치는 별도 PR로 적용한다. 만든 뒤에도 바꿀 수 있는 설정이지만, plan에 풀 교체(`must be replaced`)가 나오면 적용하지 않는다. 설정이 없으면 `export`가 해시 파일을 만들기 전에 멈춘다.
+> **가져오기를 시작하려면 풀에 자동 확인 속성이 있어야 한다.** AWS 문서는 자동 확인 속성(`auto_verified_attributes`)이 하나도 없는 풀에서는 가져오기 작업이 시작되지 않는다고 한다. 2026-12-23에 조회한 stg 풀의 `AutoVerifiedAttributes`는 없음(`null`)이었다. 이 폴더는 MEG-362부터 `auto_verified_attributes = ["email"]`을 둔다. 적용했는지는 아래 시작 조건 1에서 확인한다.
 
 **스크립트가 지키는 것**
 
@@ -1253,8 +1266,8 @@ terraform destroy "-target=aws_iam_role_policy.auth"   # stg만이면 1 to destr
 
 **시작 조건**
 
-1. 풀의 자동 확인 속성에 `email`이 있다. **2026-12-23 조회에서 stg 풀의 `AutoVerifiedAttributes`는 없음(`null`)이라 아직 충족하지 않는다.** 위의 별도 PR을 적용한 뒤 시작한다.
-2. `import.tf`의 로그 역할과 로그 그룹이 적용돼 있다. 2026-12-23에 풀을 이미 적용한 stg라면 이 폴더의 plan이 `3 to add, 0 to change, 0 to destroy`여야 한다. 다르면 적용하지 않는다.
+1. 풀의 자동 확인 속성에 `email`이 있다(MEG-362). `aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query "UserPool.AutoVerifiedAttributes"`가 `["email"]`이어야 한다. 2026-12-23 조회에서는 없음(`null`)이었다.
+2. `import.tf`의 로그 역할과 로그 그룹이 적용돼 있다. 위 \"적용 순서\" 1의 plan 기대값을 따른다. 다르면 적용하지 않는다.
 3. 앱의 쓰기와 계정 발급, 비밀번호 변경을 멈췄다. 덤프 뒤에 만든 계정과 바꾼 비밀번호는 옮겨지지 않는다. 아래 "한계"도 읽는다.
 4. `AWS_PROFILE`이 이 풀에 `cognito-idp`의 `DescribeUserPool`, `GetCSVHeader`, `ListUsers`, `AdminCreateUser`, `AdminSetUserPassword`와 가져오기 작업(`*UserImportJob*`), 로그 역할의 `iam:PassRole`, 로그 읽기를 할 수 있는 관리자 프로필이다.
 5. `aws cognito-idp create-user-import-job help`에 `--password-hashing-algorithm`이 나온다. 없으면 AWS CLI를 올린다. 2026년 7월에 나온 기능이라 예전 CLI에는 없다.

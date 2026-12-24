@@ -50,6 +50,12 @@ run "stg_user_pool" {
     error_message = "Usernames and email aliases are case insensitive."
   }
 
+  # A CSV user import job does not start in a pool with no auto-verified attribute (MEG-361, MEG-362).
+  assert {
+    condition     = aws_cognito_user_pool.app["stg"].auto_verified_attributes == toset(["email"])
+    error_message = "Email must be the only auto-verified attribute, or the account import job cannot start."
+  }
+
   assert {
     condition     = length(aws_cognito_user_pool.app["stg"].schema) == 0
     error_message = "No required or custom attributes: they cannot be removed later."
@@ -98,14 +104,14 @@ run "stg_user_pool" {
     error_message = "Passwords: 8 characters or more, no required character classes (decision 2026-12-23)."
   }
 
-  # This pool sends no mail and runs no custom code.
+  # No custom code and no mail setup. Auto verification of email is on (checked above, MEG-362);
+  # callers keep mail off by creating users with SUPPRESS and email_verified=true.
   assert {
     condition = (
-      aws_cognito_user_pool.app["stg"].auto_verified_attributes == null &&
       length(aws_cognito_user_pool.app["stg"].lambda_config) == 0 &&
       length(aws_cognito_user_pool.app["stg"].email_configuration) == 0
     )
-    error_message = "No auto verification, Lambda triggers or mail setup."
+    error_message = "No Lambda triggers or mail setup."
   }
 }
 
