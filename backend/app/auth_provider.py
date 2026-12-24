@@ -1,7 +1,8 @@
 """인증 공급자: 로그인·갱신·세션 폐기·사용자 확인·계정 생성·삭제 (MEG-357).
 
-AuthProvider가 인터페이스이고, 지금 구현은 Supabase Auth 하나다. 세션 타입과 예외는 다음 구현(Cognito, MEG-303 ④)도
-함께 쓴다. profiles와 요청 수 제한 카운터는 DB의 일이라 여기에 넣지 않는다(supabase.py).
+AuthProvider가 인터페이스이고, 구현은 여기의 Supabase Auth와 cognito_auth.py의 Cognito(MEG-360) 둘이다.
+AUTH_PROVIDER로 고른다(config.py, auth.py). 세션 타입과 예외는 두 구현이 함께 쓴다.
+profiles와 요청 수 제한 카운터는 DB의 일이라 여기에 넣지 않는다(supabase.py).
 토큰·이메일·비밀번호·외부 응답 원문은 예외와 로그에 쓰지 않는다.
 """
 
@@ -28,6 +29,22 @@ class AuthCreationUncertain(SupabaseUnavailable):
     def __init__(self, user_id: str):
         self.user_id = user_id
         super().__init__("auth creation outcome unknown")
+
+
+class CreatedUserId(str):
+    """새 계정의 앱 사용자 ID. 지울 때 쓰는 이름이 다른 공급자(Cognito의 Username)는 그 이름을 cleanup_id에 담는다."""
+
+    cleanup_id: str
+
+    def __new__(cls, user_id: str, *, cleanup_id: str) -> "CreatedUserId":
+        value = super().__new__(cls, user_id)
+        value.cleanup_id = cleanup_id
+        return value
+
+
+def cleanup_id_of(user_id: str) -> str:
+    """create_auth_user가 돌려준 값으로 그 계정을 지울 때 넘길 ID. Supabase는 사용자 ID와 같다."""
+    return user_id.cleanup_id if isinstance(user_id, CreatedUserId) else user_id
 
 
 class AuthRateLimited(Exception):
@@ -80,6 +97,9 @@ class SessionTokens:
 class AuthProvider(Protocol):
     """장애는 SupabaseUnavailable(503), 설정 오류는 SupabaseConfigError(500)로 낸다(backend_errors.py)."""
 
+    # revoke_session이 리프레시 토큰으로 끊는지. True면 액세스 토큰이 만료됐어도 갱신하지 않고 바로 끊는다.
+    revokes_by_refresh_token: bool
+
     def sign_in_with_password(self, email: str, password: str, forwarded_for: str | None = None) -> AuthSession | None:
         """맞으면 새 세션, 계정 없음·비밀번호 틀림이면 None이다. 둘을 구분하지 않는다."""
 
@@ -93,14 +113,14 @@ class AuthProvider(Protocol):
         """토큰이 살아 있는 세션이면 사용자 id를, 아니면 None을 돌려준다."""
 
     def create_auth_user(self, email: str, password: str) -> str:
-        """운영자 발급 계정을 만들고 사용자 id를 돌려준다. 메일은 보내지 않는다.
+        """운영자 발급 계정을 만들고 사용자 id를 돌려준다. 메일은 보내지 않는다. 지울 때는 cleanup_id_of로 바꿔 쓴다.
 
         이메일 중복은 EmailExists, 입력 거절은 AccountInputRejected, 호출 한도는 AuthRateLimited,
         결과를 알 수 없으면 AuthCreationUncertain(지울 ID를 담는다)을 낸다.
         """
 
     def delete_auth_user(self, user_id: str) -> None:
-        """발급 중 부분 실패를 보상한다. create_auth_user가 돌려주거나 AuthCreationUncertain에 담은 id만 받는다."""
+        """발급 중 부분 실패를 보상한다. create_auth_user 결과의 cleanup_id_of나 AuthCreationUncertain에 담은 id만 받는다."""
 
 
 # 사용자 쪽 거절(비밀번호 틀림·무효 토큰·끊긴 세션)이 올 수 있는 상태. 404는 넣지 않는다(주소 설정 오류).
@@ -137,6 +157,8 @@ def _is_user_rejection(response: httpx.Response, operation: str, extra: frozense
 
 class SupabaseAuthProvider:
     """Supabase Auth(/auth/v1). 요청과 공통 오류 처리는 SupabaseClient의 것을 쓴다(secret key, D-007)."""
+
+    revokes_by_refresh_token = False
 
     def __init__(self, request: Callable[..., httpx.Response], headers: Callable[..., dict[str, str]]):
         self._request = request

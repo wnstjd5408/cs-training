@@ -29,7 +29,8 @@ APP_ENVS = (ENV_LOCAL, ENV_STG, ENV_PRD)
 
 # stg·prd가 시작할 때 있어야 하는 값. 없으면 요청을 받은 뒤에야 500이 나는 것들이다.
 # IMAGE_STORAGE는 다르다. 빠졌을 때 곧 없앨 Supabase를 조용히 쓰지 않게 한다(MEG-350, 2026-12-23 사람 결정).
-# DB·인증·이미지 저장소를 AWS로 옮기면(MEG-327·303·336) 그 이슈에서 이 목록을 함께 바꾼다.
+# AUTH_PROVIDER도 같은 까닭으로 필수다(MEG-360). cognito면 REQUIRED_WITH_COGNITO도 있어야 한다.
+# DB를 AWS로 옮기면(MEG-327) 그 이슈에서 이 목록을 함께 바꾼다. 그때까지 DB는 cognito에서도 Supabase다.
 REQUIRED_WHEN_DEPLOYED = (
     "ALLOWED_ORIGINS",
     "SUPABASE_URL",
@@ -37,6 +38,7 @@ REQUIRED_WHEN_DEPLOYED = (
     "NOTE_IMAGE_BUCKET",
     "GLOSSARY_IMAGE_BUCKET",
     "IMAGE_STORAGE",
+    "AUTH_PROVIDER",
     "AI_DAILY_BUDGET_USD",
     "AI_MONTHLY_BUDGET_USD",
     "AI_INPUT_USD_PER_MTOK",
@@ -91,11 +93,34 @@ def image_storage(environ: Mapping[str, str] | None = None) -> str:
     return value
 
 
+# 인증 공급자(MEG-360). 로컬·Vercel은 비어 있으면 Supabase다. stg·prd는 필수다(REQUIRED_WHEN_DEPLOYED).
+AUTH_PROVIDER = "AUTH_PROVIDER"
+AUTH_PROVIDER_SUPABASE = "supabase"
+AUTH_PROVIDER_COGNITO = "cognito"
+COGNITO_REGION = "COGNITO_REGION"
+COGNITO_USER_POOL_ID = "COGNITO_USER_POOL_ID"
+COGNITO_CLIENT_ID = "COGNITO_CLIENT_ID"
+
+# cognito일 때 어느 환경에서든 있어야 하는 값. 서명 키를 Supabase 키로 대신하지 않는다(signing.py).
+REQUIRED_WITH_COGNITO = (COGNITO_REGION, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, "SESSION_SIGNING_KEY")
+
+
+def auth_provider_name(environ: Mapping[str, str] | None = None) -> str:
+    """supabase 또는 cognito. 모르는 값은 오류다."""
+    env = os.environ if environ is None else environ
+    value = env.get(AUTH_PROVIDER, "").strip() or AUTH_PROVIDER_SUPABASE
+    if value not in (AUTH_PROVIDER_SUPABASE, AUTH_PROVIDER_COGNITO):
+        # 값 자체는 오류 문구에 넣지 않는다.
+        raise ConfigError(f"AUTH_PROVIDER must be {AUTH_PROVIDER_SUPABASE} or {AUTH_PROVIDER_COGNITO}")
+    return value
+
+
 def check_required_settings() -> None:
-    """stg·prd에서 빠진 설정이 있으면 시작을 막는다. 오류에는 변수 이름만 쓴다."""
-    if not deployed_outside_vercel():
-        return
-    missing = [name for name in REQUIRED_WHEN_DEPLOYED if not os.environ.get(name, "").strip()]
+    """stg·prd에서, 그리고 cognito를 고른 모든 환경에서 빠진 설정이 있으면 시작을 막는다. 오류에는 변수 이름만 쓴다."""
+    required = REQUIRED_WHEN_DEPLOYED if deployed_outside_vercel() else ()
+    if auth_provider_name() == AUTH_PROVIDER_COGNITO:
+        required += REQUIRED_WITH_COGNITO
+    missing = [name for name in required if not os.environ.get(name, "").strip()]
     if missing:
         raise ConfigError(f"missing required settings: {', '.join(missing)}")
 

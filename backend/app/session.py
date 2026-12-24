@@ -1,7 +1,7 @@
 """세션 쿠키 읽기·쓰기 (API spec v0.2 1.2, Q-N10 2026-10-29 결정).
 
 쿠키는 두 개다.
-- SESSION_COOKIE: Supabase 액세스 토큰. 요청마다 Auth로 확인한다.
+- SESSION_COOKIE: 인증 공급자(Supabase Auth 또는 Cognito)의 액세스 토큰. 요청마다 Auth로 확인한다.
 - REFRESH_COOKIE: "{만료 시각}.{서명}.{리프레시 토큰}". 만료 시각은 로그인 시점 + 7일로 고정이고,
   서명 키(app/signing.py)로 서명해 브라우저가 늘릴 수 없다. 갱신할 때도 같은 만료 시각을 이어 쓴다.
 
@@ -21,8 +21,9 @@ from starlette.responses import Response
 
 from app.config import REFRESH_COOKIE, SESSION_COOKIE, SESSION_MAX_AGE_SECONDS
 
-# 리프레시 토큰 모양. 헤더에 실을 수 있는 글자만 받고, 쿠키 크기 한계(약 4KB) 안으로 자른다.
-_REFRESH_TOKEN_SHAPE = re.compile(r"[A-Za-z0-9._~+/=-]{1,2048}")
+# 리프레시 토큰 모양. 헤더에 실을 수 있는 글자만 받고, 쿠키 크기 한계(약 4KB) 안으로 자른다. Cognito 토큰은 2KB에
+# 가까울 수 있어 만료 시각과 서명(최대 46자), 쿠키 이름을 뺀 만큼까지 받는다(MEG-360).
+_REFRESH_TOKEN_SHAPE = re.compile(r"[A-Za-z0-9._~+/=-]{1,4000}")
 _DEADLINE_SHAPE = re.compile(r"[0-9]{1,12}")
 _SIGNATURE_SHAPE = re.compile(r"[0-9a-f]{32}")
 

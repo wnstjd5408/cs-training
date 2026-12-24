@@ -72,6 +72,7 @@ variables {
       AI_MONTHLY_BUDGET_USD  = "10"
       AI_INPUT_USD_PER_MTOK  = "1"
       AI_OUTPUT_USD_PER_MTOK = "2"
+      AUTH_PROVIDER          = "supabase"
     }
     prd = {
       SUPABASE_URL           = "https://prd.example.supabase.co"
@@ -82,6 +83,7 @@ variables {
       AI_MONTHLY_BUDGET_USD  = "10"
       AI_INPUT_USD_PER_MTOK  = "1"
       AI_OUTPUT_USD_PER_MTOK = "2"
+      AUTH_PROVIDER          = "supabase"
     }
   }
 }
@@ -561,6 +563,7 @@ run "reject_reserved_app_setting" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
         AI_AUTH_MODE           = "oidc"
       }
     }
@@ -583,6 +586,7 @@ run "reject_secret_in_app_settings" {
         AI_MONTHLY_BUDGET_USD    = "10"
         AI_INPUT_USD_PER_MTOK    = "1"
         AI_OUTPUT_USD_PER_MTOK   = "2"
+        AUTH_PROVIDER            = "supabase"
         AWS_BEARER_TOKEN_BEDROCK = "not-a-real-value"
       }
     }
@@ -615,6 +619,7 @@ run "reject_placeholder_setting" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
     }
   }
@@ -636,6 +641,7 @@ run "reject_missing_image_storage" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
     }
   }
@@ -658,6 +664,7 @@ run "reject_blank_image_storage_in_prd" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
       prd = {
         SUPABASE_URL           = "https://prd.example.supabase.co"
@@ -668,6 +675,7 @@ run "reject_blank_image_storage_in_prd" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
     }
   }
@@ -688,6 +696,7 @@ run "image_storage_reaches_the_backend" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
         IMAGE_STORAGE          = "supabase"
       }
     }
@@ -716,6 +725,7 @@ run "s3_image_storage_reaches_the_backend" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
     }
   }
@@ -750,6 +760,7 @@ run "reject_s3_with_supabase_note_bucket" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
     }
   }
@@ -771,6 +782,7 @@ run "reject_s3_with_supabase_glossary_bucket" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
     }
   }
@@ -793,6 +805,7 @@ run "reject_s3_with_swapped_buckets" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
     }
   }
@@ -815,6 +828,7 @@ run "reject_supabase_with_s3_bucket" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
     }
   }
@@ -836,6 +850,7 @@ run "reject_supabase_with_s3_note_bucket" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
     }
   }
@@ -861,6 +876,7 @@ run "reject_s3_image_storage_in_prd" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
       prd = {
         SUPABASE_URL           = "https://prd.example.supabase.co"
@@ -871,6 +887,7 @@ run "reject_s3_image_storage_in_prd" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
       }
     }
   }
@@ -891,6 +908,7 @@ run "reject_unknown_image_storage" {
         AI_MONTHLY_BUDGET_USD  = "10"
         AI_INPUT_USD_PER_MTOK  = "1"
         AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
         IMAGE_STORAGE          = "S3"
       }
     }
@@ -899,7 +917,53 @@ run "reject_unknown_image_storage" {
   expect_failures = [var.app_settings]
 }
 
-# MEG-354: the four auth settings are optional. Every other run in this file leaves them out and still passes.
+# AUTH_PROVIDER is required (MEG-360): the only thing wrong in the next two runs is that value.
+run "reject_missing_auth_provider" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+      }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# Only stg is enabled, so the required-value check skips prd and the value check alone must reject the blank.
+run "reject_blank_auth_provider" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL           = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET      = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
+        IMAGE_STORAGE          = "supabase"
+        AI_DAILY_BUDGET_USD    = "1"
+        AI_MONTHLY_BUDGET_USD  = "10"
+        AI_INPUT_USD_PER_MTOK  = "1"
+        AI_OUTPUT_USD_PER_MTOK = "2"
+        AUTH_PROVIDER          = "supabase"
+      }
+      prd = { AUTH_PROVIDER = "" }
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+# MEG-354: the three COGNITO_* settings are optional. Every other run that passes leaves them out.
 run "auth_settings_reach_the_backend" {
   command = apply
 
@@ -935,7 +999,7 @@ run "auth_settings_reach_the_backend" {
   }
 }
 
-# The app has no Cognito code yet and the DB is still Supabase. Every required value is set, so only AUTH_PROVIDER is wrong.
+# The DB is still Supabase, so no profile would match the Cognito user IDs. Every required value is set, so only AUTH_PROVIDER is wrong.
 run "reject_cognito_auth_provider_until_cutover" {
   command = plan
 
