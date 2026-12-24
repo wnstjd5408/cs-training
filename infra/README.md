@@ -29,7 +29,7 @@ AWS 계정의 비용 경보, 감사 로그, 감사 이벤트 알림을 Terraform
 | `nrag-sync/` | IAM 역할 `<owner>-nrag-sync-stg`·`<owner>-nrag-sync-prd`(GitHub OIDC)와 동기화 정책 | 글로벌(조회·호출 리전 ap-northeast-2) | 새로 만듦(MEG-306). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "NRAG 앱·동기화 권한" 절 참고 |
 | `app/` | `nrag-aurora` VPC 안의 인터넷 게이트웨이·공개 서브넷 4개·보안 그룹 3개(ALB·앱·DB 작업)와 Aurora 5432 규칙 4개, Route 53 호스팅 영역, ACM 인증서, ALB `<owner>-cs-app`, ECR `<owner>-cs-app-<env>-{backend,frontend}`, ECS 클러스터·서비스, 로그 그룹, 시크릿 `<owner>-cs-app-<env>`, IAM 역할 `<owner>-cs-app-<env>-{execution,task,deploy}` | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-345). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 기반" 절 참고 |
 | `app-images/` | 이미지 버킷 `<owner>-cs-learning-{note,glossary}-images-<env>`(공개 차단·SSE-S3·TLS 강제·버전 관리·14일 보관), `app/` 태스크 역할에 붙이는 이미지 권한 정책 `app-images` | ap-northeast-2(정책은 글로벌) | 새로 만듦(MEG-349). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 이미지 버킷" 절 참고 |
-| `app-auth/` | Cognito 사용자 풀 `<owner>-cs-app-<env>`(Essentials, 자체 가입 끔, 삭제 보호), 앱 클라이언트 `<owner>-cs-app-<env>-backend`(비밀 없음), `app/` 태스크 역할에 붙이는 Cognito 권한 정책 `app-auth` | ap-northeast-2(정책은 글로벌) | 새로 만듦(MEG-354). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 인증 사용자 풀" 절 참고 |
+| `app-auth/` | Cognito 사용자 풀 `<owner>-cs-app-<env>`(Essentials, 자체 가입 끔, 삭제 보호), 앱 클라이언트 `<owner>-cs-app-<env>-backend`(비밀 없음), `app/` 태스크 역할에 붙이는 Cognito 권한 정책 `app-auth`, 계정 가져오기 로그 그룹과 역할 `<owner>-cs-app-<env>-user-import` | ap-northeast-2(역할과 정책은 글로벌) | 새로 만듦(MEG-354, 가져오기는 MEG-361). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 인증 사용자 풀" 절 참고 |
 
 `imports.tf`의 `import` 블록이 콘솔 리소스를 상태로 가져온다. 가져온 리소스는 `plan`에서 변경·삭제가 0건이어야 한다.
 
@@ -1148,7 +1148,7 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 | `cognito-idp:AdminInitiateAuth`, `AdminCreateUser`, `AdminSetUserPassword`, `AdminDeleteUser` | 허용 | 없음 |
 | 사용자 목록 조회, 속성 수정, 가져오기, 풀 설정 변경 | 없음 | 없음 |
 
-`GetUser`, `GetTokensFromRefreshToken`, `RevokeToken`은 토큰이나 클라이언트 ID로 인가하므로 IAM 권한이 필요 없다. 계정 가져오기에 쓸 CloudWatch 로그 역할은 계정 이전 도구 이슈(MEG-303 설계 6절 ⑤)에서 만든다.
+`GetUser`, `GetTokensFromRefreshToken`, `RevokeToken`은 토큰이나 클라이언트 ID로 인가하므로 IAM 권한이 필요 없다. 계정 가져오기 작업이 결과 로그를 쓰는 역할 `<owner>-cs-app-<env>-user-import`와 로그 그룹(30일 보관)은 `import.tf`에 있다. 이 역할은 Cognito만 맡을 수 있고 자기 환경 풀의 로그 그룹에만 쓴다. 쓰는 방법은 아래 "계정 이전"에 있다.
 
 **알려진 남은 위험: 사용자가 자기 액세스 토큰으로 Cognito를 직접 부를 수 있다**
 
@@ -1191,8 +1191,8 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    terraform init "-backend-config=../backend.hcl"
    terraform plan "-out=plan.tfplan"
    ```
-   `Plan: 3 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. 풀 1개, 클라이언트 1개, 역할 정책 1개).
-   **stg 풀은 이미 있다(2026-12-23 적용).** 이메일 자동 확인(MEG-362)만 더할 때는 `Plan: 0 to add, 1 to change, 0 to destroy.`이고 `aws_cognito_user_pool.app["stg"]`가 `update in-place`여야 한다. 계정 가져오기 역할(MEG-361)도 함께 처음 적용하면 그 리소스만큼 `to add`가 늘어난다. 풀에 `must be replaced`나 삭제가 보이면 적용하지 않는다.
+   처음이면 `Plan: 6 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. 풀, 클라이언트, 태스크 역할 정책, 가져오기 로그 그룹·역할·역할 정책이 하나씩).
+   **stg 풀은 이미 있다(2026-12-23, MEG-354 적용).** 그 위에 가져오기용 3개(MEG-361)와 이메일 자동 확인(MEG-362)을 더하면 `Plan: 3 to add, 1 to change, 0 to destroy.`이고, 바뀌는 1개는 `aws_cognito_user_pool.app["stg"]`의 `update in-place`여야 한다. 가져오기용 3개를 이미 적용했다면 `0 to add, 1 to change`다. **풀에 `must be replaced`나 삭제가 보이면 적용하지 않는다.**
 2. 적용하고 다시 plan한다. 풀 ID와 클라이언트 ID는 이슈나 PR에 옮기지 않는다.
    ```powershell
    terraform apply plan.tfplan
@@ -1236,6 +1236,145 @@ terraform destroy "-target=aws_iam_role_policy.auth"   # stg만이면 1 to destr
 태스크 역할이 없는 동안 이 폴더의 plan에는 정책 추가(stg만이면 `1 to add`)가 계속 나온다. 이때는 그대로 apply하지 않는다. 풀 설정만 바꿀 때는 `"-target=aws_cognito_user_pool.app"`으로, 클라이언트만 바꿀 때는 `"-target=aws_cognito_user_pool_client.app"`으로 좁혀 적용한다. `app/`을 다시 적용한 뒤 이 폴더를 적용하면 정책이 다시 붙는다.
 
 풀까지 지울 때는 "정리(삭제) 방법" 7단계의 `app-auth/` 부분을 따른다.
+
+### 계정 이전 (MEG-361)
+
+**사람이 로컬에서 `export` → 가져오기 작업 → `retry` → `map` → `verify` 순서로 실행한다.** Supabase Auth 계정을 비밀번호 해시째 Cognito로 옮기고, 옛 ID와 새 ID(`sub`)의 대응표를 만든다. 스크립트는 `backend/scripts/import_accounts.py`다. 2026-12-23 현재 스크립트를 실제 Supabase와 Cognito에서 실행한 적은 없다. stg 풀은 AWS CLI로 설정과 CSV 머리글만 조회했다(읽기 전용).
+
+> **가져오기를 시작하려면 풀에 자동 확인 속성이 있어야 한다.** AWS 문서는 자동 확인 속성(`auto_verified_attributes`)이 하나도 없는 풀에서는 가져오기 작업이 시작되지 않는다고 한다. 2026-12-23에 조회한 stg 풀의 `AutoVerifiedAttributes`는 없음(`null`)이었다. 이 폴더는 MEG-362부터 `auto_verified_attributes = ["email"]`을 둔다. 적용했는지는 아래 시작 조건 1에서 확인한다.
+
+**스크립트가 지키는 것**
+
+- 화면에는 개수와 오류 코드만 나온다. 이메일, 해시, 비밀번호, ID는 나오지 않는다.
+- 결과 파일은 git이 무시하는 `backend/.account-import/<env>/`에만 쓴다.
+- 같은 명령을 다시 실행해도 계정이 중복되지 않는다. 로그인할 수 있는 계정은 `retry`가 건너뛰고, 이미 있는 `Username`은 Cognito 가져오기도 건너뛴다.
+- 풀 이름이 `-cs-app-<env>`로 끝나지 않으면 멈춘다. **덤프가 어느 환경의 것인지는 스크립트가 알 수 없으므로 직접 확인한다.** 운영 해시를 stg 풀에 넣지 않는다.
+
+**파일의 보관 위치와 삭제 시점**
+
+모두 운영자 PC의 `backend/.account-import/<env>/`에만 둔다. 저장소 폴더가 OneDrive 같은 클라우드에 동기화되지 않는지 먼저 확인한다. worktree를 지우거나 `git clean -x`를 실행하면 이 폴더도 사라지므로 오래 둘 저장소 폴더에서 실행한다. 이슈, PR, 채팅에는 어떤 파일도 올리지 않는다.
+
+**Windows에서는 폴더 권한이 파일을 보호한다.** 스크립트는 파일을 `0o600`으로 만들지만 Windows에서는 이 값이 다른 사용자의 읽기를 막지 못한다. `source.sql`은 스크립트가 만들지도 않는다. 그래서 1번에서 덤프를 받기 전에 `icacls`로 이 폴더를 본인만 쓸 수 있게 바꾼다. PC 관리자는 권한을 되돌릴 수 있으므로 공용 PC에서는 실행하지 않는다.
+
+| 파일 | 내용 | 지우는 때 |
+|---|---|---|
+| `source.sql` | 덤프 원본. 해시와 사용자 데이터 | `export`가 0으로 끝난 직후 |
+| `import.csv`, `import-retry.csv` | 이메일, **비밀번호 해시** | `verify`가 0으로 끝난 직후. 이전을 중단하면 그날 |
+| `*.tmp`(예: `import.csv.tmp`) | 쓰는 도중 스크립트가 죽으면 남는 임시 파일. **비밀번호 해시나 초기 비밀번호가 들어 있을 수 있다** | 스크립트가 중간에 죽은 것을 안 직후. 늦어도 해시 파일을 지울 때 |
+| `initial-passwords.csv` | 새로 준 초기 비밀번호 | 각 사용자에게 전달한 직후 |
+| `accounts.json`, `mapping.csv` | 옛 ID, 이메일, 대응표(해시 없음) | 되돌리기 기간(전환 뒤 2주)이 끝난 뒤. stg 연습이면 연습이 끝난 뒤 |
+
+**시작 조건**
+
+1. 풀의 자동 확인 속성에 `email`이 있다(MEG-362). `aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query "UserPool.AutoVerifiedAttributes"`가 `["email"]`이어야 한다. 2026-12-23 조회에서는 없음(`null`)이었다.
+2. `import.tf`의 로그 역할과 로그 그룹이 적용돼 있다. 위 \"적용 순서\" 1의 plan 기대값을 따른다. 다르면 적용하지 않는다.
+3. 앱의 쓰기와 계정 발급, 비밀번호 변경을 멈췄다. 덤프 뒤에 만든 계정과 바꾼 비밀번호는 옮겨지지 않는다. 아래 "한계"도 읽는다.
+4. `AWS_PROFILE`이 이 풀에 `cognito-idp`의 `DescribeUserPool`, `GetCSVHeader`, `ListUsers`, `AdminCreateUser`, `AdminSetUserPassword`와 가져오기 작업(`*UserImportJob*`), 로그 역할의 `iam:PassRole`, 로그 읽기를 할 수 있는 관리자 프로필이다.
+5. `aws cognito-idp create-user-import-job help`에 `--password-hashing-algorithm`이 나온다. 없으면 AWS CLI를 올린다. 2026년 7월에 나온 기능이라 예전 CLI에는 없다.
+
+**한계: 다시 덤프해도 이미 가져온 계정의 비밀번호는 바뀌지 않는다.** Cognito 가져오기는 이미 있는 계정을 건너뛴다. 첫 가져오기 뒤 Supabase에서 비밀번호를 바꾼 사용자는 Cognito에 옛 비밀번호로만 로그인할 수 있다. `verify`는 해시를 비교할 수 없어 이 경우에도 0으로 끝난다. 그래서 첫 가져오기부터 전환이 끝날 때까지 Supabase의 비밀번호 변경을 계속 막는다. 덤프를 다시 만드는 것은 아직 옮기지 않은 계정을 더할 때만 쓰고, 비밀번호 변경을 반영하는 방법으로 쓰지 않는다. 그 사이 비밀번호를 바꾼 사용자가 있으면 운영자가 Cognito에서 새 비밀번호를 정해 준다. 이 스크립트에는 그 기능이 없다.
+
+**1. 덤프와 내보내기**
+
+`$env:SUPABASE_DB_URL`에는 옮길 환경의 연결 문자열을 넣는다.
+
+```powershell
+cd infra\app-auth
+$pool = (terraform output -json user_pool_ids | ConvertFrom-Json).stg
+$role = (terraform output -json user_import_role_arns | ConvertFrom-Json).stg
+cd ..\..
+$dir = "$PWD\backend\.account-import\stg"
+New-Item -ItemType Directory -Force $dir | Out-Null
+icacls $dir /inheritance:r /grant:r "$(whoami):(OI)(CI)F"     # 상속 권한을 없애고 본인만 허용한다
+icacls $dir                                                   # 본인 한 줄만 나와야 한다. 다르면 덤프를 받지 않는다
+npx supabase db dump --db-url $env:SUPABASE_DB_URL --data-only --use-copy --schema auth,public -x auth.sessions,auth.refresh_tokens,auth.identities,auth.audit_log_entries,auth.one_time_tokens,auth.flow_state -f "$dir\source.sql"
+cd backend
+$target = "--env", "stg", "--pool-id", $pool
+uv run python -m scripts.import_accounts export @target --dump "$dir\source.sql"
+```
+
+- **0으로 끝나면** `Remove-Item "$dir\source.sql"`로 덤프를 지운다.
+- **3으로 끝나면** "사람이 확인할 계정"이 있다. 아래 표를 보고 원본을 고친 뒤 덤프부터 다시 만든다.
+
+| 출력 | 할 일 |
+|---|---|
+| 새 비밀번호를 줄 계정 | 해시가 없거나, bcrypt가 아니거나, cost가 12를 넘는다. 3번의 `retry`가 초기 비밀번호를 준다 |
+| `profiles`가 없어 옮기지 않는 계정 | 옮기지 않는다. 옛 ID는 `accounts.json`의 `without_profile`에 있다 |
+| 비활성 계정 | 함께 옮긴다. `profiles.is_active=false`가 로그인을 막는다 |
+| 확인할 계정(이메일 미확인, 로그인 차단) | Supabase에서는 로그인할 수 없지만 그대로 옮기면 로그인된다. 옮길 계정이면 Supabase에서 확인 처리하거나 차단을 풀고, 막을 계정이면 `profiles`를 비활성으로 바꾸고 차단을 푼다 |
+| 확인할 계정(이메일 중복, 쓸 수 없는 이메일, 삭제 표시) | 옛 ID는 `accounts.json`의 `blocked`에 있다. 어느 계정을 남길지 정해 Supabase에서 고친다 |
+
+**2. 가져오기 작업**
+
+작업은 계정 전체에서 한 번에 하나만 돌 수 있다. 업로드 주소는 15분 뒤 만료된다. 늦었으면 작업을 새로 만든다.
+
+```powershell
+$csv = "$dir\import.csv"     # 다시 가져올 때는 import-retry.csv
+$job = aws cognito-idp create-user-import-job --region ap-northeast-2 --user-pool-id $pool --job-name "accounts-$(Get-Date -Format yyyyMMddHHmmss)" --cloud-watch-logs-role-arn $role --password-hashing-algorithm BCRYPT --query UserImportJob --output json | ConvertFrom-Json
+curl.exe -sS -o NUL -w "%{http_code}" -T $csv -H "x-amz-server-side-encryption:aws:kms" $job.PreSignedUrl     # 200이어야 한다
+aws cognito-idp start-user-import-job --region ap-northeast-2 --user-pool-id $pool --job-id $job.JobId --query UserImportJob.Status
+aws cognito-idp describe-user-import-job --region ap-northeast-2 --user-pool-id $pool --job-id $job.JobId --query "UserImportJob.[Status,ImportedUsers,SkippedUsers,FailedUsers,CompletionMessage]"
+```
+
+마지막 명령은 `Succeeded`, `Failed`, `Stopped` 중 하나가 나올 때까지 다시 실행한다. `Succeeded`여도 실패한 계정이 있을 수 있으니 `FailedUsers`를 본다. 실패가 있으면 원인을 로그에서 찾는다. 로그에는 CSV 줄 번호와 까닭만 있고 사용자 데이터는 없다.
+
+```powershell
+$group = "/aws/cognito/userpools/$pool/" + (aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query UserPool.Name --output text)
+aws logs filter-log-events --region ap-northeast-2 --log-group-name $group --log-stream-name-prefix $job.JobId --query "events[].[message]" --output text | Select-String "FAILED"
+```
+
+작업이 시작되지 않거나 로그 역할 오류가 나면 역할의 권한을 넓히지 말고 오류 코드를 이슈에 남긴다. AWS 문서의 역할은 `/aws/cognito/*` 전체를 허용하지만 우리 역할은 이 풀의 로그 그룹만 허용한다. 좁힌 권한으로도 작업이 도는지는 확인하지 못했다.
+
+**3. 실패한 계정만 다시 처리**
+
+```powershell
+uv run python -m scripts.import_accounts retry @target          # 미리 보기
+uv run python -m scripts.import_accounts retry @target --apply
+```
+
+- **해시가 있는 계정:** `import-retry.csv`에 빠진 계정만 쓰고 3으로 끝난다. 이 파일로 2번을 다시 한다.
+- **해시가 없는 계정:** 메일을 보내지 않고 계정을 만들어 초기 비밀번호를 정한다. 비밀번호는 `initial-passwords.csv`에 남는다. **`retry`가 0으로 끝난 뒤** 사용자마다 따로 전달한다. 서버 오류(5xx)처럼 적용됐는지 알 수 없는 실패는 비밀번호를 목록에 남겨 두므로, 그 전에는 아직 쓸 수 없는 비밀번호가 섞여 있을 수 있다.
+- **다시 가져와도 실패하는 계정:** 로그에서 까닭을 확인한 뒤 `--new-passwords --apply`로 초기 비밀번호를 준다. **아직 가져오지 않은 모든 계정에 적용되므로 미리 보기의 개수를 먼저 확인한다.**
+- **`AliasExistsException`:** 같은 이메일을 쓰는 다른 계정이 풀에 있다. 어느 쪽을 남길지 사람이 정한다.
+- 중간에 멈췄으면 같은 명령을 다시 실행한다. 0으로 끝날 때까지 되풀이한다.
+
+**4. 대응표와 대조**
+
+```powershell
+uv run python -m scripts.import_accounts map @target
+uv run python -m scripts.import_accounts verify @target
+```
+
+`verify`가 0이면 옮길 계정 수, Cognito 계정 수, 대응표 줄 수가 같고 모두 로그인할 수 있는 상태다. 0이 나오면 해시 파일을 지운다.
+
+```powershell
+Remove-Item "$dir\import.csv", "$dir\import-retry.csv", "$dir\source.sql", "$dir\*.tmp" -ErrorAction SilentlyContinue
+Get-ChildItem $dir -Name     # accounts.json, mapping.csv(와 전달 전의 initial-passwords.csv)만 남아야 한다
+```
+
+| 출력 | 할 일 |
+|---|---|
+| **전환을 멈춘다: 새 ID(`sub`)가 UUID 모양이 아닌 계정** | **전환을 중단하고 MEG-303에 개수를 남긴다.** DB의 `uuid` 열에 넣을 수 없다. AWS는 `sub`가 UUID 표준을 따른다고 보장하지 않는다. 풀을 다시 만들거나 값을 바꿔 넣지 않는다 |
+| 빠진 계정, 로그인할 수 없는 상태 | 3번을 다시 한다. 방금 만든 계정은 목록에 늦게 나올 수 있으니 몇 분 뒤 다시 대조한다 |
+| 목록에 없는 계정 | 풀에서 직접 만든 시험 계정인지 본다. 지울지는 사람이 정한다 |
+| 내보낼 때 사람이 확인할 것으로 남긴 계정 | 1번의 표대로 원본을 고치고 덤프부터 다시 한다 |
+| 대응표가 현재 계정과 다름 | `map`을 다시 실행한다. 풀을 새로 만들었거나 계정을 지웠다가 다시 만들면 `sub`가 바뀐다 |
+
+`mapping.csv`(`old_id,new_id`)는 DB 이전(MEG-327)에서 사용자 ID를 바꿀 때 쓴다. `verify`가 0이 아니면 넘기지 않는다.
+
+**확인한 것**
+
+- 풀의 CSV 머리글에 `password_hash` 열이 있다: 확인함(2026-12-23, stg 풀 `get-csv-header` 응답에 `password_hash` 있음). 머리글은 22개이고 마지막이 `password_hash`이며 `cognito:username`도 있다. AWS 문서의 응답 예시에는 이 열이 없어 직접 조회했다. 열이 없으면 `export`는 해시 파일을 만들기 전에 멈춘다.
+
+**아직 확인하지 못한 것** (stg 연습에서 확인한다)
+
+- 자동 확인을 켠 뒤 관리자가 만들거나 가져온 계정에 메일이 가지 않는지. 문서에는 사용자가 직접 가입할 때 코드를 보낸다고만 적혀 있다.
+- 좁힌 로그 역할로 작업이 시작되는지. Cognito가 역할을 맡을 때 `aws:SourceArn`을 보내는지는 문서에 없어, 값이 오면 이 풀인지 확인하고 오지 않으면 통과시키는 조건(`ArnEqualsIfExists`)을 썼다.
+- 로그의 줄 번호가 머리글 줄을 세는지.
+- 비밀번호 해시 가져오기가 Essentials 요금제에서 되는지. 요금제 표에는 사용자 가져오기가 모든 요금제에 있지만, 해시에 관한 설명은 따로 없다.
+- 운영 해시의 형식과 cost, 공백이 든 기존 비밀번호로 로그인되는지(MEG-303 설계 9절 1·7번).
+
+근거: AWS 문서 [Importing users into user pools from a CSV file](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-using-import-tool.html), [CreateUserImportJob](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_CreateUserImportJob.html), [Working with user attributes](https://docs.aws.amazon.com/cognito/latest/developerguide/user-pool-settings-attributes.html)(2026-12-23 확인).
 
 ## stg에서 S3를 단독으로 켜 보기 (MEG-359)
 
@@ -1427,7 +1566,7 @@ group by status;
    ```
    삭제 보호를 끄는 apply는 반드시 `-target`으로 풀만 고른다. 정책을 이미 뗐거나 `app/`을 먼저 지워 태스크 역할이 없으면, 대상을 고르지 않은 `terraform apply`는 정책을 다시 붙이려다(`1 to add, 1 to change`) `NoSuchEntity`로 실패한다. `-target`을 쓰면 역할이 있든 없든 plan은 `0 to add, 1 to change, 0 to destroy`다(stg만일 때). `-target` 경고(`Resource targeting is in effect`)는 무시해도 된다.
 
-   `terraform destroy`의 마지막 줄은 `Destroy complete! Resources: 3 destroyed.`여야 한다(stg만일 때. 풀, 클라이언트, 역할 정책). 정책을 이미 뗐거나 `app/`을 먼저 지웠다면 풀과 클라이언트 2개다. destroy는 아무것도 새로 만들지 않으므로 역할이 없어도 된다.
+   `terraform destroy`의 마지막 줄은 `Destroy complete! Resources: 6 destroyed.`여야 한다(stg만일 때. 풀, 클라이언트, 태스크 역할 정책, 가져오기 로그 그룹·역할·역할 정책). 태스크 역할 정책을 이미 뗐거나 `app/`을 먼저 지웠다면 5개다. 가져오기용 3개를 적용하지 않았다면 각각 3개, 2개다. destroy는 아무것도 새로 만들지 않으므로 역할이 없어도 된다.
 
    그다음 앱 기반을 지운다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
    ```powershell
@@ -1488,6 +1627,7 @@ group by status;
    aws iam get-role --role-name "$o-cs-app-stg-deploy"      # NoSuchEntity
    aws iam get-role --role-name "$o-cs-app-stg-execution"   # NoSuchEntity
    aws iam get-role --role-name "$o-cs-app-stg-task"        # NoSuchEntity
+   aws iam get-role --role-name "$o-cs-app-stg-user-import" # NoSuchEntity
    aws s3api head-bucket --bucket "$o-cs-learning-note-images-stg"       # 404
    aws s3api head-bucket --bucket "$o-cs-learning-glossary-images-stg"   # 404
    aws cognito-idp list-user-pools --region ap-northeast-2 --max-results 60 --query "UserPools[?starts_with(Name, '$o-cs-app-')].Name"

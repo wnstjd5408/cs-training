@@ -207,6 +207,61 @@ run "task_role_permissions" {
   }
 }
 
+# MEG-361 AC-6: the import role may only write to its own pool's log group.
+run "user_import_role" {
+  command = apply
+
+  assert {
+    condition = (
+      keys(aws_iam_role.user_import) == ["stg"] &&
+      aws_iam_role.user_import["stg"].name == "test-owner-cs-app-stg-user-import" &&
+      aws_iam_role_policy.user_import["stg"].role == aws_iam_role.user_import["stg"].name
+    )
+    error_message = "One import role in stg, with the owner prefix, and the policy is attached to it."
+  }
+
+  # The name is fixed by Cognito; another name would leave the role without access to the real log group.
+  assert {
+    condition = (
+      aws_cloudwatch_log_group.user_import["stg"].name == "/aws/cognito/userpools/${aws_cognito_user_pool.app["stg"].id}/test-owner-cs-app-stg" &&
+      aws_cloudwatch_log_group.user_import["stg"].retention_in_days == 30
+    )
+    error_message = "The log group is the one Cognito uses for this pool, kept for 30 days."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role.user_import["stg"].assume_role_policy).Statement == [
+      {
+        Effect    = "Allow"
+        Action    = "sts:AssumeRole"
+        Principal = { Service = "cognito-idp.amazonaws.com" }
+        Condition = { ArnEqualsIfExists = { "aws:SourceArn" = aws_cognito_user_pool.app["stg"].arn } }
+      },
+    ]
+    error_message = "Only Cognito may assume the role, and only for this pool when it names one."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.user_import["stg"].policy).Statement == [
+      {
+        Sid    = "OwnImportLogGroup"
+        Effect = "Allow"
+        Action = [
+          "logs:CreateLogGroup",
+          "logs:CreateLogStream",
+          "logs:DescribeLogStreams",
+          "logs:PutLogEvents",
+        ]
+        Resource = [
+          aws_cloudwatch_log_group.user_import["stg"].arn,
+          "${aws_cloudwatch_log_group.user_import["stg"].arn}:*",
+        ]
+      },
+    ]
+    error_message = "The import role gets the four documented log actions on its own log group and nothing on the pool."
+  }
+}
+
 # AC-1 with both environments on: the stg role cannot call the prd pool, and the other way round.
 # Own state: going back to stg only would destroy the prd pool, which prevent_destroy refuses.
 run "environments_are_isolated" {
@@ -268,6 +323,47 @@ run "environments_are_isolated" {
   assert {
     condition     = output.user_pool_ids == { for e, p in aws_cognito_user_pool.app : e => p.id } && output.client_ids == { for e, c in aws_cognito_user_pool_client.app : e => c.id }
     error_message = "Outputs give each environment its own pool id and client id."
+  }
+}
+
+# MEG-361 AC-6 with both environments on.
+run "import_roles_are_isolated" {
+  command   = apply
+  state_key = "both_environments"
+
+  variables {
+    environments = ["stg", "prd"]
+  }
+
+  # Without this the checks below could pass with two indistinguishable log groups.
+  assert {
+    condition = (
+      aws_cloudwatch_log_group.user_import["stg"].arn != aws_cloudwatch_log_group.user_import["prd"].arn &&
+      aws_cloudwatch_log_group.user_import["stg"].name != aws_cloudwatch_log_group.user_import["prd"].name
+    )
+    error_message = "The two log groups must be different resources."
+  }
+
+  assert {
+    condition = alltrue([
+      for env, p in aws_iam_role_policy.user_import : p.role == "test-owner-cs-app-${env}-user-import" && flatten([
+        for s in jsondecode(p.policy).Statement : s.Resource
+      ]) == [aws_cloudwatch_log_group.user_import[env].arn, "${aws_cloudwatch_log_group.user_import[env].arn}:*"]
+    ])
+    error_message = "An import role may only name its own environment's log group."
+  }
+
+  assert {
+    condition = alltrue([
+      for env, r in aws_iam_role.user_import :
+      jsondecode(r.assume_role_policy).Statement[0].Condition.ArnEqualsIfExists["aws:SourceArn"] == aws_cognito_user_pool.app[env].arn
+    ])
+    error_message = "An import role's trust policy names its own environment's pool."
+  }
+
+  assert {
+    condition     = output.user_import_role_arns == { for e, r in aws_iam_role.user_import : e => r.arn }
+    error_message = "The output gives each environment its own import role."
   }
 }
 
