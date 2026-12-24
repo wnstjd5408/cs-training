@@ -38,7 +38,9 @@ resource "aws_cognito_user_pool" "app" {
   # username_attributes(이메일이 곧 Username)를 쓰지 않는 까닭: 계정을 옮길 때 Username에 옛 ID를 넣어
   # 옛 ID → 새 ID(sub) 대응표를 만든다(설계 6절 ⑤).
   # 별칭은 확인된 이메일에만 동작한다. 앱과 가져오기가 email_verified=true로 계정을 만든다.
-  # auto_verified_attributes는 켜지 않는다. 메일을 보내지 않는 것은 설정이 아니라 부르는 쪽이 지킨다.
+  # auto_verified_attributes는 아직 없다. AWS 문서에 따르면 자동 확인 속성이 없는 풀에서는 계정 가져오기 작업이
+  # 시작되지 않는다. 켤지는 별도 이슈에서 결정한다(README "계정 이전").
+  # 메일을 보내지 않는 것은 설정이 아니라 부르는 쪽이 지킨다.
   # email_configuration이 없어도 Cognito 기본 발송은 살아 있고, AdminCreateUser는 MessageAction=SUPPRESS가
   # 없으면 초대 메일을 보낸다. 앱(④)과 운영자가 SUPPRESS로 계정을 만드는 동안에만 메일이 나가지 않는다.
   alias_attributes = ["email"]
@@ -151,7 +153,7 @@ resource "aws_cognito_user_pool_client" "app" {
 # ---------------------------------------------------------------------------
 # 태스크 역할 권한(설계 4.7절). 자기 환경의 풀 하나에만 준다.
 # GetUser·GetTokensFromRefreshToken·RevokeToken은 토큰이나 클라이언트 ID로 인가하므로 IAM 권한이 필요 없다.
-# 사용자 목록 조회, 속성 수정, 가져오기 권한은 앱에 주지 않는다(가져오기용 역할은 ⑤에서 만든다).
+# 사용자 목록 조회, 속성 수정, 가져오기 권한은 앱에 주지 않는다(가져오기 로그용 역할은 import.tf).
 # ---------------------------------------------------------------------------
 
 resource "aws_iam_role_policy" "auth" {
