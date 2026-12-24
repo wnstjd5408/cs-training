@@ -1125,7 +1125,18 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 **구성**
 
 - **풀 `<owner>-cs-app-<env>`:** Essentials 요금제(월 활성 사용자 1만 명까지 무료, 공용 계정의 다른 풀과 무료 구간을 나눠 쓴다). 자체 가입을 끄고 운영자만 계정을 만든다. 계정 복구는 `admin_only`라 밖에서 재설정 메일을 보내게 할 수 없다. MFA는 끈다. 비밀번호는 8자 이상이고 문자 종류를 강제하지 않는다(사람 결정 2026-12-23). 삭제 보호와 `prevent_destroy`를 켠다.
-- **메일:** 메일 설정(`email_configuration`)과 자동 확인을 두지 않았지만, 이것만으로 메일이 안 나가는 것은 아니다. Cognito 기본 발송은 살아 있고 `AdminCreateUser`는 `MessageAction=SUPPRESS`가 없으면 초대 메일을 보낸다. 앱과 운영자가 `SUPPRESS`로 계정을 만드는 동안에만 메일이 나가지 않는다. 콘솔에서 계정을 만들 때도 초대 메일을 보내지 않도록 고른다. 앱 쪽 조건은 앱 구현 이슈(MEG-303 설계 6절 ④)의 AC로 넣는다.
+- **메일:** 메일 설정(`email_configuration`)은 두지 않았다. 그렇다고 메일이 안 나가는 것은 아니다. Cognito 기본 발송은 살아 있고 `AdminCreateUser`는 `MessageAction=SUPPRESS`가 없으면 초대 메일을 보낸다. 앱과 운영자가 `SUPPRESS`로 계정을 만드는 동안에만 메일이 나가지 않는다. 콘솔에서 계정을 만들 때도 초대 메일을 보내지 않도록 고른다. 앱 쪽 조건은 앱 구현 이슈(MEG-303 설계 6절 ④)의 AC로 넣는다.
+- **이메일 자동 확인(MEG-362):** `auto_verified_attributes = ["email"]`을 켠다. AWS 문서에 따르면 자동 확인 속성이 없는 풀에서는 CSV 계정 가져오기 작업이 시작되지 않는다([Importing users from a CSV file](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-using-import-tool-csv-header.html)). 만든 뒤에도 바꿀 수 있는 설정이라 풀을 교체하지 않는다. 켰을 때 메일이 나가는지는 아래와 같다.
+
+  | 동작 | 메일 | 근거 |
+  |---|---|---|
+  | 앱·운영자가 `AdminCreateUser`로 계정 생성(`SUPPRESS`, `email_verified=true`) | 나가지 않는다 | [AdminCreateUser](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminCreateUser.html): `SUPPRESS`면 메일을 보내지 않는다 |
+  | CSV 가져오기(`email_verified=TRUE`) | 나가지 않는다 | 가져오기 안내 문서: 가져온 사용자에게 메시지를 보내는 단계가 없다. 메일은 비밀번호 재설정 때만 나가고, 이 풀은 재설정이 `admin_only`다 |
+  | 운영자가 `AdminUpdateUserAttributes`로 이메일 변경 | **같은 요청에 `email_verified=true`를 넣지 않으면 확인 코드 메일이 나간다.** 그동안 새 이메일은 확인되지 않은 상태라 그 주소로 로그인할 수 없다 | [AdminUpdateUserAttributes](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminUpdateUserAttributes.html): `email_verified=true`를 함께 넣으면 확인 메시지를 보내지 않는다 |
+  | 사용자가 자기 토큰으로 이메일 변경 | 할 수 없다 | 클라이언트 쓰기 속성이 `locale` 하나다(아래) |
+  | 사용자가 자기 토큰으로 확인 코드 요청(`GetUserAttributeVerificationCode`) | 자기 이메일로 나갈 수 있다 | 아래 "알려진 남은 위험"과 같은 길이다. 다른 사람에게는 보낼 수 없다 |
+
+  운영자가 이메일을 바꿀 때는 항상 `email_verified=true`를 함께 넣는다. 기본 발송은 하루 발송 수 한도가 낮으므로 대량 메일 경로로 쓰지 않는다.
 - **로그인 이름:** `Username`은 앱이 만든 UUID이고 사용자는 이메일(별칭)로 로그인한다. 대소문자를 구분하지 않는다. 별칭은 확인된 이메일에만 동작하므로 계정을 만들 때 `email_verified=true`를 함께 넣는다.
 - **클라이언트 `<owner>-cs-app-<env>-backend`:** 비밀이 없다. 로그인 흐름은 `ADMIN_USER_PASSWORD_AUTH` 하나다. IAM 서명이 필요해 밖에서 부를 수 없다. 토큰 회전을 켜고(유예 60초) 토큰 폐기를 켠다. 없는 계정도 비밀번호가 틀린 것과 같은 오류를 낸다. 액세스·ID 토큰은 1시간, 리프레시 토큰은 7일이다.
 - **`REFRESH_TOKEN_AUTH`를 넣지 않은 까닭:** AWS 문서는 토큰 회전을 켜면 이 흐름을 끄라고 한다. 갱신은 `GetTokensFromRefreshToken`으로 한다.

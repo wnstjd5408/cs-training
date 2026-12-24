@@ -38,10 +38,17 @@ resource "aws_cognito_user_pool" "app" {
   # username_attributes(이메일이 곧 Username)를 쓰지 않는 까닭: 계정을 옮길 때 Username에 옛 ID를 넣어
   # 옛 ID → 새 ID(sub) 대응표를 만든다(설계 6절 ⑤).
   # 별칭은 확인된 이메일에만 동작한다. 앱과 가져오기가 email_verified=true로 계정을 만든다.
-  # auto_verified_attributes는 켜지 않는다. 메일을 보내지 않는 것은 설정이 아니라 부르는 쪽이 지킨다.
+  # 메일을 보내지 않는 것은 설정이 아니라 부르는 쪽이 지킨다.
   # email_configuration이 없어도 Cognito 기본 발송은 살아 있고, AdminCreateUser는 MessageAction=SUPPRESS가
   # 없으면 초대 메일을 보낸다. 앱(④)과 운영자가 SUPPRESS로 계정을 만드는 동안에만 메일이 나가지 않는다.
   alias_attributes = ["email"]
+
+  # 이메일 자동 확인(MEG-362). AWS 문서: 자동 확인 속성이 없는 풀에서는 CSV 계정 가져오기 작업이 시작되지 않는다
+  # (MEG-361). 만든 뒤에도 바꿀 수 있는 설정이다(UpdateUserPool).
+  # 켜면 이메일을 바꿀 때 확인 코드 메일이 나간다. 같은 요청에 email_verified=true를 넣으면 나가지 않는다
+  # (AdminUpdateUserAttributes 문서). 사용자는 클라이언트 쓰기 속성 제한으로 자기 이메일을 바꿀 수 없다.
+  # 계정 생성(SUPPRESS)과 CSV 가져오기는 이 설정과 상관없이 메일을 보내지 않는다(README "앱 인증 사용자 풀").
+  auto_verified_attributes = ["email"]
 
   # [바꿀 수 없음] Username과 이메일 별칭의 대소문자를 구분하지 않는다.
   username_configuration {
