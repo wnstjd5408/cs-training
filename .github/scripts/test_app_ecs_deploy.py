@@ -364,17 +364,76 @@ class PostgrestDeployTest(unittest.TestCase):
         aws = FakeAws(revisions={1: with_postgrest(task_def(1))})
         result, out = run("deploy", env_for(), aws)
         self.assertIn("DEPLOYED stg revision 2", result)
-        self.assertIn("database: Aurora", out)
+        self.assertIn("postgrest container: present", out)
+        self.assertNotIn("database", out)  # the script does not know which database the app uses
         self.assertEqual({c["name"]: c["image"].rsplit(":", 1)[1] for c in aws.registered[0]["containerDefinitions"]},
                          {"backend": SHA, "frontend": SHA, "postgrest": REST_SHA})
 
-    def test_turning_the_switch_on_or_off_takes_effect_on_the_next_deploy(self):
+    def switches(self):
+        """(name, running revision, latest revision, containers after a deploy) for turning postgrest on and off."""
         plain, rest = task_def(2, tag=OLD_SHA), with_postgrest(task_def(2, tag=OLD_SHA))
-        for running, newest, names in ((plain, with_postgrest(task_def(3)), ["backend", "frontend", "postgrest"]),
-                                       (rest, task_def(3), ["backend", "frontend"])):
-            aws = FakeAws(revisions={2: running, 3: newest}, current=2, desired=1)
+        yield "on", plain, with_postgrest(task_def(3)), ["backend", "frontend", "postgrest"]
+        yield "off", rest, task_def(3), ["backend", "frontend"]
+
+    def test_the_switch_takes_effect_on_the_next_deploy_of_a_stopped_service(self):
+        for name, running, newest, names in self.switches():
+            with self.subTest(name):
+                aws = FakeAws(revisions={2: running, 3: newest}, current=2, desired=0)
+                run("deploy", env_for(), aws)
+                self.assertEqual([c["name"] for c in aws.registered[0]["containerDefinitions"]], names)
+                self.assertEqual(aws.desired, 1)
+
+    def test_the_switch_is_refused_before_registering_while_tasks_run(self):
+        for name, running, newest, _ in self.switches():
+            for status in ("ACTIVE", "INACTIVE"):  # Terraform deregisters the revisions it replaces
+                with self.subTest(name, status=status):
+                    aws = FakeAws(revisions={2: dict(running, status=status), 3: newest}, current=2, desired=1)
+                    with self.assertRaisesRegex(d.Stop, "Stop the service"):
+                        run("deploy", env_for(), aws)
+                    self.assertEqual(aws.registered, [])
+                    self.assertNotIn(("ecs", "update-service"), aws.ops())
+
+    def test_every_count_and_an_unfinished_rollout_block_the_switch(self):
+        cases = {
+            "desired": {"desiredCount": 1}, "running": {"runningCount": 1}, "pending": {"pendingCount": 1},
+            "in progress": {"rolloutState": "IN_PROGRESS"},
+        }
+        for name, state in cases.items():
+            for status in ("PRIMARY", "ACTIVE"):
+                with self.subTest(name, status=status):
+                    aws = FakeAws(revisions={2: task_def(2, tag=OLD_SHA), 3: with_postgrest(task_def(3))}, current=2)
+                    aws.override_deployments = [{"status": status, "taskDefinition": aws.arn(2), **state}]
+                    with self.assertRaisesRegex(d.Stop, "Stop the service"):
+                        run("deploy", env_for(), aws)
+                    self.assertEqual(aws.registered, [])
+
+    def test_service_level_counts_alone_block_the_switch(self):
+        names = ("backend", "frontend", "postgrest")
+        for key in ("desiredCount", "runningCount", "pendingCount"):
+            with self.subTest(key):
+                aws = FakeAws()
+                with self.assertRaisesRegex(d.Stop, "Stop the service"):
+                    d.require_stopped_to_switch(aws, {"taskDefinition": aws.arn(1), key: 1}, names)
+
+    def test_a_failed_switch_blocks_another_try_while_old_tasks_run(self):
+        aws = FakeAws(revisions={1: task_def(1, tag=OLD_SHA), 2: with_postgrest(task_def(2, tag=SHA))},
+                      current=2, desired=1)
+        aws.override_deployments = [
+            {"status": "PRIMARY", "taskDefinition": aws.arn(2), "rolloutState": "FAILED", "runningCount": 0},
+            {"status": "ACTIVE", "taskDefinition": aws.arn(1), "runningCount": 1},
+        ]
+        with self.assertRaisesRegex(d.Stop, "Stop the service"):
             run("deploy", env_for(), aws)
-            self.assertEqual([c["name"] for c in aws.registered[0]["containerDefinitions"]], names)
+        self.assertEqual(aws.registered, [])
+
+    def test_deploys_without_a_switch_keep_working_on_running_tasks(self):
+        for name, add in (("off", lambda definition: definition), ("on", with_postgrest)):
+            for status in ("ACTIVE", "INACTIVE"):
+                with self.subTest(name, status=status):
+                    aws = FakeAws(revisions={2: add(task_def(2, tag=OLD_SHA, status=status)), 3: add(task_def(3))},
+                                  current=2, desired=1)
+                    result, _ = run("deploy", env_for(), aws)
+                    self.assertIn("DEPLOYED stg revision 4", result)
 
     def assert_refused(self, change, message):
         base = with_postgrest(task_def(1))
@@ -520,9 +579,9 @@ class RollbackTest(unittest.TestCase):
 
 
 class PostgrestRollbackTest(unittest.TestCase):
-    """Without postgrest the app uses Supabase, with it Aurora. Only a named revision may switch."""
+    """Adding or removing postgrest switches databases. Only a named revision may do it, on a stopped service."""
 
-    def test_automatic_rollback_does_not_switch_databases(self):
+    def test_automatic_rollback_does_not_switch(self):
         histories = {
             "just turned on": {1: task_def(1, tag=OLD_SHA), 2: with_postgrest(task_def(2, tag=SHA))},
             "just turned off": {1: with_postgrest(task_def(1, tag=OLD_SHA)), 2: task_def(2, tag=SHA)},
@@ -530,11 +589,11 @@ class PostgrestRollbackTest(unittest.TestCase):
         for name, history in histories.items():
             with self.subTest(name):
                 aws = FakeAws(revisions=history, current=2, desired=1)
-                with self.assertRaisesRegex(d.Stop, "same database; give the revision number"):
+                with self.assertRaisesRegex(d.Stop, "same containers; give the revision number"):
                     run("rollback", env_for("rollback"), aws)
                 self.assertNotIn(("ecs", "update-service"), aws.ops())
 
-    def test_automatic_rollback_stays_on_the_running_database(self):
+    def test_automatic_rollback_skips_revisions_across_the_switch(self):
         aws = FakeAws(revisions={1: with_postgrest(task_def(1, tag=OLD_SHA)), 2: task_def(2, tag=OLD_SHA),
                                  3: with_postgrest(task_def(3, tag=SHA))}, current=3, desired=1)
         result, _ = run("rollback", env_for("rollback"), aws)
@@ -546,25 +605,36 @@ class PostgrestRollbackTest(unittest.TestCase):
         result, _ = run("rollback", env_for("rollback"), aws)
         self.assertIn("revision 1", result)
 
-    def test_a_named_revision_may_switch_either_way_and_the_log_says_so(self):
-        for current, target, message in ((2, 1, "database: Supabase"), (1, 2, "database: Aurora")):
-            with self.subTest(message):
-                aws = FakeAws(revisions={1: task_def(1, tag=OLD_SHA), 2: with_postgrest(task_def(2, tag=SHA))},
-                              current=current, desired=1)
-                result, out = run("rollback", env_for("rollback", ROLLBACK_REVISION=str(target)), aws)
-                self.assertIn(f"revision {target}", result)
-                self.assertIn(message, out)
-                self.assertEqual(aws.registered, [])
+    def test_a_named_revision_switches_either_way_only_on_a_stopped_service(self):
+        for current, target, message in ((2, 1, "container: absent"), (1, 2, "container: present")):
+            for desired in (0, 1):
+                with self.subTest(message, desired=desired):
+                    aws = FakeAws(revisions={1: task_def(1, tag=OLD_SHA), 2: with_postgrest(task_def(2, tag=SHA))},
+                                  current=current, desired=desired)
+                    env = env_for("rollback", ROLLBACK_REVISION=str(target))
+                    if desired:
+                        with self.assertRaisesRegex(d.Stop, "Stop the service"):
+                            run("rollback", env, aws)
+                        self.assertNotIn(("ecs", "update-service"), aws.ops())
+                        continue
+                    result, out = run("rollback", env, aws)
+                    self.assertIn(f"revision {target}", result)
+                    self.assertIn(message, out)
+                    self.assertEqual(aws.registered, [])
 
     def test_a_failed_switch_returns_to_the_tasks_still_serving(self):
-        aws = FakeAws(revisions={1: task_def(1, tag=OLD_SHA), 2: with_postgrest(task_def(2, tag=SHA))},
-                      current=2, desired=1)
-        aws.override_deployments = [
-            {"status": "PRIMARY", "taskDefinition": aws.arn(2), "rolloutState": "FAILED", "runningCount": 0},
-            {"status": "ACTIVE", "taskDefinition": aws.arn(1), "runningCount": 1},
-        ]
-        result, _ = run("rollback", env_for("rollback"), aws)
-        self.assertIn("revision 1", result)
+        plain, rest = task_def(1, tag=OLD_SHA), with_postgrest(task_def(1, tag=OLD_SHA))
+        for name, serving, failed in (("on", plain, with_postgrest(task_def(2, tag=SHA))), ("off", rest, task_def(2, tag=SHA))):
+            for revision in ("", "1"):
+                with self.subTest(name, revision=revision):
+                    aws = FakeAws(revisions={1: serving, 2: failed}, current=2, desired=1)
+                    aws.override_deployments = [
+                        {"status": "PRIMARY", "taskDefinition": aws.arn(2), "rolloutState": "FAILED",
+                         "desiredCount": 1, "runningCount": 0},
+                        {"status": "ACTIVE", "taskDefinition": aws.arn(1), "desiredCount": 1, "runningCount": 1},
+                    ]
+                    result, _ = run("rollback", env_for("rollback", ROLLBACK_REVISION=revision), aws)
+                    self.assertIn("revision 1", result)
 
 
 class ScaleTest(unittest.TestCase):

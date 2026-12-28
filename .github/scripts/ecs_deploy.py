@@ -14,9 +14,12 @@ build); going back is App ops' job.
 
 A task may also run a third container, postgrest (MEG-364). Terraform decides
 whether it is there and which image it runs; a deploy keeps both as they are in
-the latest revision. With it the app uses Aurora, without it Supabase, so a
-rollback without a revision number never crosses that line (except back to the
-tasks still serving after a failed deploy).
+the latest revision. infra/app adds it together with the settings that point the
+app at Aurora instead of Supabase. This script sees only the container, not
+which database the app really uses. A deploy or rollback that adds or removes it
+is refused while any task runs, because old and new tasks would write to
+different databases. A rollback without a revision number never picks such a
+revision. Going back to the tasks still serving after a failed deploy is allowed.
 
 Every command checks that the task definition it registers or selects belongs
 to this environment: family, execution/task roles, image repositories, secret
@@ -205,9 +208,9 @@ def validate(ctx, task_def):
     return tags
 
 
-def database(tags):
-    """Which database a revision's app uses; infra/app switches both together."""
-    return "Aurora through postgrest" if POSTGREST in tags else "Supabase"
+def postgrest_state(names):
+    """For the log: only what the task definition shows, not which database the app uses."""
+    return "postgrest container: " + ("present" if POSTGREST in names else "absent")
 
 
 def describe_task_definition(aws, reference):
@@ -229,6 +232,28 @@ def revision_of(ctx, arn):
     match = re.fullmatch(re.escape(ctx.family_arn()) + r":([1-9][0-9]*)", arn or "")
     require(match, "The service runs a task definition outside this environment's family.")
     return int(match.group(1))
+
+
+def require_stopped_to_switch(aws, service, names, target_arn=None):
+    """Refuse to add or remove postgrest while tasks run: old and new tasks would use different databases."""
+    def busy(item):
+        return any(int(item.get(key) or 0) > 0 for key in ("desiredCount", "runningCount", "pendingCount"))
+
+    deployments = service.get("deployments") or []
+    failed = any(d.get("status") == "PRIMARY" and d.get("rolloutState") == "FAILED" for d in deployments)
+    if failed and any(d.get("status") == "ACTIVE" and d.get("taskDefinition") == target_arn
+                      and int(d.get("runningCount") or 0) > 0 for d in deployments):
+        return  # back to the tasks still serving
+    live = {d.get("taskDefinition") for d in deployments if busy(d) or d.get("rolloutState") == "IN_PROGRESS"}
+    if busy(service):
+        live.add(service.get("taskDefinition"))
+    for arn in sorted(live):
+        # A running revision may be INACTIVE (Terraform deregisters the ones it replaces), so do not require ACTIVE.
+        result = aws("ecs", "describe-task-definition", "--task-definition", arn)
+        running = [c.get("name") for c in (result.get("taskDefinition") or {}).get("containerDefinitions") or []]
+        require((POSTGREST in running) == (POSTGREST in names),
+                "This adds or removes the postgrest container while tasks are running or starting. Old and new tasks "
+                "would use different databases. Stop the service (0 tasks) first; see infra/README.md.")
 
 
 def register(aws, ctx, base, tags, image_tags):
@@ -317,12 +342,13 @@ def deploy(aws, ctx, env, sleep=time.sleep, clock=time.monotonic, github=github_
     # The family's latest revision carries Terraform's newest settings; only the two built images change.
     base, tags = describe_task_definition(aws, ctx.family)
     image_tags = {**validate(ctx, base), **{c: env["IMAGE_TAG"] for c in CONTAINERS}}
+    require_stopped_to_switch(aws, service, image_tags)
     # Check right before registering: a stale run must not leave a never-served revision that
     # rollback could later pick. A push that lands after this point deploys in its own run.
     require_head(env, github)
     arn = register(aws, ctx, base, tags, image_tags)
     desired = max(int(service.get("desiredCount") or 0), 1)
-    print(f"Registered {ctx.family}:{revision_of(ctx, arn)} (database: {database(image_tags)}); "
+    print(f"Registered {ctx.family}:{revision_of(ctx, arn)} ({postgrest_state(image_tags)}); "
           f"updating the service to {desired} task(s).")
     update_service(aws, ctx, arn, desired)
     wait_stable(aws, ctx, arn, desired, sleep, clock)
@@ -371,11 +397,11 @@ def rollback_target(aws, ctx, service, requested):
         if not released(ctx, task_def):
             continue
         # A re-run deploy registers the same images again; that is not an earlier version.
-        # A revision on the other database is skipped too: only a person who names it may switch databases.
+        # A revision that adds or removes postgrest is skipped too: only a person who names it may switch.
         tags = validate(ctx, task_def)
-        if tags != current_tags and database(tags) == database(current_tags):
+        if tags != current_tags and (POSTGREST in tags) == (POSTGREST in current_tags):
             return arn
-    raise Stop("No earlier released revision with different images on the same database; give the revision number.")
+    raise Stop("No earlier released revision with different images and the same containers; give the revision number.")
 
 
 def rollback(aws, ctx, env, sleep=time.sleep, clock=time.monotonic, github=None):
@@ -384,8 +410,10 @@ def rollback(aws, ctx, env, sleep=time.sleep, clock=time.monotonic, github=None)
     arn = rollback_target(aws, ctx, service, env.get("ROLLBACK_REVISION", "").strip())
     desired = max(int(service.get("desiredCount") or 0), 1)
     target, _ = describe_task_definition(aws, arn)
+    names = validate(ctx, target)
+    require_stopped_to_switch(aws, service, names, arn)
     print(f"Rolling back {ctx.family} from revision {current} to {revision_of(ctx, arn)} "
-          f"(database: {database(validate(ctx, target))}).")
+          f"({postgrest_state(names)}).")
     update_service(aws, ctx, arn, desired)
     wait_stable(aws, ctx, arn, desired, sleep, clock)
     return f"ROLLED_BACK {ctx.env} to revision {revision_of(ctx, arn)}"
