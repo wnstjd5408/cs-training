@@ -1,5 +1,6 @@
 """공통 계층이 읽는 환경변수. 값은 코드·로그·응답에 남기지 않는다."""
 
+import ipaddress
 import os
 import re
 from collections.abc import Mapping
@@ -123,6 +124,7 @@ DB_REST_URL = "DB_REST_URL"
 DB_REST_JWT = "DB_REST_JWT"
 
 _DB_REST_URL_SHAPE = re.compile(r"(https?)://([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?((?:/[A-Za-z0-9._-]+)*)/?")
+_HOST_LABEL = re.compile(r"(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.IGNORECASE)
 _JWT_SHAPE = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
 
@@ -132,6 +134,20 @@ class DbRestSettings:
     # 주소와 토큰은 repr에서 뺀다. 로그·오류 추적에 값이 찍히지 않게 한다.
     url: str = field(repr=False)
     jwt: str = field(repr=False)
+
+
+def _valid_host(host: str) -> bool:
+    """httpx가 받지 않을 호스트를 시작할 때 거른다. 요청 때 나는 예외에는 주소가 들어간다."""
+    labels = host.split(".")
+    if not all(_HOST_LABEL.fullmatch(label) for label in labels):
+        return False
+    if not labels[-1].isdigit():
+        return True
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return True
 
 
 def db_rest_settings(environ: Mapping[str, str] | None = None) -> DbRestSettings | None:
@@ -147,7 +163,12 @@ def db_rest_settings(environ: Mapping[str, str] | None = None) -> DbRestSettings
     if not url or not jwt:
         raise ConfigError(f"{DB_REST_URL} and {DB_REST_JWT} must be set together")
     match = _DB_REST_URL_SHAPE.fullmatch(url)
-    if not match or not 1 <= int(match[3] or 80) <= 65535:
+    if (
+        not match
+        or not _valid_host(match[2])
+        or not 1 <= int(match[3] or 80) <= 65535
+        or {".", ".."} & set(match[4].split("/"))
+    ):
         raise ConfigError(f"{DB_REST_URL} is invalid: expected scheme://host[:port][/path]")
     if match[1] == "http" and match[2] not in _LOOPBACK_HOSTS and app_env(env) != ENV_LOCAL:
         raise ConfigError(f"{DB_REST_URL} must use https unless it is a loopback address")

@@ -3,13 +3,16 @@
 실제 PostgREST와 Postgres에 붙이는 시험은 integration/test_postgrest_client.py에 있다.
 """
 
+import ast
 import logging
 import traceback
+from pathlib import Path
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
+import app.supabase
 from app.auth_provider import SessionTokens
 from app.common import install_common_layer
 from app.config import REQUIRED_WHEN_DEPLOYED, ConfigError, DbRestSettings, db_rest_settings
@@ -57,6 +60,7 @@ def test_no_settings_mean_supabase(env):
     (f" {URL}/\n", URL),
     ("https://db.example.com/rest/v1/", "https://db.example.com/rest/v1"),
     ("http://localhost:3000", "http://localhost:3000"),
+    (f"https://{'a' * 63}.db-1.example/v1.2", f"https://{'a' * 63}.db-1.example/v1.2"),
 ])
 def test_both_settings_are_read(url, expected):
     settings = db_rest_settings({"APP_ENV": "stg", "DB_REST_URL": url, "DB_REST_JWT": f"{JWT}\n"})
@@ -75,6 +79,11 @@ def test_half_of_the_settings_is_an_error(env):
 @pytest.mark.parametrize("url", [
     "127.0.0.1:3000", "ftp://127.0.0.1", "http://", "http://user:private@127.0.0.1", "http://127.0.0.1:0",
     "http://127.0.0.1:70000", "http://127.0.0.1:3000?private=1", "http://127.0.0.1:3000/#private", "http://127.0.0.1:3000//x",
+    # 호스트 라벨: 빈 라벨, 앞뒤 하이픈, 63자 초과, punycode, 없는 IPv4
+    "https://a..b", "https://.", "https://a.example.", "https://-a.example", "https://a-.example",
+    f"https://{'a' * 64}.example", "https://xn--zz--private", "https://a.XN--private", "https://1.2.3.999", "https://1.2.3",
+    # 경로의 . 과 ..
+    "http://127.0.0.1/../x", "http://127.0.0.1/x/..", "http://127.0.0.1/./x",
 ])
 def test_a_malformed_url_is_an_error_without_the_value(url):
     with pytest.raises(ConfigError) as info:
@@ -194,6 +203,27 @@ def test_with_settings_only_db_requests_move(monkeypatch, supabase_env, prefix):
         assert request.headers["apikey"] == SECRET
         # DB 토큰은 Supabase로 보내지 않는다.
         assert JWT not in str(request.headers.raw)
+
+
+def rest_v1_strings(node: ast.AST, where: str = "") -> list[str]:
+    """`rest/v1`이 들어간 문자열이 있는 함수 이름. 주석은 AST에 없고, docstring은 뺀다."""
+    found = []
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.Expr) and isinstance(child.value, ast.Constant):
+            continue
+        if isinstance(child, ast.Constant) and "rest/v1" in str(child.value):
+            found.append(where)
+        named = isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        found += rest_v1_strings(child, f"{where}.{child.name}" if named else where)
+    return found
+
+
+def test_only_the_client_constructor_knows_the_supabase_rest_path():
+    # 옛 모양의 호출(_request("GET", "/rest/v1/..."))은 새 설정을 켜도 옛 Supabase DB로 조용히 간다.
+    package = Path(app.supabase.__file__).parent
+    found = [f"{path.relative_to(package).as_posix()}{where}" for path in sorted(package.rglob("*.py"))
+             for where in rest_v1_strings(ast.parse(path.read_text(encoding="utf-8")))]
+    assert found == ["supabase.py.SupabaseClient.__init__"], "DB 요청은 _db_request나 _select, rpc로 보낸다"
 
 
 # --- 값이 새지 않는다 ---
