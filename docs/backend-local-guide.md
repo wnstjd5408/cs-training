@@ -134,12 +134,17 @@ $env:NOTION_IMPORT_TEST_CONTAINER = "sql-test"
 $env:EMPHASIS_TEST_CONTAINER = "sql-test"
 $env:NOTE_WRITE_TEST_CONTAINER = "sql-test"
 uv run pytest tests/integration -q
+$env:SQL_TEST_SCHEMA = "aurora"   # 같은 시험을 Aurora 스키마(db/migrations/)에서 실행
+uv run pytest tests/integration -q
+Remove-Item Env:SQL_TEST_SCHEMA
 docker stop sql-test
 ```
 
+첫 실행은 `supabase/migrations/`를 적용하고, 두 폴더의 구조가 같은지도 비교합니다. 비교가 실패하면 [db/README.md](../db/README.md)의 "비교 시험이 실패할 때"를 봅니다.
+
 시험 하나만 돌리려면 해당 파일의 환경변수 하나만 설정하면 됩니다. 예를 들어 AI 원장 시험은 `AI_LEDGER_TEST_CONTAINER`만 설정하고 `tests/integration/test_ai_ledger_sql.py`를 실행합니다.
 
-**pg_cron 예약 시험 (로컬 전용)**: 일반 PostgreSQL에는 `pg_cron`이 없어서 CS Agent 대화 정리 예약(`agent-purge-expired`)은 Supabase Postgres 이미지로 따로 확인합니다. 이 시험은 CI가 모으지 않으므로 파일 경로를 직접 넘깁니다. 실행법은 `tests/integration/agent_purge_cron_local.py` 맨 위 설명에 있습니다.
+**pg_cron 예약 시험 (로컬 전용)**: 일반 PostgreSQL에는 `pg_cron`이 없어서 CS Agent 대화 정리 예약(`agent-purge-expired`)은 Supabase Postgres 이미지로 따로 확인합니다. 이 시험은 CI가 모으지 않으므로 파일 경로를 직접 넘깁니다. 실행법은 `tests/integration/agent_purge_cron_local.py`(Supabase용)와 `tests/integration/aurora_purge_cron_local.py`(Aurora용) 맨 위 설명에 있습니다.
 
 **방법 2. 직접 설치한 PostgreSQL 17 (psql로 직접 확인)**
 

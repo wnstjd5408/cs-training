@@ -24,12 +24,13 @@ def local_accounts():
     assert urlparse(url).hostname in ('localhost', '127.0.0.1'), 'remote writes forbidden'
     db = SupabaseClient(url, key)
     created = []
-    create = db.create_auth_user
+    # 앱은 인증 공급자(db.auth)로 계정을 만든다. db.create_auth_user도 이 공급자를 거친다.
+    create = db.auth.create_auth_user
     def tracked_create(email, password):
         user_id = create(email, password)
         created.append(user_id)
         return user_id
-    db.create_auth_user = tracked_create
+    db.auth.create_auth_user = tracked_create
     password = secrets.token_urlsafe(24)
     email = f'meg67-operator-{uuid4().hex}@example.com'
     operator_id = db.create_auth_user(email, password)

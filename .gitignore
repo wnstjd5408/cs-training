@@ -20,6 +20,9 @@ notion-export/
 *.sql.gz
 supabase/signing_keys.json
 
+# 계정 이전 도구의 덤프·해시·대응표(MEG-361). backend/scripts/import_accounts.py가 여기에만 쓴다.
+.account-import/
+
 # Playwright MCP 실행 기록
 .playwright-mcp/
 

@@ -138,10 +138,63 @@ jobs:
           done
           echo 'PostgreSQL did not become ready' >&2
           exit 1
+      # Applies supabase/migrations/ and compares it with db/migrations/ (test_aurora_*).
       - name: All SQL integration tests
         run: uv run --no-sync pytest tests/integration --junitxml=sql-results.xml -q
       - name: Require executed SQL tests without skips
         run: uv run --no-sync python scripts/check_test_report.py sql-results.xml
+      - name: Remove disposable PostgreSQL
+        if: always()
+        run: |
+          if docker container inspect product-ci-postgres >/dev/null 2>&1; then
+            docker rm -f product-ci-postgres
+          fi
+
+  # Repeats the existing SQL tests on db/migrations/ (MEG-355, db/README.md).
+  # A separate job so that both runs fit in the time limit. Keep the setup in step with backend-sql.
+  backend-sql-aurora:
+    name: Product backend SQL (Aurora)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      SQL_TEST_SCHEMA: aurora
+      AI_LEDGER_TEST_CONTAINER: product-ci-postgres
+      GLOSSARY_SQL_TEST_CONTAINER: product-ci-postgres
+      NOTION_IMPORT_TEST_CONTAINER: product-ci-postgres
+      EMPHASIS_TEST_CONTAINER: product-ci-postgres
+      NOTE_WRITE_TEST_CONTAINER: product-ci-postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: false
+      - run: uv sync --locked
+      - name: Start network-isolated disposable PostgreSQL
+        run: |
+          docker run -d --name product-ci-postgres --network none \
+            -e POSTGRES_HOST_AUTH_METHOD=trust \
+            postgres:17@sha256:31ba9c94a03ada9988f2bb493a22a75eef3a185884533e5cdbcd498ea835b08f
+          for attempt in {1..30}; do
+            if docker exec product-ci-postgres pg_isready -U postgres; then exit 0; fi
+            sleep 1
+          done
+          echo 'PostgreSQL did not become ready' >&2
+          exit 1
+      - name: Existing SQL tests on the Aurora schema
+        run: >-
+          uv run --no-sync pytest tests/integration
+          --ignore=tests/integration/test_aurora_schema_sql.py
+          --ignore=tests/integration/test_aurora_roles_sql.py
+          --junitxml=sql-aurora-results.xml -q
+      - name: Require executed Aurora schema tests without skips
+        run: uv run --no-sync python scripts/check_test_report.py sql-aurora-results.xml
       - name: Remove disposable PostgreSQL
         if: always()
         run: |
@@ -210,7 +263,7 @@ jobs:
   product-ci:
     name: Product CI
     if: always()
-    needs: [changes, backend-unit, backend-sql, frontend, frontend-e2e]
+    needs: [changes, backend-unit, backend-sql, backend-sql-aurora, frontend, frontend-e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -221,6 +274,7 @@ jobs:
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           UNIT: ${{ needs.backend-unit.result }}
           SQL: ${{ needs.backend-sql.result }}
+          SQL_AURORA: ${{ needs.backend-sql-aurora.result }}
           BUILD: ${{ needs.frontend.result }}
           E2E: ${{ needs.frontend-e2e.result }}
         run: |
@@ -228,7 +282,7 @@ jobs:
             echo 'Docs-only PR: frontend E2E skipped by design.'
             E2E=success
           fi
-          for result in "$CHANGES" "$UNIT" "$SQL" "$BUILD" "$E2E"; do
+          for result in "$CHANGES" "$UNIT" "$SQL" "$SQL_AURORA" "$BUILD" "$E2E"; do
             if [ "$result" != success ]; then
               echo 'A required product job failed, was skipped or was cancelled.' >&2
               exit 1

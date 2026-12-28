@@ -6,7 +6,7 @@ domain_name = "<산 도메인, 예: example.click>"
 # environments = ["stg"]
 
 # 백엔드 환경변수(비밀 아님). 지금 Vercel staging(Preview) 값과 같은 이름·값을 넣는다.
-# 비밀값(SUPABASE_SECRET_KEY)과 이 폴더가 정하는 값(APP_ENV, AI_AUTH_MODE, ALLOWED_ORIGINS, BEDROCK_*, NRAG_*)은 넣지 않는다.
+# 비밀값(SUPABASE_SECRET_KEY, SESSION_SIGNING_KEY)과 이 폴더가 정하는 값(APP_ENV, AI_AUTH_MODE, ALLOWED_ORIGINS, BEDROCK_*, NRAG_*)은 넣지 않는다.
 app_settings = {
   stg = {
     SUPABASE_URL           = "<stg Supabase URL>"
@@ -16,9 +16,16 @@ app_settings = {
     AI_MONTHLY_BUDGET_USD  = "<Vercel staging과 같은 값>"
     AI_INPUT_USD_PER_MTOK  = "<Vercel staging과 같은 값>"
     AI_OUTPUT_USD_PER_MTOK = "<Vercel staging과 같은 값>"
-    # 이미지 저장소. 필수이고 지금은 supabase만 된다. s3는 MEG-349(버킷·권한) 적용 뒤 허용한다.
-    # 그 뒤 s3로 바꿀 때는 위 버킷 이름 두 개도 S3 버킷으로 바꾼다.
+    # 이미지 저장소(필수). supabase 또는 s3. s3는 stg에서만 받는다(MEG-359).
+    # s3로 바꿀 때는 위 버킷 이름 두 개도 infra/app-images의 bucket_names 출력 값으로 함께 바꾼다.
+    # 한쪽만 바꾸면 plan이 멈춘다. 절차는 infra/README.md "stg에서 S3를 단독으로 켜 보기".
     IMAGE_STORAGE = "supabase"
+    # 인증 공급자(필수, MEG-360). 없거나 비우면 plan이 멈춘다. 지금은 supabase만 되고, cognito는 Aurora 전환 뒤에 허용한다.
+    AUTH_PROVIDER = "supabase"
+    # cognito일 때만 앱이 읽는다(선택, MEG-354). 풀 ID와 클라이언트 ID는 infra/app-auth의 output 값이다.
+    # COGNITO_REGION       = "ap-northeast-2"
+    # COGNITO_USER_POOL_ID = "<terraform output user_pool_ids의 stg 값>"
+    # COGNITO_CLIENT_ID    = "<terraform output client_ids의 stg 값>"
     # 기능 플래그(CS_AGENT_* 등)도 Vercel staging에 있는 것만 같은 값으로 옮긴다.
   }
 }

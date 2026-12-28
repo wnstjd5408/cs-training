@@ -14,6 +14,7 @@ from fastapi import Depends, Request
 from app.auth import SessionUser, get_session_user
 from app.errors import ApiError
 from app.net import client_ip
+from app.signing import keyed_hash
 from app.supabase import SupabaseClient, get_supabase
 
 
@@ -111,7 +112,7 @@ class RateLimiter:
 
 
 def get_rate_limiter(supabase: SupabaseClient = Depends(get_supabase)) -> RateLimiter:
-    return RateLimiter(SupabaseCounterStore(supabase), supabase.keyed_hash)
+    return RateLimiter(SupabaseCounterStore(supabase), keyed_hash)
 
 
 def rate_limited(rule: RateRule):

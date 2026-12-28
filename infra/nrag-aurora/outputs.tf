@@ -29,3 +29,13 @@ output "database_names" {
   description = "infra/nrag-db/00_databases.sql로 만들 DB 이름"
   value       = [for e in var.environments : "nrag_${e}"]
 }
+
+output "app_db_user_secret_arns" {
+  description = "환경별 원본 DB 로그인 역할 시크릿. 키는 <owner|authenticator|backup>-<env>."
+  value       = { for k, s in aws_secretsmanager_secret.app_db_user : k => s.arn }
+}
+
+output "backup_vault_name" {
+  description = "주간 백업이 쌓이는 AWS Backup 볼트"
+  value       = aws_backup_vault.weekly.name
+}

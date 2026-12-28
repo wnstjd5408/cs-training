@@ -10,4 +10,5 @@ alert_email = "owner@example.com"
 # engine_version        = "17.9"   # A4
 # min_acu               = 0.5      # 자동 일시정지 없음(PRD D10)
 # max_acu               = 2        # A3
-# backup_retention_days = 1        # A9
+# backup_retention_days = 7        # MEG-358: 시점 복구 7일
+# shared_preload_libraries = ["pg_stat_statements", "pg_cron"]   # 지금 값에 다른 라이브러리가 있으면 함께 적는다

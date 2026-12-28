@@ -5,8 +5,10 @@
 # 시간 과금 리소스다(공용 계정 규칙). 0.5 ACU 상시로 약 USD 73/월(서울), 최대 2 ACU면 약 USD 292/월.
 # 정리 절차는 infra/README.md "NRAG Aurora" 절에 있다.
 #
-# 이 폴더가 만드는 것: VPC·사설 서브넷 2개·DB 서브넷 그룹·인바운드 없는 보안 그룹, 클러스터 파라미터 그룹,
+# 이 폴더가 만드는 것: VPC·사설 서브넷 2개·DB 서브넷 그룹·규칙 없는 보안 그룹, 클러스터 파라미터 그룹,
 # 클러스터·writer 인스턴스 1대, 환경별 질의·동기화 시크릿(값은 사람이 넣는다), ACU 경보와 SNS 이메일 구독.
+# MEG-358(원본 DB를 이 클러스터로 옮길 준비): 백업 7일·최종 스냅숏, pg_cron 파라미터, 환경별 DB 로그인 역할 시크릿,
+# AWS Backup 주간 백업(backup.tf). 클러스터 보안 그룹의 5432 규칙은 infra/app/network.tf가 가진다.
 # 만들지 않는 것: DB·확장·테이블·DB 사용자(infra/nrag-db/의 SQL을 사람이 Data API로 적용, A6),
 # 앱·동기화 역할의 IAM 권한(앱·동기화 코드와 함께 따로 올린다), 인터넷 게이트웨이·NAT(Data API는 VPC 밖 HTTPS다).
 # infra/app(MEG-345)이 이 VPC에 인터넷 게이트웨이와 앱용 공개 서브넷을 더한다. DB 서브넷은 기본 라우팅 테이블을 써서 여전히 인터넷 경로가 없다.
@@ -17,6 +19,12 @@ locals {
   # 질의 시크릿(reader, SELECT만)과 동기화 시크릿(writer)을 환경마다 나눈다(설계 5절). 키는 "<kind>-<env>".
   db_users = {
     for pair in setproduct(["reader", "writer"], var.environments) :
+    "${pair[0]}-${pair[1]}" => { kind = pair[0], env = pair[1] }
+  }
+
+  # 원본 DB(cs_<env>)의 로그인 역할(db/migrations/cluster/00_roles.sql). cs_api_<env>는 로그인하지 않아 시크릿이 없다.
+  app_db_users = {
+    for pair in setproduct(["owner", "authenticator", "backup"], var.environments) :
     "${pair[0]}-${pair[1]}" => { kind = pair[0], env = pair[1] }
   }
 }
@@ -67,7 +75,11 @@ resource "aws_db_subnet_group" "nrag" {
   subnet_ids = aws_subnet.db[*].id
 }
 
-# 인바운드·아웃바운드 규칙이 없다. Terraform은 AWS가 기본으로 넣는 전체 허용 아웃바운드 규칙도 지운다.
+# 이 폴더는 규칙을 두지 않는다. Terraform은 AWS가 기본으로 넣는 전체 허용 아웃바운드 규칙도 지운다.
+# 5432 인바운드 규칙(앱 태스크·일회성 DB 작업의 보안 그룹에서만)은 infra/app/network.tf가 따로 된 리소스로 더한다(MEG-358).
+# 이 폴더가 앱 보안 그룹을 조회하면 두 폴더가 서로를 기다리게 되므로 규칙은 그쪽에 둔다.
+# 여기에 인라인 ingress·egress 블록을 넣으면 그 규칙들을 지운다. 넣지 않는다.
+# name과 description은 바꾸지 않는다. 바꾸면 그룹이 교체된다(설명 문구가 옛 내용인 까닭).
 resource "aws_security_group" "cluster" {
   name        = "${local.name}-cluster"
   description = "NRAG Aurora cluster - no inbound, Data API only (MEG-306)"
@@ -93,6 +105,14 @@ resource "aws_rds_cluster_parameter_group" "nrag" {
     name         = "password_encryption"
     value        = "scram-sha-256"
     apply_method = "immediate"
+  }
+
+  # MEG-358: pg_cron(7일 지난 대화 삭제 예약, db/migrations/cluster/02_purge_schedule.sql).
+  # 정적 파라미터라 writer를 재시작해야 반영된다. 이 값은 기본값을 통째로 바꾸므로 기존 라이브러리도 함께 적는다.
+  parameter {
+    name         = "shared_preload_libraries"
+    value        = join(",", var.shared_preload_libraries)
+    apply_method = "pending-reboot"
   }
 }
 
@@ -126,11 +146,13 @@ resource "aws_rds_cluster" "nrag" {
     max_capacity = var.max_acu
   }
 
-  # A9: 삭제 보호 켬, 백업 1일. 벡터는 Supabase에서 다시 만드는 사본이라 마지막 스냅숏은 남기지 않는다.
-  deletion_protection     = true
-  backup_retention_period = var.backup_retention_days
-  skip_final_snapshot     = true
-  copy_tags_to_snapshot   = true
+  # MEG-358(MEG-327 D2, MEG-329 복구 계약): 삭제 보호 켬, 시점 복구 7일, 지울 때 최종 스냅숏을 남긴다.
+  # 원본 DB가 들어오면 다시 만들 수 없는 데이터가 된다(A9의 백업 1일·스냅숏 생략을 대신한다).
+  deletion_protection       = true
+  backup_retention_period   = var.backup_retention_days
+  skip_final_snapshot       = false
+  final_snapshot_identifier = "${local.name}-final"
+  copy_tags_to_snapshot     = true
 
   # A4: 메이저 버전은 사람이 따로 올린다.
   allow_major_version_upgrade = false
@@ -182,6 +204,26 @@ resource "aws_secretsmanager_secret" "db_user" {
   }
 
   # 시크릿이 지워지면 두 환경의 Data API 호출이 모두 멈춘다.
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# MEG-358: 원본 DB 로그인 역할의 시크릿. 위와 같이 빈 시크릿만 만들고 값은 사람이 넣는다(상태 파일에 비밀번호를 남기지 않는다).
+# 누가 어느 시크릿을 읽는지는 여기서 정하지 않는다. 앱 실행 역할의 권한은 PostgREST 이슈(Aurora 이전 4번)에서 준다.
+resource "aws_secretsmanager_secret" "app_db_user" {
+  for_each = local.app_db_users
+
+  name                    = "${var.owner}-cs-db-${each.key}"
+  description             = "Aurora login role cs_${each.value.kind}_${each.value.env} for database cs_${each.value.env} (MEG-358)"
+  recovery_window_in_days = 7
+
+  tags = {
+    Environment = each.value.env
+    Purpose     = each.value.kind
+  }
+
+  # 값이 들어간 뒤 지워지면 그 환경의 앱 DB 접속이 멈춘다.
   lifecycle {
     prevent_destroy = true
   }
