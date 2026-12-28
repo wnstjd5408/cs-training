@@ -252,8 +252,9 @@ def require_stopped_to_switch(aws, service, names, target_arn=None):
         result = aws("ecs", "describe-task-definition", "--task-definition", arn)
         running = [c.get("name") for c in (result.get("taskDefinition") or {}).get("containerDefinitions") or []]
         require((POSTGREST in running) == (POSTGREST in names),
-                "This adds or removes the postgrest container while tasks are running or starting. Old and new tasks "
-                "would use different databases. Stop the service (0 tasks) first; see infra/README.md.")
+                "This adds or removes the postgrest container while tasks or a deployment are still active. Old and "
+                "new tasks would use different databases. Stop the service (0 tasks) first; if it is already at 0, "
+                "wait until the deployment in progress finishes. See infra/README.md.")
 
 
 def register(aws, ctx, base, tags, image_tags):

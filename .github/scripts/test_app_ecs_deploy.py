@@ -622,6 +622,24 @@ class PostgrestRollbackTest(unittest.TestCase):
                     self.assertIn(message, out)
                     self.assertEqual(aws.registered, [])
 
+    def assert_return_refused(self, rollout, old_running):
+        aws = FakeAws(revisions={1: task_def(1, tag=OLD_SHA), 2: with_postgrest(task_def(2, tag=SHA))},
+                      current=2, desired=1)
+        aws.override_deployments = [
+            {"status": "PRIMARY", "taskDefinition": aws.arn(2), "rolloutState": rollout,
+             "desiredCount": 1, "runningCount": 0},
+            {"status": "ACTIVE", "taskDefinition": aws.arn(1), "desiredCount": 1, "runningCount": old_running},
+        ]
+        with self.assertRaisesRegex(d.Stop, "Stop the service"):
+            run("rollback", env_for("rollback", ROLLBACK_REVISION="1"), aws)
+        self.assertNotIn(("ecs", "update-service"), aws.ops())
+
+    def test_returning_across_the_switch_is_refused_while_the_rollout_is_in_progress(self):
+        self.assert_return_refused("IN_PROGRESS", old_running=1)
+
+    def test_returning_across_the_switch_is_refused_when_no_old_task_is_left(self):
+        self.assert_return_refused("FAILED", old_running=0)
+
     def test_a_failed_switch_returns_to_the_tasks_still_serving(self):
         plain, rest = task_def(1, tag=OLD_SHA), with_postgrest(task_def(1, tag=OLD_SHA))
         for name, serving, failed in (("on", plain, with_postgrest(task_def(2, tag=SHA))), ("off", rest, task_def(2, tag=SHA))):
