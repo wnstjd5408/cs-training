@@ -6,9 +6,12 @@
 호스트 포트는 열지 않는다. 컨테이너·네트워크·이미지 이름은 meg363으로 시작하고, 끝나면 여기서 만든 것만 지운다.
 """
 
+import base64
 import hashlib
 import io
+import os
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
@@ -19,7 +22,7 @@ from pathlib import Path
 
 DB = Path(__file__).resolve().parents[1]
 BASE = re.search(r"^FROM (\S+)", (DB / "Dockerfile").read_text(encoding="utf-8"), re.M).group(1)
-RUN = f"meg363-{uuid.uuid4().hex[:8]}"
+RUN = f"{os.environ.get('DB_JOB_TEST_PREFIX', 'meg363')}-{uuid.uuid4().hex[:8]}"
 SERVER, JOBS, HOST = f"{RUN}-db", f"{RUN}-job", "aurora.meg363.test"
 OWNER_PW, BACKUP_PW = f"ownerpw{uuid.uuid4().hex}", f"backuppw{uuid.uuid4().hex}"
 ROW = "row-content-marker"  # 로그에 나오면 안 되는 행 내용
@@ -54,8 +57,58 @@ exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tls/server.pem -c
 """
 
 
+class Shell:
+    """컨테이너마다 열어 두는 bash 하나. docker exec는 부를 때마다 1초쯤 걸려 명령마다 새로 부르지 않는다."""
+
+    opened = {}
+
+    def __init__(self, container):
+        self.process = subprocess.Popen(["docker", "exec", "-i", container, "bash"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL)
+
+    def run(self, command, data):
+        script = (f"base64 -d <<'@' >/tmp/shell.in\n{base64.encodebytes(data).decode()}@\n"
+                  f"timeout 300 {shlex.join(command)} </tmp/shell.in >/tmp/shell.out 2>/tmp/shell.err\n"
+                  "echo $? $(stat -c %s /tmp/shell.out /tmp/shell.err); cat /tmp/shell.out /tmp/shell.err\n")
+        self.process.stdin.write(script.encode())
+        self.process.stdin.flush()
+        header = self.process.stdout.readline().split()
+        if len(header) != 3:
+            raise AssertionError("the container shell was lost")
+        code, out, err = map(int, header)
+        output = self.process.stdout.read(out + err)
+        return subprocess.CompletedProcess(command, code, output[:out], output[out:])
+
+    @classmethod
+    def exec(cls, *args, input=b""):
+        """docker exec의 인자(-i, -u root, -e 이름=값, 컨테이너, 명령)를 그대로 받는다. 컨테이너의 기본 사용자는 모두 root다."""
+        args, variables = list(args), []
+        while args[0].startswith("-"):
+            option = args.pop(0)
+            if option == "-e":
+                variables.append(args.pop(0))
+            elif option == "-u":
+                assert args.pop(0) == "root"
+            else:
+                assert option == "-i", option
+        container, *command = args
+        if container not in cls.opened:
+            cls.opened[container] = cls(container)
+        return cls.opened[container].run(["env", *variables, *command], input)
+
+    @classmethod
+    def close_all(cls):
+        for shell in cls.opened.values():
+            shell.process.kill()
+            shell.process.communicate()
+        cls.opened.clear()
+
+
 def docker(*args, check=True, **kwargs):
-    result = subprocess.run(["docker", *args], capture_output=True, timeout=300, **kwargs)
+    if args[0] == "exec":
+        result = Shell.exec(*args[1:], **kwargs)
+    else:
+        result = subprocess.run(["docker", *args], capture_output=True, timeout=300, **kwargs)
     if check and result.returncode:
         raise AssertionError(f"docker {args[0]}: {result.stderr.decode(errors='replace')}")
     return result
@@ -93,7 +146,9 @@ def options(env):
     return [arg for key, value in {**ENV, **(env or {})}.items() for arg in ("-e", f"{key}={value}")]
 
 
-class JobTest(unittest.TestCase):
+class JobCase(unittest.TestCase):
+    """서버와 작업 컨테이너를 띄우고 작업을 실행하는 도구. test_data_move.py도 쓴다."""
+
     maxDiff = None
 
     @classmethod
@@ -101,6 +156,7 @@ class JobTest(unittest.TestCase):
         cls.addClassCleanup(docker, "network", "rm", RUN, check=False)
         cls.addClassCleanup(docker, "image", "rm", RUN, check=False)
         cls.addClassCleanup(docker, "rm", "-f", "-v", SERVER, JOBS, check=False)
+        cls.addClassCleanup(Shell.close_all)
         docker("build", "-q", "-t", RUN, str(DB))
         docker("network", "create", "--internal", RUN)
         docker("run", "-d", "--init", "--name", JOBS, "--network", RUN, "-u", "root", "--entrypoint", "bash", RUN,
@@ -166,6 +222,8 @@ class JobTest(unittest.TestCase):
         dump = docker("exec", SERVER, "pg_dump", "-U", "postgres", "--schema-only", "cs_stg").stdout.decode()
         return re.sub(r"(?m)^\\(un)?restrict .*$", "", dump)  # 실행마다 다른 임의 값
 
+
+class JobTest(JobCase):
     # --- AC-1 ---
 
     def test_second_run_changes_nothing(self):
@@ -437,7 +495,7 @@ class JobTest(unittest.TestCase):
         self.assertIn("다른 표:\n  notes\n", output)
 
 
-def run_in_parallel(groups=3):
+def run_in_parallel(groups=int(os.environ.get("DB_JOB_TEST_GROUPS", "3"))):  # 묶음마다 컨테이너가 두 개 뜬다
     """시험을 나눠 프로세스마다 전용 서버에서 동시에 돌린다. 한 묶음이라도 실패하면 1을 돌려준다."""
     docker("build", "-q", str(DB))  # 묶음들이 같은 빌드 캐시를 쓰게 먼저 한 번 만든다.
     names = [f"JobTest.{name}" for name in unittest.defaultTestLoader.getTestCaseNames(JobTest)]
