@@ -167,10 +167,19 @@ variable "app_settings" {
           "AI_DAILY_BUDGET_USD", "AI_MONTHLY_BUDGET_USD", "AI_INPUT_USD_PER_MTOK", "AI_OUTPUT_USD_PER_MTOK",
           "CS_AGENT_DISABLED", "CS_AGENT_WIKI_ENABLED", "CS_AGENT_NOTE_HYBRID_ENABLED", "IMAGE_STORAGE",
           "AUTH_PROVIDER", "COGNITO_REGION", "COGNITO_USER_POOL_ID", "COGNITO_CLIENT_ID",
+          "MAINTENANCE_MODE",
         ], k)
       ])
     ])
     error_message = "app_settings에는 허용한 이름만 쓴다(variables.tf 참고). 비밀값은 앱 시크릿에 넣는다."
+  }
+
+  # 전환용 점검 모드 스위치(MEG-356). 선택 값이고, 없으면 컨테이너에 넣지 않는다. 앱은 true·yes 등도 받지만 여기서는 하나로 정한다.
+  validation {
+    condition = alltrue([
+      for env, settings in var.app_settings : contains(["", "0", "1"], lookup(settings, "MAINTENANCE_MODE", ""))
+    ])
+    error_message = "MAINTENANCE_MODE는 비우거나 0(꺼짐), 1(켜짐)만 쓴다."
   }
 
   # 앱이 받는 값과 같다(backend/app/config.py image_storage). 없거나 빈 값은 아래 필수 값 검사가 막는다.
