@@ -1264,7 +1264,9 @@ Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 
 **더한 prd만 되돌릴 때** (첫 배포와 데이터 이전 전): 만든 순서의 반대로 한다. 데이터가 들어간 뒤에는 이 절차를 쓰지 않는다. 모든 폴더에서 plan에 stg가 없는지 본 뒤 적용한다. PowerShell 7.3 이상에서 실행한다. 더 낮은 버전은 `-target` 안의 따옴표를 빼고 넘길 수 있다.
 
-8번까지 했다면 먼저 `app/`에서 prd의 S3, Cognito, PostgREST를 모두 끄고 버킷 이름도 Supabase 것으로 되돌려 적용한다. 그대로 두면 4번에서 이미 지운 이미지와 사용자 풀을 조회하다 plan이 실패할 수 있다.
+먼저 저장소 변수 `APP_DEPLOY_PRD_ENABLED`가 `true`면 `false`로 바꾼다. 켜 둔 채 정리하면 그사이의 `main` push가 AWS prd를 운영 Supabase에 연결해 띄울 수 있다.
+
+8번까지 했다면 그다음 `app/`에서 prd의 S3, Cognito, PostgREST를 모두 끄고 버킷 이름도 Supabase 것으로 되돌려 적용한다. 그대로 두면 4번에서 이미 지운 이미지와 사용자 풀을 조회하다 plan이 실패할 수 있다.
 
 1. `db-job/`, `app-postgrest/`: prd ECR 저장소의 이미지를 콘솔에서 모두 지우고, `environments`에서 prd를 빼 적용한다(각각 `6 to destroy`, `3 to destroy`).
 2. `app-auth/`: `prevent_destroy` 때문에 그대로는 plan이 멈춘다. `main.tf`를 로컬에서만 고친다(커밋하지 않는다).
@@ -1927,7 +1929,7 @@ git grep -n "DB_REST_URL" <배포된 커밋 SHA> -- backend/app/config.py
    ```
    마지막 줄이 `Destroy complete! Resources: 3 destroyed.`여야 한다(stg만일 때).
 
-   그다음 앱 기반을 지운다. PostgREST나 Cognito를 켠 환경이 있었다면 먼저 `app/terraform.tfvars`에서 `postgrest_image_tags`를 지우고 `AUTH_PROVIDER`를 `supabase`로 바꾼다. prd는 `IMAGE_STORAGE`와 버킷 이름 두 개도 Supabase 것으로 함께 바꿔야 plan이 된다. 그대로 두면 이미 지운 이미지와 사용자 풀을 조회하다 plan이 실패한다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
+   그다음 앱 기반을 지운다. 설정을 바꾸기 전에 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. PostgREST나 Cognito를 켠 환경이 있었다면 먼저 `app/terraform.tfvars`에서 `postgrest_image_tags`를 지우고 `AUTH_PROVIDER`를 `supabase`로 바꾼다. prd는 `IMAGE_STORAGE`와 버킷 이름 두 개도 Supabase 것으로 함께 바꿔야 plan이 된다. 그대로 두면 이미 지운 이미지와 사용자 풀을 조회하다 plan이 실패한다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
    ```powershell
    cd app
    aws ecs update-service --region ap-northeast-2 --cluster "$o-cs-app" --service "$o-cs-app-stg" --desired-count 0 --query service.desiredCount
