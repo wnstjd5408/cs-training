@@ -52,6 +52,12 @@ def cluster():
 def test_scheduler_purges_the_app_database_as_the_master(cluster):
     assert sql("postgres", "select has_function_privilege(oid, 'execute') from pg_proc where proname = 'schedule_in_database';") == "f"
     schedule = render(CLUSTER_SQL / "02_purge_schedule.sql", "stg")
+    # DB를 바꾸는 단계가 실패하면 예약도 남지 않는다.
+    sql("postgres", f"revoke update on cron.job from {MASTER};", user="supabase_admin")
+    result = schema_support.psql(CONTAINER, "postgres", schedule, user=MASTER, options=["-h", "localhost"])
+    assert result.returncode != 0 and "permission denied" in result.stderr
+    assert sql("postgres", f"select count(*) from cron.job where jobname = '{JOB}';") == "0"
+    sql("postgres", f"grant update on cron.job to {MASTER};", user="supabase_admin")
     assert sql("postgres", schedule).splitlines()[-1] == f"{JOB}|0 18 * * *|cs_stg|t"
     # 다시 실행해도 예약은 하나다.
     sql("postgres", schedule)

@@ -172,6 +172,14 @@ def test_purge_schedule_targets_the_app_database_and_the_master_can_run_it(clust
         output = sql(stub, text.replace(EXTENSION_LINE, ""), user=MASTER)
         assert output.splitlines()[-1] == "agent-purge-expired-stg|0 18 * * *|cs_stg|t"
         command = sql(stub, "select command from cron.job;")
+        # 다른 환경의 예약을 더해도 먼저 만든 예약의 DB는 그대로다.
+        sql(stub, render(CLUSTER_SQL / "02_purge_schedule.sql", "prd").replace(EXTENSION_LINE, ""), user=MASTER)
+        assert sql(stub, "select jobname || '|' || database from cron.job order by jobname;").splitlines() == [
+            "agent-purge-expired-prd|cs_prd", "agent-purge-expired-stg|cs_stg"]
+        # 앱 DB가 없으면 예약을 만들지 않고 멈춘다.
+        missing = text.replace(EXTENSION_LINE, "").replace("cs_stg", "cs_missing").replace("expired-stg", "expired-missing")
+        assert "cs_missing" in sql_error(stub, missing, user=MASTER)
+        assert sql(stub, "select count(*) from cron.job;") == "2"
     finally:
         sql("postgres", f"drop database {stub} with (force);")
 
