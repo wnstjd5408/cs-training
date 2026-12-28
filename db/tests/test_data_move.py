@@ -461,26 +461,56 @@ class MoveTest(base.JobCase):
                 self.assertIn("모두 취소됐다", output)
                 self.assertEqual((rows("cs_stg"), sequences("cs_stg")), (before, numbers))
 
+    def start_writer(self, query, state):
+        """다른 세션에서 query를 보내고, pg_stat_activity에서 state가 될 때까지 기다린다."""
+        writer = subprocess.Popen(["docker", "exec", "-i", SERVER, "psql", "-X", "-qAt", "-U", "postgres", "-d", "cs_stg"],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(writer.kill)
+        writer.stdin.write(query.encode() + b"\n")
+        writer.stdin.flush()
+        for _ in range(100):
+            if sql("cs_stg", f"select count(*) from pg_stat_activity where datname = 'cs_stg' and {state};") == "1":
+                return writer
+            time.sleep(0.05)
+        self.fail("the writer did not start")
+
+    def finish_writer(self, writer, query=""):
+        """query를 더 보내고 세션을 닫는다. 쓰기가 오류 없이 끝났는지 확인한다."""
+        output, _ = writer.communicate(query.encode(), timeout=30)
+        self.assertEqual((writer.returncode, output.strip()), (0, b""))
+
+    def test_empty_target_keeps_rows_of_a_transaction_older_than_the_move(self):
+        """move보다 먼저 시작해 나중에 쓴 트랜잭션의 행은 번호가 move보다 작다."""
+        self.use("loaded")
+        writer = self.start_writer("begin; insert into public.rate_limit_counters values ('k', now(), 1);",
+                                   "state = 'idle in transaction' and backend_xid is not null")
+        self.ok("move")
+        self.finish_writer(writer, "insert into public.notes (title) values ('늦은 노트'); commit;\n")
+        # 이 시험이 보려는 상태가 맞는지 먼저 확인한다.
+        self.assertEqual(sql("cs_stg", "select age(n.xmin) > age(m.xid) from public.notes n, cs_import._move m where n.title = '늦은 노트';"), "t")
+        before, numbers = rows("cs_stg"), sequences("cs_stg")
+        self.assertIn("notes - move 뒤에 생기거나 고쳐진 행 1개", self.fails("empty-target", "stg"))
+        self.assertEqual((rows("cs_stg"), sequences("cs_stg")), (before, numbers))
+
+    def test_empty_target_waits_for_a_running_write(self):
+        """다른 세션이 쓰는 중이면 확정되기를 기다렸다가 그 행을 보고 멈춘다."""
+        self.use("loaded")
+        self.ok("move")
+        writer = self.start_writer("begin; insert into public.notes (title) values ('쓰는 중'); select pg_sleep(4); commit;", "wait_event = 'PgSleep'")
+        output = self.fails("empty-target", "stg")
+        self.finish_writer(writer)
+        self.assertIn("notes - move 뒤에 생기거나 고쳐진 행 1개", output)
+        self.assertEqual(sql("cs_stg", "select count(*) from public.notes;"), "4")
+
     def test_move_waits_for_a_running_write(self):
         """옮기기 직전에 시작한 다른 쓰기가 확정되기를 기다렸다가 비어 있지 않은 것을 본다."""
         self.use("loaded")
-        writer = subprocess.Popen(["docker", "exec", "-i", SERVER, "psql", "-X", "-qAt", "-U", "postgres", "-d", "cs_stg"],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         # 옮길 행과 번호나 이름이 겹치지 않아, 잠금이 없으면 이 행이 섞인 채로 이전이 끝난다.
-        writer.stdin.write(b"begin; insert into public.storage_delete_jobs (id, bucket, object_path) overriding system value values (900, 'x', 'y');"
-                           b" select pg_sleep(4); commit;\n")
-        writer.stdin.close()
-        for _ in range(100):
-            if sql("cs_stg", "select count(*) from pg_stat_activity where wait_event = 'PgSleep';") == "1":
-                break
-            time.sleep(0.05)
-        else:
-            self.fail("the writer did not start")
+        writer = self.start_writer("begin; insert into public.storage_delete_jobs (id, bucket, object_path) overriding system value values (900, 'x', 'y');"
+                                   " select pg_sleep(4); commit;", "wait_event = 'PgSleep'")
         output = self.fails("move")
         self.assertIn("storage_delete_jobs - 대상 표가 비어 있지 않다. 행 1개", output)
-        self.assertEqual(writer.stdout.read().strip(), b"")
-        writer.wait(timeout=30)
-        writer.stdout.close()
+        self.finish_writer(writer)
         self.assertEqual({name: len(lines) for name, lines in rows("cs_stg").items() if lines}, {"storage_delete_jobs": 1})
 
     def test_an_old_id_left_after_writing_is_rolled_back(self):

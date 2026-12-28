@@ -1,5 +1,5 @@
 -- move가 public에 넣은 데이터를 비운다(MEG-365). db-job.sh empty-target이 트랜잭션 하나로 실행한다. 공개하기 전에 다시 옮길 때만 쓴다.
--- move의 트랜잭션보다 나중에 생기거나 고쳐진 행이 하나라도 있으면 앱이나 사람이 쓴 것으로 보고 DBJ03으로 멈춘다.
+-- 옮긴 표에 move의 트랜잭션이 넣지 않은 행이 있거나, 옮기지 않는 표에 move보다 나중에 생기거나 고쳐진 행이 있으면 앱이나 사람이 쓴 것으로 보고 DBJ03으로 멈춘다.
 -- 지워진 행과 읽기는 알 수 없다. 이력 표(db_job)와 임시 스키마의 덤프 사본은 그대로 둔다.
 create temp table problem (code text, name text, n bigint) on commit drop;
 create temp table emptied (table_name text, n bigint) on commit drop;
@@ -19,7 +19,11 @@ begin
   for r in select c.relname as table_name from pg_catalog.pg_class c
             where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p') order by 1 loop
     execute format('lock table public.%I in access exclusive mode', r.table_name);
-    execute format('select count(*) from public.%I where age(xmin) < age($1)', r.table_name) into v_count using v_move;
+    -- 옮긴 표는 비어 있던 곳에 move가 모두 넣었으므로 다른 트랜잭션의 행이 있으면 안 된다. move보다 먼저 시작해 나중에 쓴 행도 걸린다.
+    -- 옮기지 않는 표에는 move 전부터 있던 행이 있을 수 있어 나중 것만 센다.
+    execute format('select count(*) from public.%I where %s', r.table_name,
+                   case when r.table_name in (select t.table_name from cs_import._tables t) then 'xmin <> $1' else 'age(xmin) < age($1)' end)
+      into v_count using v_move;
     insert into problem select 'new_row', r.table_name, v_count where v_count > 0;
   end loop;
   for r in select table_name from cs_import._tables loop
