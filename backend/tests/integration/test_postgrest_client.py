@@ -93,7 +93,8 @@ def wait_until(ready, what, seconds=60):
 
 
 class Stack:
-    def __init__(self):
+    def __init__(self, env=TEST_ENV):
+        self.env, self.database = env, f"cs_{env}"
         tag = uuid.uuid4().hex[:8]
         self.postgres, self.postgrest = f"meg364-pg-{tag}", f"meg364-rest-{tag}"
         self.url = ""
@@ -106,17 +107,18 @@ class Stack:
         wait_until(lambda: docker("exec", self.postgres, "pg_isready", "-h", "127.0.0.1", "-U", "postgres",
                                   check=False).returncode == 0, "PostgreSQL")
         for name in ("00_roles.sql", "01_database.sql"):
-            schema_support.run(self.postgres, "postgres", render(CLUSTER_SQL / name, TEST_ENV))
+            schema_support.run(self.postgres, "postgres", render(CLUSTER_SQL / name, self.env))
         for migration in sorted(AURORA_MIGRATIONS.glob("*.sql")):
-            schema_support.run(self.postgres, DATABASE, render(migration, TEST_ENV), user=OWNER_ROLE, options=["-1"])
-        env = [arg for name, value in POSTGREST_ENV.items() for arg in ("-e", f"{name}={value}")]
+            schema_support.run(self.postgres, self.database, render(migration, self.env), user=f"cs_owner_{self.env}", options=["-1"])
+        settings = {**POSTGREST_ENV, "PGRST_DB_URI": f"postgres://cs_authenticator_{self.env}@127.0.0.1:5432/{self.database}"}
+        env = [arg for name, value in settings.items() for arg in ("-e", f"{name}={value}")]
         docker("run", "-d", "--name", self.postgrest, "--network", f"container:{self.postgres}", *env, POSTGREST_IMAGE)
         self.wait_for_postgrest()
 
     def wait_for_postgrest(self):
         def ready():
             try:
-                return self.get("/subjects", token()).status_code == 200
+                return self.get("/subjects", token(f"cs_api_{self.env}")).status_code == 200
             except httpx.HTTPError:
                 return False
 
@@ -129,7 +131,7 @@ class Stack:
         return httpx.get(self.url + path, headers={"Authorization": f"Bearer {jwt}"} if jwt else {}, timeout=5)
 
     def sql(self, query):
-        return schema_support.run(self.postgres, DATABASE, query)
+        return schema_support.run(self.postgres, self.database, query)
 
     def value(self, query):
         return self.sql(query).splitlines()[-1]
@@ -138,7 +140,7 @@ class Stack:
     def hold(self, lock):
         """다른 접속에서 잠금을 쥔다. 넘겨주는 함수를 부르면 요청 n개가 모두 DB 안에서 기다릴 때까지 본 뒤 놓는다."""
         process = subprocess.Popen(
-            ["docker", "exec", "-i", self.postgres, "psql", "-U", "postgres", "-d", DATABASE, "-v", "ON_ERROR_STOP=1", "-qAt"],
+            ["docker", "exec", "-i", self.postgres, "psql", "-U", "postgres", "-d", self.database, "-v", "ON_ERROR_STOP=1", "-qAt"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
 
         def release_after(count):
