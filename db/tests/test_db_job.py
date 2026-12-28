@@ -26,6 +26,19 @@ ROW = "row-content-marker"  # 로그에 나오면 안 되는 행 내용
 BASELINE = sorted(p.name for p in (DB / "migrations").glob("*.sql"))
 ENV = {"DB_ENV": "stg", "DB_HOST": HOST, "DB_OWNER_PASSWORD": OWNER_PW, "DB_BACKUP_PASSWORD": BACKUP_PW}
 JOB = "/opt/db-job"
+X_FILE = f"{JOB}/migrations/29990101000000_x.sql"
+
+# 문자열이나 주석처럼 보이지만 psql은 실행하는 commit. 모두 public.x를 확정한다.
+_X = "create table public.x (id int);\n"
+HIDDEN_COMMITS = {
+    "nested comment": _X + "/* /* */ ' */ commit; --'",
+    "dollar in a name": _X + "select 1 as a$b$; commit; select 2 as a$b$;",
+    "E string continued on the next line": _X + "select e'a'\n'\\'' ; commit; --'",
+    "standard_conforming_strings off": _X + "set standard_conforming_strings = off;\nselect '\\'' ; commit; --'",
+    "BOM": "\ufeffcommit;\n" + _X,
+    "CR ends a line comment": _X + "-- c\rcommit;",
+    "COPY data": _X + "create table public.c (v text);\ncopy public.c from stdin;\n'\n\\.\ncommit; --'",
+}
 
 # 시험용 인증 기관과, HOST 이름의 서버 인증서를 컨테이너 안에서 만든다.
 SERVER_START = f"""
@@ -69,7 +82,7 @@ def archive(files):
         for path, content in files.items():
             content = content.encode() if isinstance(content, str) else content
             info = tarfile.TarInfo(path.lstrip("/"))
-            info.size, info.mode, info.uid, info.gid = len(content), 0o644, 999, 999
+            info.size, info.mode, info.uid, info.gid = len(content), 0o755 if path.endswith(".sh") else 0o644, 999, 999
             tar.addfile(info, io.BytesIO(content))
     return buffer.getvalue()
 
@@ -122,6 +135,18 @@ class JobTest(unittest.TestCase):
         self.assertNotRegex(output, r"DETAIL|CONTEXT|STATEMENT")
         return result.returncode, output
 
+    def migrate_each(self, steps, files=None):
+        """steps의 (파일 이름, 내용)을 하나씩 더하며 migrate를 이어서 실행한다. docker exec 한 번으로 끝내 빠르다."""
+        files = {f"{JOB}/rds-ca.pem": self.ca, **(files or {})}
+        files |= {f"/work/steps/{i:03}/{name}": body for i, (name, body) in enumerate(steps)}
+        loop = (f"for step in /work/steps/*; do cp $step/* {JOB}/migrations/; code=0; "
+                f'(set -- migrate; {EXEC}) 2>&1 || code=$?; echo "@@$code@@"; done')
+        result = docker("exec", "-i", "-u", "root", *options(None), JOBS, "bash", "-c", RESET + loop, input=archive(files))
+        parts = re.split(r"@@(\d+)@@\n", result.stdout.decode())
+        self.assertEqual((len(parts), parts[-1]), (2 * len(steps) + 1, ""), result.stdout.decode())
+        for i in range(len(steps)):
+            yield self.check(subprocess.CompletedProcess([], int(parts[2 * i + 1]), parts[2 * i].encode(), b""))
+
     def ok(self, *command, **kwargs):
         code, output = self.job(*command, **kwargs)
         self.assertEqual(code, 0, output)
@@ -165,7 +190,8 @@ class JobTest(unittest.TestCase):
         for worker in workers:
             output = worker.communicate(timeout=60)[0]
             results.append(self.check(subprocess.CompletedProcess([], worker.returncode, output, b"")))
-        self.assertIn(0, [code for code, _ in results], results)
+        self.assertEqual(sorted(code for code, _ in results), [0, 1], results)
+        self.assertIn("같은 파일을 다른 실행이 먼저 적용했다", "".join(output for _, output in results))
         self.assertEqual(sql("cs_stg", "select count(*) from db_job.schema_migrations where filename like '%slow.sql';"), "1")
 
     # --- AC-2 ---
@@ -202,21 +228,89 @@ class JobTest(unittest.TestCase):
         self.assertEqual(sql("cs_stg", "select to_regclass('public.half') is null;"), "t")
 
     def test_files_that_control_the_transaction_are_refused_before_anything_runs(self):
-        statements = ("commit;", "-- c\nCOMMIT AND CHAIN;", "select 1; /* x */ rollback;", "begin;", "end;", "start  transaction;",
-                      "savepoint s;", "\\! id", "select 1 \\gexec", "select 'it''s'; commit;", "select $a$ ; $a$; commit;",
-                      r"select e'\'; commit; --';" + "\nabort;")
-        for statement in statements:
-            with self.subTest(statement):
-                output = self.fails("migrate", files={f"{JOB}/migrations/29990101000000_x.sql": f"create table public.x (id int);\n{statement}\n"})
-                self.assertIn("29990101000000_x.sql 에 트랜잭션 명령이나", output)
+        plain = ("commit;", "-- c\nCOMMIT AND CHAIN;", "select 1; /* x */ rollback;", "begin;", "end;", "start  transaction;",
+                 "savepoint s;", "\\! id", "select 1 \\gexec", "select 'it''s'; commit;", "select $a$ ; $a$; commit;",
+                 r"select e'\'; commit; --';" + "\nabort;", "select :'x';", "select 'open", "select $1$a$;")
+        bodies = [*(f"create table public.x (id int);\n{statement}\n" for statement in plain), *HIDDEN_COMMITS.values()]
+        results = self.migrate_each([(Path(X_FILE).name, body) for body in bodies])
+        for body, (code, output) in zip(bodies, results, strict=True):
+            with self.subTest(body):
+                self.assertEqual(code, 1, output)
+                self.assertIn("29990101000000_x.sql 에 쓸 수 없는 것이 있다", output)
         # 하나라도 실행됐으면 이력 스키마가 생긴다.
         self.assertEqual(sql("cs_stg", "select to_regnamespace('db_job') is null;"), "t")
+
+    def test_hidden_commit_is_never_reported_as_rolled_back(self):
+        """검사가 놓쳤다고 가정하고(검사를 끈 스크립트) 실행 뒤의 판단만 본다."""
+        script = (DB / "job" / "db-job.sh").read_text(encoding="utf-8")
+        check = 'reason=$(render "$name" | reject_reason)'
+        self.assertEqual(script.count(check), 1)
+        unchecked = {f"{JOB}/db-job.sh": script.replace(check, "reason=$(true)")}
+        cases = {f"{name}, then error": f"{body}\nselect 1/0;" for name, body in HIDDEN_COMMITS.items()}
+        cases |= {"commit, no error": "create table public.x (id int);\ncommit;\ncreate table public.y (id int);",
+                  "commit and begin": "create table public.x (id int);\ncommit;\nbegin;",
+                  # 이력은 취소되고 뒤의 표만 남는다. 이력만 보면 "모두 취소"로 잘못 안다.
+                  "rollback": "rollback;\ncreate table public.x (id int);\nselect 1/0;"}
+        # 확정된 파일은 이력에 남으므로 파일과 표 이름을 사례마다 다르게 한다. 이력에 없는 rollback은 마지막이다.
+        steps = [(f"299901{i + 1:02}000000_x.sql", body.replace("public.x", f"public.x{i}")) for i, body in enumerate(cases.values())]
+        results = list(self.migrate_each(steps, files=unchecked))
+        committed = sql("cs_stg", "select relname from pg_class where relname ~ '^x[0-9]+$';").split()
+        self.assertEqual(sorted(committed), sorted(f"x{i}" for i in range(len(cases))), "test setup: every x must be committed")
+        for name, (code, output) in zip(cases, results, strict=True):
+            with self.subTest(name):
+                self.assertEqual(code, 1, output)
+                self.assertIn("확정됐을 수 있다", output)
+                self.assertNotIn("모두 취소", output)
+                self.assertIn("이 파일이 없다" if name == "rollback" else "이 파일이 있다", output)
+
+    def test_connection_lost_around_commit(self):
+        self.ok("migrate")
+        waiting = "select count(*) from pg_stat_activity where usename = 'cs_owner_stg' and wait_event = '{}';"
+        kill = "select count(pg_terminate_backend(pid)) from pg_stat_activity where usename = 'cs_owner_stg';"
+        # 확정 전에 끊긴다: 지연 트리거가 COMMIT 처리 안에서 기다린다.
+        before = """create table public.x (id int);
+            create function public.wait() returns trigger language plpgsql as $$ begin perform pg_sleep(60); return null; end $$;
+            create constraint trigger wait after insert on public.x deferrable initially deferred for each row execute function public.wait();
+            insert into public.x values (1);"""
+        # 확정한 뒤 응답 전에 끊긴다: 없는 대기 서버의 확인을 기다린다.
+        after = "set local synchronous_commit = on; create table public.x (id int);"
+        self.addCleanup(sql, "postgres", "alter system reset synchronous_standby_names;")
+        self.addCleanup(sql, "postgres", "alter role cs_owner_stg login;")
+        for name, body, event, prepare in (("before", before, "PgSleep", ""), ("after", after, "SyncRep", ""),
+                                           ("after, no reconnect", after, "SyncRep", "alter role cs_owner_stg nologin;")):
+            with self.subTest(name):
+                self.setUp()
+                sql("postgres", "alter database cs_stg set synchronous_commit = local;")
+                if event == "SyncRep":
+                    sql("postgres", "alter system set synchronous_standby_names = 'missing';\nselect pg_reload_conf();")
+                self.job("status", files={X_FILE: body})  # 파일만 넣어 둔다.
+                worker = subprocess.Popen(["docker", "exec", "-u", "root", *options(None), JOBS, "bash", "-c", EXEC, "job", "migrate"],
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                try:
+                    for _ in range(100):
+                        if sql("postgres", waiting.format(event)) == "1":
+                            break
+                        time.sleep(0.1)
+                    else:
+                        self.fail("the job did not reach the commit")
+                    sql("postgres", "set synchronous_commit = local;\n" + prepare + kill)
+                finally:
+                    output = worker.communicate(timeout=60)[0]
+                    sql("postgres", "set synchronous_commit = local;\nalter role cs_owner_stg login;")
+                    sql("postgres", "alter system reset synchronous_standby_names;\nselect pg_reload_conf();")
+                code, output = self.check(subprocess.CompletedProcess([], worker.returncode, output, b""))
+                self.assertEqual(code, 1)
+                self.assertEqual(sql("cs_stg", "select to_regclass('public.x') is not null;"), "f" if name == "before" else "t")
+                expected = {"before": "모두 취소됐고 이력에도 없다", "after": "이력: 이 파일이 있다", "after, no reconnect": "다시 조회하지 못했다"}[name]
+                self.assertIn(expected, output)
+                self.assertEqual("확정됐을 수 있다" in output, name != "before", output)
 
     def test_transaction_words_inside_bodies_strings_and_comments_are_allowed(self):
         self.ok("migrate", files={f"{JOB}/migrations/29990101000000_ok.sql": """
             -- commit; \\q
             create function public.f() returns int language plpgsql as $f$ begin; perform 1; return 1; end; $f$;
-            select '; commit; \\ ', e'\\'; commit;', 1 as "; end";""".replace("begin;", "begin")})
+            /* ' commit; */ select '; commit; \\ ', e'\\'; commit;', 1 as "; end", date '2026-01-01', (array[1,2])[1:2], '1'::int;
+            do $$ begin execute $q$ select '$$x' $q$; end $$;""".replace("begin;", "begin").replace("$$x", "$x")})
 
     # --- AC-3 ---
 

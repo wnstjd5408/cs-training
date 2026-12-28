@@ -63,10 +63,13 @@ explain() {
     case "$found" in
       *DBJ01*) say "  대상 표가 비어 있지 않다. 덮어쓰지 않는다." ;;
       *55P03*) say "  잠금을 10초 안에 얻지 못했다. 다른 작업이 돌고 있는지 본다." ;;
+      *DBJ02*) say "  파일이 중간에 트랜잭션을 끝냈다." ;;
       *25001*) say "  트랜잭션 안에서 실행할 수 없는 문장이다(db/README.md)." ;;
     esac
   elif grep -q 'password authentication failed' "$tmp/err"; then
     say "  원인: 비밀번호가 맞지 않는다. set-password.ps1을 다시 실행한다."
+  elif grep -qE 'server closed the connection|connection to server was lost' "$tmp/err"; then
+    say "  원인: 실행 중에 DB 연결이 끊겼다."
   elif grep -qE 'certificate|SSL' "$tmp/err"; then
     say "  원인: TLS 연결이나 서버 인증서 확인에 실패했다."
   elif grep -qE 'database ".*" does not exist|permission denied for database' "$tmp/err"; then
@@ -82,17 +85,92 @@ explain() {
 # 마이그레이션
 # ---------------------------------------------------------------------------
 
-# 파일이 스스로 트랜잭션을 끝내면 "파일 하나 = 트랜잭션 하나"가 깨진다. psql 메타 명령(\)도 받지 않는다.
-# 주석·문자열·달러 인용(함수 본문)을 뺀 뒤 문장의 첫 단어를 본다. 함수 본문의 begin … end는 걸리지 않는다.
-# SQL 표준 본문(BEGIN ATOMIC … END)은 걸린다. 달러 인용으로 쓴다.
-runs_in_one_transaction() {
+# 파일이 스스로 트랜잭션을 끝내면 "파일 하나 = 트랜잭션 하나"가 깨진다. 주석·문자열·함수 본문을 건너뛰며 문장의 첫 단어를 본다.
+# psql과 해석이 달라질 수 있는 글은 뜻을 추측하지 않고 거부한다(db/README.md "쓸 수 없는 것"). 표준 입력으로 받고, 거부할 이유를 낸다.
+# 여기서 놓친 것은 run_transaction의 트랜잭션 ID 비교와 COMMIT 태그 검사가 잡는다.
+reject_reason() {
   perl -0777 -ne '
-    s{(--[^\n]*|/\*.*?\*/)|\b[eE]\x27(?:[^\x27\\]|\\.|\x27\x27)*\x27|\x27(?:[^\x27]|\x27\x27)*\x27|"(?:[^"]|"")*"|(\$(?:[A-Za-z_]\w*)?\$).*?\2}{defined $1 ? " " : " x "}gse;
-    exit 1 if /\\/;
-    for (split /;/) {
-      exit 1 if /^\s*(?:begin|commit|end|rollback|abort|savepoint|release|start\s+transaction|prepare\s+transaction)\b/i;
+    sub refuse { print shift; exit }
+    refuse("UTF-8 BOM") if /^\xEF\xBB\xBF/;
+    refuse("CR 줄바꿈이나 NUL 문자") if /[\r\0]/;
+    refuse("문자열 해석을 바꾸는 설정") if /standard_conforming_strings|client_encoding/i;
+    my ($first, $after_string) = (1, 0);   # 문장의 첫 토큰인가, 바로 앞 토큰이 문자열인가
+    until (/\G\z/gc) {
+      next if /\G[ \t\n\f\x0B]+/gc || /\G--[^\n]*/gc;
+      if (m{\G/\*}gc) {
+        m{\G(?:(?!/\*|\*/).)*\*/}gcs or refuse("중첩되거나 닫히지 않은 주석");
+        next;
+      }
+      if (/\G;/gc) { ($first, $after_string) = (1, 0); next }
+      if (/\G([0-9A-Za-z_\x80-\xFF]+)/gc) {
+        my $word = $1;
+        refuse("$1 문장") if $first && $word =~ /^(begin|commit|end|rollback|abort|savepoint|release|start|prepare|copy)$/i;
+        refuse("이름에 쓴 \$") if /\G\$/;
+        if (/\G\x27/) {
+          refuse("숫자에 붙은 문자열") if $word =~ /^[0-9]/;
+          if ($word =~ /^e$/i) { /\G\x27(?:[^\x27\\]|\\.|\x27\x27)*+\x27/gcs or refuse("닫히지 않은 문자열"); $after_string = 1; $first = 0; next }
+        }
+        ($first, $after_string) = (0, 0);
+        next;
+      }
+      if (/\G\x27/) {
+        refuse("줄을 넘겨 이은 문자열") if $after_string;
+        /\G\x27(?:[^\x27]|\x27\x27)*+\x27/gcs or refuse("닫히지 않은 문자열");
+        ($first, $after_string) = (0, 1);
+        next;
+      }
+      if (/\G\$/) {
+        /\G(\$(?:[A-Za-z_\x80-\xFF][0-9A-Za-z_\x80-\xFF]*)?\$)/gc or refuse("해석이 애매한 \$");
+        my $end = index($_, $1, pos);
+        refuse("닫히지 않은 달러 인용") if $end < 0;
+        pos = $end + length $1;
+        refuse("달러 인용 뒤에 바로 붙은 글자") if /\G[\$0-9A-Za-z_\x80-\xFF]/;
+      }
+      elsif (/\G"/) { /\G"(?:[^"]|"")*+"/gcs or refuse("닫히지 않은 이름") }
+      elsif (/\G\\/) { refuse("psql 메타 명령") }
+      elsif (/\G::/gc) { }
+      elsif (/\G:[\x27"{A-Za-z_\x80-\xFF]/) { refuse("psql 변수") }
+      else { /\G./gcs }
+      ($first, $after_string) = (0, 0);
     }
-  ' "$1"
+  '
+}
+
+render() { sed "s/{{env}}/$DB_ENV/g" "$MIGRATIONS/$1"; }
+
+# psql 인자(-c, -f)를 트랜잭션 하나(-1)로 실행한다. 다른 작업과 겹치면 10초까지 기다린다.
+# 조회 결과와 명령 태그는 파일로만 받는다. 마지막에 처음과 같은 트랜잭션인지 확인해, 오류 없이 끝난 중간 commit도 실패로 만든다.
+run_transaction() {
+  : >"$tmp/out"
+  db -1 -At -v QUIET=off -o "$tmp/out" \
+    -c "select 'db-job-xid ' || set_config('db_job.xid', pg_current_xact_id()::text, false)" \
+    -c "set local lock_timeout = '10s'" \
+    -c "select pg_advisory_xact_lock(hashtext('cs-db-job'))" \
+    "$@" \
+    -c "do \$\$ begin
+      if pg_catalog.current_setting('db_job.xid', true) is distinct from pg_catalog.pg_current_xact_id()::text then
+        raise exception using errcode = 'DBJ02';
+      end if;
+    end \$\$" >/dev/null
+}
+
+# 실패한 run_transaction의 변경이 모두 취소됐다고 확인될 때만 참이다. 확인하지 못하면 거짓이다.
+# - 중간에 트랜잭션이 끝났으면 COMMIT·ROLLBACK 태그가 남는다. ROLLBACK 뒤의 문장도 따로 확정됐을 수 있다.
+# - COMMIT을 보낸 뒤 연결이 끊기면 서버에는 확정됐을 수 있다. 새로 접속해 그 트랜잭션의 결과를 묻는다.
+all_rolled_back() {
+  local xid result
+  if grep -qxE 'BEGIN|START TRANSACTION|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PREPARE TRANSACTION' "$tmp/out"; then return 1; fi
+  xid=$(sed -nE '1s/^db-job-xid ([0-9]+)$/\1/p' "$tmp/out")
+  [ -n "$xid" ] || return 1
+  result=$(db -At -c "select pg_xact_status('$xid')") || return 1
+  [ "$result" = aborted ]
+}
+
+# 이력을 다시 조회한다: yes, no, unknown
+recorded() {
+  local count
+  count=$(db -At -c "select count(*) from db_job.schema_migrations where filename = '$1'") || { echo unknown; return; }
+  case "$count" in 0) echo no ;; 1) echo yes ;; *) echo unknown ;; esac
 }
 
 hash_of() { sha256sum -- "$1" | cut -d ' ' -f 1; }
@@ -140,7 +218,7 @@ status() {
 }
 
 migrate() {
-  local name file sha rendered
+  local name sha reason rolled_back in_history
   load_history
   plan
   if [ ! -s "$tmp/pending" ]; then
@@ -148,8 +226,8 @@ migrate() {
     return
   fi
   while read -r name; do
-    runs_in_one_transaction "$MIGRATIONS/$name" ||
-      die "$name 에 트랜잭션 명령이나 psql 메타 명령이 있다. 아무것도 적용하지 않았다."
+    reason=$(render "$name" | reject_reason) || die "$name 을 검사하지 못했다. 아무것도 적용하지 않았다."
+    [ -z "$reason" ] || die "$name 에 쓸 수 없는 것이 있다: $reason. 아무것도 적용하지 않았다(db/README.md)."
   done <"$tmp/pending"
 
   # 이력 표는 앱이 쓰는 public 밖에 둔다. 백업 역할은 전체 덤프가 막히지 않게 읽기만 준다.
@@ -167,24 +245,31 @@ migrate() {
     grant select on db_job.schema_migrations to cs_backup_$DB_ENV;" || { explain; die "이력 표를 만들지 못했다."; }
 
   while read -r name <&3; do
-    file=$MIGRATIONS/$name
-    sha=$(hash_of "$file")
-    rendered=$tmp/migration.sql
-    sed "s/{{env}}/$DB_ENV/g" "$file" >"$rendered"
-    # -1은 모든 -c와 -f를 트랜잭션 하나로 묶는다. 이력을 먼저 넣어, 같은 파일을 동시에 적용하면 본문 전에 멈춘다.
-    # 이름은 위 정규식, 해시는 sha256sum의 출력이라 SQL에 그대로 넣어도 된다. 조회 결과(-o)는 버린다.
-    if db -1 -o /dev/null \
-      -c "set local lock_timeout = '10s'" \
-      -c "select pg_advisory_xact_lock(hashtext('cs-db-job'))" \
+    sha=$(hash_of "$MIGRATIONS/$name")
+    render "$name" >"$tmp/migration.sql"
+    # 이력을 먼저 넣어, 같은 파일을 동시에 적용하면 본문 전에 멈춘다.
+    # 이름은 위 정규식, 해시는 sha256sum의 출력이라 SQL에 그대로 넣어도 된다.
+    if run_transaction \
       -c "insert into db_job.schema_migrations (filename, sha256) values ('$name', '$sha')" \
-      -f "$rendered" \
-      -c "notify pgrst, 'reload schema'" >/dev/null; then
+      -f "$tmp/migration.sql" \
+      -c "notify pgrst, 'reload schema'"; then
       say "적용: $name (sha256 ${sha:0:12})"
-    else
-      say "실패: $name"
-      explain
-      die "이 파일의 변경은 모두 취소됐고 이력에도 없다. 앞에서 \"적용\"으로 나온 파일은 그대로다."
+      continue
     fi
+    say "실패: $name"
+    explain
+    if all_rolled_back; then rolled_back=yes; else rolled_back=no; fi
+    in_history=$(recorded "$name")
+    case "$rolled_back:$in_history" in
+      yes:no) die "이 파일의 변경은 모두 취소됐고 이력에도 없다. 앞에서 \"적용\"으로 나온 파일은 그대로다." ;;
+      yes:yes) die "이 실행의 변경은 모두 취소됐다. 같은 파일을 다른 실행이 먼저 적용했다. status로 확인한다." ;;
+    esac
+    case "$in_history" in
+      yes) say "  이력: 이 파일이 있다." ;;
+      no) say "  이력: 이 파일이 없다." ;;
+      *) say "  이력: 다시 조회하지 못했다." ;;
+    esac
+    die "이 파일의 변경이 일부나 전부 확정됐을 수 있다. 다시 실행하지 말고 infra/README.md의 \"확정됐을 수 있다고 나올 때\"를 따른다."
   done 3<"$tmp/pending"
 
   load_history
@@ -207,9 +292,7 @@ restore() {
   # 먼저 SQL로 다 풀어 본다. 잘린 덤프면 DB에 접속하기 전에 멈춘다.
   pg_restore --data-only --schema=public --no-owner --no-privileges -f "$tmp/restore.sql" -- "$WORK/$1" >/dev/null 2>"$tmp/err" ||
     die "덤프를 읽지 못했다. pg_dump -Fc로 만든 온전한 파일인지 본다."
-  db -1 -o /dev/null \
-    -c "set local lock_timeout = '10s'" \
-    -c "select pg_advisory_xact_lock(hashtext('cs-db-job'))" \
+  if ! run_transaction \
     -c "do \$\$
       declare t regclass; found boolean;
       begin
@@ -218,7 +301,11 @@ restore() {
           if found then raise exception using errcode = 'DBJ01'; end if;
         end loop;
       end \$\$" \
-    -f "$tmp/restore.sql" >/dev/null || { explain; die "복원하지 못했다. 모두 취소됐다."; }
+    -f "$tmp/restore.sql"; then
+    explain
+    if all_rolled_back; then die "복원하지 못했다. 모두 취소됐다."; fi
+    die "복원이 확정됐는지 알 수 없다. 다시 실행하지 말고 verify로 표가 비어 있는지 먼저 본다."
+  fi
   say "복원 완료. verify로 대조한다."
 }
 
