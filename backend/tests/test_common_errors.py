@@ -40,6 +40,7 @@ SPEC_MESSAGES = [
     ("internal_error", None, 500, "Internal server error"),
     ("ai_unavailable", None, 502, "AI service did not return a usable response"),
     ("service_unavailable", None, 503, "Service temporarily unavailable; retry later"),
+    ("maintenance", None, 503, "Service is under maintenance; retry later"),
 ]
 
 SPEC_FIELD_MESSAGES = {
