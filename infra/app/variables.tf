@@ -128,6 +128,24 @@ variable "nrag_embedding_model_id" {
   default     = "amazon.titan-embed-text-v2:0"
 }
 
+# PostgREST 컨테이너의 스위치(MEG-364). 비어 있으면 태스크 정의에 아무것도 더하지 않는다.
+# 켜면 그 환경의 앱이 Supabase가 아니라 Aurora(cs_<env>)를 쓴다. 데이터를 옮기기 전에 켜지 않는다(infra/README.md "PostgREST 컨테이너").
+variable "postgrest_image_tags" {
+  description = "PostgREST를 켤 환경과 이미지 태그(이미지를 만든 커밋의 전체 SHA 40자). 예: { stg = \"<SHA>\" }"
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition     = alltrue([for env in keys(var.postgrest_image_tags) : contains(var.environments, env)])
+    error_message = "postgrest_image_tags의 키는 environments에 있는 환경이어야 한다."
+  }
+
+  validation {
+    condition     = alltrue([for tag in values(var.postgrest_image_tags) : can(regex("^[0-9a-f]{40}$", tag))])
+    error_message = "postgrest_image_tags의 값은 커밋 SHA 40자로 쓴다."
+  }
+}
+
 # 환경마다 다르고 비밀이 아닌 백엔드 설정. 금액·버킷 이름은 공개하지 않으므로 tfvars로만 넘긴다.
 # 허용한 이름만 받는다. 여기 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣을 길을 막는다.
 # 비밀값은 앱 시크릿(ecs.tf), 이 폴더가 정하는 값은 local.fixed_backend_env에 있다.

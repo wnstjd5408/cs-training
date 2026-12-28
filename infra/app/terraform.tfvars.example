@@ -5,6 +5,10 @@ domain_name = "<산 도메인, 예: example.click>"
 # prd는 따로 승인받은 뒤 ["stg", "prd"]로 바꾼다.
 # environments = ["stg"]
 
+# PostgREST 스위치(MEG-364). 켜면 그 환경의 앱이 Aurora를 쓴다. 데이터 이전 전에는 켜지 않는다.
+# 절차는 infra/README.md "PostgREST 컨테이너".
+# postgrest_image_tags = { stg = "<이미지를 만든 커밋 SHA 40자>" }
+
 # 백엔드 환경변수(비밀 아님). 지금 Vercel staging(Preview) 값과 같은 이름·값을 넣는다.
 # 비밀값(SUPABASE_SECRET_KEY, SESSION_SIGNING_KEY)과 이 폴더가 정하는 값(APP_ENV, AI_AUTH_MODE, ALLOWED_ORIGINS, BEDROCK_*, NRAG_*)은 넣지 않는다.
 app_settings = {
