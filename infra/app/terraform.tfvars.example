@@ -20,16 +20,35 @@ app_settings = {
     AI_MONTHLY_BUDGET_USD  = "<Vercel staging과 같은 값>"
     AI_INPUT_USD_PER_MTOK  = "<Vercel staging과 같은 값>"
     AI_OUTPUT_USD_PER_MTOK = "<Vercel staging과 같은 값>"
-    # 이미지 저장소(필수). supabase 또는 s3. s3는 stg에서만 받는다(MEG-359).
+    # 이미지 저장소(필수). supabase 또는 s3. s3는 그 환경의 infra/app-images를 적용한 뒤에만 쓴다.
     # s3로 바꿀 때는 위 버킷 이름 두 개도 infra/app-images의 bucket_names 출력 값으로 함께 바꾼다.
     # 한쪽만 바꾸면 plan이 멈춘다. 절차는 infra/README.md "stg에서 S3를 단독으로 켜 보기".
     IMAGE_STORAGE = "supabase"
-    # 인증 공급자(필수, MEG-360). 없거나 비우면 plan이 멈춘다. 지금은 supabase만 되고, cognito는 Aurora 전환 뒤에 허용한다.
+    # 인증 공급자(필수, MEG-360). 없거나 비우면 plan이 멈춘다. supabase 또는 cognito.
+    # cognito는 그 환경의 postgrest_image_tags도 켰을 때만 된다(MEG-367).
     AUTH_PROVIDER = "supabase"
-    # cognito일 때만 앱이 읽는다(선택, MEG-354). 풀 ID와 클라이언트 ID는 infra/app-auth의 output 값이다.
+    # cognito면 세 개 모두 필수다. supabase면 앱이 읽지 않는다. 풀 ID와 클라이언트 ID는 infra/app-auth의 output 값이다.
     # COGNITO_REGION       = "ap-northeast-2"
     # COGNITO_USER_POOL_ID = "<terraform output user_pool_ids의 stg 값>"
     # COGNITO_CLIENT_ID    = "<terraform output client_ids의 stg 값>"
     # 기능 플래그(CS_AGENT_* 등)도 Vercel staging에 있는 것만 같은 값으로 옮긴다.
   }
+
+  # prd를 더할 때(infra/README.md "앱 기반"의 "prd를 더할 때"). 처음에는 supabase로 만들고,
+  # 이미지 버킷·사용자 풀·PostgREST 이미지가 생긴 뒤 첫 배포 전에 주석의 값으로 바꾼다.
+  # stg의 Supabase 주소, S3 버킷, 사용자 풀을 넣으면 plan이 멈춘다.
+  # prd = {
+  #   SUPABASE_URL           = "<prd Supabase URL>"
+  #   NOTE_IMAGE_BUCKET      = "<prd 노트 이미지 버킷>" # s3면 infra/app-images의 bucket_names 출력 값
+  #   GLOSSARY_IMAGE_BUCKET  = "<prd 사전 이미지 버킷>" # 위와 같다
+  #   AI_DAILY_BUDGET_USD    = "<Vercel production과 같은 값>"
+  #   AI_MONTHLY_BUDGET_USD  = "<Vercel production과 같은 값>"
+  #   AI_INPUT_USD_PER_MTOK  = "<Vercel production과 같은 값>"
+  #   AI_OUTPUT_USD_PER_MTOK = "<Vercel production과 같은 값>"
+  #   IMAGE_STORAGE          = "supabase" # 나중에 "s3"
+  #   AUTH_PROVIDER          = "supabase" # 나중에 "cognito". 아래 세 개와 postgrest_image_tags의 prd도 함께 넣는다
+  #   # COGNITO_REGION       = "ap-northeast-2"
+  #   # COGNITO_USER_POOL_ID = "<terraform output user_pool_ids의 prd 값>"
+  #   # COGNITO_CLIENT_ID    = "<terraform output client_ids의 prd 값>"
+  # }
 }
