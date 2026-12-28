@@ -164,9 +164,10 @@ def test_purge_schedule_targets_the_app_database_and_the_master_can_run_it(clust
     try:
         sql(stub, """
           create schema cron;
-          create table cron.job (jobname text, schedule text, command text, database text, active boolean default true);
-          create function cron.schedule_in_database(job_name text, schedule text, command text, database text) returns void
-            language sql as 'insert into cron.job values ($1, $2, $3, $4)';
+          create table cron.job (jobid bigserial, jobname text, schedule text, command text,
+            database text default current_database(), active boolean default true);
+          create function cron.schedule(job_name text, schedule text, command text) returns bigint
+            language sql as 'insert into cron.job (jobname, schedule, command) values ($1, $2, $3) returning jobid';
         """, user=MASTER)
         output = sql(stub, text.replace(EXTENSION_LINE, ""), user=MASTER)
         assert output.splitlines()[-1] == "agent-purge-expired-stg|0 18 * * *|cs_stg|t"

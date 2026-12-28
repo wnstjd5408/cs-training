@@ -7,7 +7,8 @@
     uv run pytest tests/integration/aurora_purge_cron_local.py -v
 
 컨테이너는 실행할 때마다 새로 띄운다. Aurora의 마스터(rds_superuser)는 이 이미지에 없으므로, 슈퍼유저가 아닌 역할에
-pg_cron 사용 권한만 줘서 흉내 낸다. Aurora에서 마스터가 실제로 그 권한을 갖는지는 이 시험으로 알 수 없다.
+pg_cron 권한만 줘서 흉내 낸다. 권한은 2026-12-28 stg 클러스터에서 조회한 것과 같게 맞춘다: schedule과 cron.job 수정은 되고
+schedule_in_database와 alter_job은 안 된다.
 """
 
 import os
@@ -38,8 +39,10 @@ def cluster():
       create role {MASTER} login createrole createdb;
       create extension if not exists pg_cron;
       grant usage on schema cron to {MASTER};
-      grant execute on all functions in schema cron to {MASTER};
-      grant select on cron.job, cron.job_run_details to {MASTER};""", user="supabase_admin")
+      revoke execute on all functions in schema cron from public, {MASTER};
+      grant execute on function cron.schedule(text, text, text) to {MASTER};
+      grant select, update on cron.job to {MASTER};
+      grant select on cron.job_run_details to {MASTER};""", user="supabase_admin")
     for name in ("00_roles.sql", "01_database.sql"):
         sql("postgres", render(CLUSTER_SQL / name, "stg"))
     for migration in sorted(schema_support.AURORA_MIGRATIONS.glob("*.sql")):
@@ -47,6 +50,7 @@ def cluster():
 
 
 def test_scheduler_purges_the_app_database_as_the_master(cluster):
+    assert sql("postgres", "select has_function_privilege(oid, 'execute') from pg_proc where proname = 'schedule_in_database';") == "f"
     schedule = render(CLUSTER_SQL / "02_purge_schedule.sql", "stg")
     assert sql("postgres", schedule).splitlines()[-1] == f"{JOB}|0 18 * * *|cs_stg|t"
     # 다시 실행해도 예약은 하나다.
@@ -60,7 +64,7 @@ def test_scheduler_purges_the_app_database_as_the_master(cluster):
 
     # 스케줄러가 실제로 돌리는지 보려고 1초 간격으로 바꾼다.
     jobid = sql("postgres", f"select jobid from cron.job where jobname = '{JOB}';")
-    sql("postgres", f"select cron.alter_job({jobid}, schedule => '1 seconds');")
+    sql("postgres", f"select cron.alter_job({jobid}, schedule => '1 seconds');", user="supabase_admin")
     row, deadline = "", time.monotonic() + 20
     while not row and time.monotonic() < deadline:
         time.sleep(0.5)
