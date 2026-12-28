@@ -42,12 +42,13 @@ export function classifyLoginFailure(error: unknown): LoginFailure {
 
 // 로그인(E01) 직후 로그인 상태를 확인한 결과. 이동은 확인된 상태일 때만 한다.
 //  - ok: E03이 로그인 상태와 역할을 확인했다. 이 역할로 이동한다
-//  - 그 밖: E03을 받지 못했거나(네트워크 오류·503), 쿠키가 적용되지 않아 비로그인으로 읽혔다. 이동하지 않고 안내한다
-export type LoginConfirmation = { ok: true; role: Role } | { ok: false }
+//  - 그 밖: E03을 받지 못했거나(네트워크 오류·503), 쿠키가 적용되지 않아 비로그인으로 읽혔다. 이동하지 않고 안내한다. 점검 응답이면 maintenance가 true다
+export type LoginConfirmation = { ok: true; role: Role } | { ok: false; maintenance?: true }
 
 // refresh()는 E03이 실패해도 예외를 던지지 않고 status가 'error'인 상태를 돌려준다. 완료를 성공으로 보지 않고 상태를 확인한다.
 export async function confirmLogin(refresh: () => Promise<AuthState>): Promise<LoginConfirmation> {
   const state = await refresh()
+  if (state.failure === 'maintenance') return { ok: false, maintenance: true }
   if (state.status !== 'ready' || state.role === 'visitor') return { ok: false }
   return { ok: true, role: state.role }
 }

@@ -7,6 +7,7 @@ import { Button, StateMessage } from '../../components/index.ts'
 import { Badge } from '../../components/Badge.tsx'
 import { IconLinkButton } from '../../components/IconButton.tsx'
 import { operatorPaths } from '../../routes/paths.ts'
+import { useMaintenance } from '../../maintenance/useMaintenance.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
 import { NoteDeleteDialog } from './NoteDeleteDialog.tsx'
 import { noteEditPath } from './noteEditPath.ts'
@@ -34,6 +35,7 @@ function readNotice(state: unknown): string {
 export default function NotesPage() {
   const location = useLocation()
   const operatorFetch = useOperatorApi()
+  const { handleMaintenance } = useMaintenance()
   const [subjectId, setSubjectId] = useState<number | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
@@ -61,12 +63,12 @@ export default function NotesPage() {
         setSubjects(data.subjects)
         setResult({ query: key, data })
       },
-      () => live && setResult({ query: key, failed: true }),
+      (failure) => live && !handleMaintenance(failure) && setResult({ query: key, failed: true }),
     )
     return () => {
       live = false
     }
-  }, [subjectId, attempt, operatorFetch])
+  }, [subjectId, attempt, operatorFetch, handleMaintenance])
 
   function updateNotes(change: (notes: NoteListItem[]) => NoteListItem[]) {
     setResult((old) => (old && 'data' in old ? { ...old, data: { ...old.data, notes: change(old.data.notes) } } : old))

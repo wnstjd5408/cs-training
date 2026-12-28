@@ -15,6 +15,7 @@ import { isLoginRequired } from '../loginPrompt/isLoginRequired.ts'
 import { useLoginPrompt } from '../loginPrompt/useLoginPrompt.ts'
 import { NoteBody } from '../notes/NoteBody.tsx'
 import { sourceRangeOfSelection } from '../notes/selection.ts'
+import { useMaintenance } from '../maintenance/useMaintenance.ts'
 import { userPaths } from '../routes/paths.ts'
 import type { ExplainTarget } from '../ai/explain.ts'
 import { AgentPanel } from '../agent/AgentPanel.tsx'
@@ -58,6 +59,7 @@ export default function NoteReadPage() {
 function NoteRead({ noteId }: { noteId: string }) {
   const auth = useAuth()
   const { handleLoginRequired, openLoginPrompt, closeLoginPrompt, panelOpen: loginPanelOpen } = useLoginPrompt()
+  const { handleMaintenance } = useMaintenance()
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
   // 열린 용어 시트. openId는 열 때마다 올라가 같은 용어를 다시 열어도 새로 불러온다.
@@ -113,21 +115,27 @@ function NoteRead({ noteId }: { noteId: string }) {
   // 이미지 토큰마다 E05를 다시 부르는 것은 한 번뿐이다. 새 URL도 실패하면 대체 글로 둔다(Q-N11).
   const refreshedTokens = useRef(new Set<string>())
   const refreshing = useRef<Promise<NoteReadResponse> | null>(null)
+  // 본문을 한 번이라도 보여 준 노트
+  const openedNote = useRef<string | null>(null)
 
   useEffect(() => {
     if (!valid) return
     const controller = new AbortController()
     apiFetch<NoteReadResponse>(`/api/notes/${noteId}`, { signal: controller.signal })
       .then((data) => {
-        if (!controller.signal.aborted) setResult({ key, data })
+        if (controller.signal.aborted) return
+        openedNote.current = noteId
+        setResult({ key, data })
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
+        // 이미 연 노트를 다시 불러오다 점검을 만나면 화면을 바꾸지 않는다. 'AI에게 질문'의 대화와 쓰던 질문이 이 화면에 있다.
+        if (openedNote.current !== noteId && handleMaintenance(error)) return
         const reason = isApiError(error, 'not_found') ? 'not_found' : isApiError(error, 'rate_limited') ? 'rate_limited' : 'failed'
         setResult({ key, error: reason })
       })
     return () => controller.abort()
-  }, [noteId, key, valid])
+  }, [noteId, key, valid, handleMaintenance])
 
   // 이미지가 안 열리면(서명 URL 만료 등) E05를 다시 불러 새 URL을 받는다. 동시에 여러 이미지가 실패해도 부르는 것은 한 번이다.
   const onImageError = useCallback((token: string, failedUrl: string) => {
