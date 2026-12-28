@@ -100,6 +100,8 @@ for (const [theme, sky] of [['light', 'rgb(156, 207, 255)'], ['dark', 'rgb(31, 9
     await page.goto('/notes/12')
     await page.evaluate((value) => { document.documentElement.dataset.theme = value }, theme)
     await expect(terms(page)).toHaveCount(4) // 본문·목록·인라인 코드·코드 블록
+    // 구문 강조가 입혀질 때 코드 속 용어 링크가 새로 그려진다. 그 뒤에 재야 떨어져 나간 요소를 재지 않는다.
+    await expect(page.locator('[data-code-label] span[class]').first()).toBeVisible()
     const closed = await styleOf(terms(page).first())
     expect(closed.image).not.toContain(sky)
     expect(closed.thickness).toBe('2px')
