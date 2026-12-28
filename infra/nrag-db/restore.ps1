@@ -23,6 +23,14 @@ param(
 
 if ($MyInvocation.InvocationName -ne '.') { throw '앞에 점을 찍어 부른다: . ./infra/nrag-db/restore.ps1 ...' }
 
+# 다른 환경으로 하던 일이면 변수와 함수를 정의하기 전에 멈춘다. 뒤의 줄을 이어 붙여 넣어도 다른 환경에서 실행되지 않는다.
+# 환경만 저장돼 있으면 아직 한 일이 없으므로 바꿀 수 있다.
+$saved = Join-Path $env:LOCALAPPDATA "cs-restore/$Owner-restore-$Date/state.xml"
+$saved = (Test-Path -LiteralPath $saved) ? (Import-Clixml -LiteralPath $saved) : @{}
+if ($saved.Count -gt 1 -and $saved.Environment -cne $Environment) {
+  throw "이 날짜의 복원은 $($saved.Environment) 환경으로 시작했다. -Environment $($saved.Environment)로 다시 불러온다. 다른 환경의 새 일이면 -Date를 바꾼다."
+}
+
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true   # aws가 실패하면 그 자리에서 멈춘다.
 $env:AWS_PAGER = ''
@@ -109,8 +117,20 @@ function Get-SourceState {
 
 # 처음 한 번만 저장한다. 다시 불러도 처음 값을 지킨다.
 function Save-SourceState {
-  if (-not (Get-RestoreState Before -Optional)) { Set-RestoreState Before (Get-SourceState) }
-  Mark '원래 클러스터의 설정을 저장했다'
+  if (-not (Get-RestoreState Before -Optional)) {
+    Set-RestoreState Purge (Get-PurgeState)
+    Set-RestoreState Before (Get-SourceState)
+  }
+  Mark "원래 클러스터의 설정을 저장했다. 정리 예약: $(Get-RestoreState Purge)"
+}
+
+# 원래 클러스터의 만료 대화 정리 예약: 켜짐, 꺼짐, 없음
+function Get-PurgeState {
+  if (-not (Invoke-Sql source postgres "SELECT to_regclass('cron.job') IS NOT NULL AS v" -AllowSource).v) { return '없음' }
+  $job = @(Invoke-Sql source postgres "SELECT active FROM cron.job WHERE jobname = 'agent-purge-expired-$e'" -AllowSource | Where-Object { $_ })
+  if ($job.Count -gt 1) { throw "정리 예약이 $($job.Count)개다. 하나여야 한다." }
+  if ($job.Count -eq 0) { return '없음' }
+  $job[0].active ? '켜짐' : '꺼짐'
 }
 
 # 관리형 시크릿은 클러스터를 지우면 함께 지워진다. 원래 시크릿을 함께 쓰면 지우면 안 된다.
@@ -124,7 +144,7 @@ function Assert-OwnSecret($Cluster) {
 function Set-RestoreTime([string] $Utc) {
   if ($Utc -cnotmatch '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z') { throw '되돌릴 시각은 2026-12-30T05:10:00Z 꼴의 UTC다.' }
   if (Get-ClusterStatus $dst) { throw "$dst 가 이미 있다. 시각을 바꾸려면 Remove-RestoredCluster로 먼저 지운다." }
-  Clear-RestoreState AfterAt, Good   # 앞서 정한 시각의 값으로 통과하지 않게 한다.
+  Clear-RestoreState AfterAt, Good, Copied   # 앞서 정한 시각의 값으로 통과하지 않게 한다.
   Set-RestoreState T $Utc
   Mark "되돌릴 시각: $Utc"
 }
@@ -201,7 +221,10 @@ function Get-DbVerify([ValidateSet('source', 'restored')] [string] $On) {
 
 function Assert-NoCopyRunning {
   $running = @(aws ecs list-tasks --region $r --cluster "$o-cs-app" --family $copyFamily --query taskArns --output json | ConvertFrom-Json | Where-Object { $_ })
-  if ($running) { throw "앞에서 시작한 옮기기 작업이 아직 돈다: $($running.ForEach({ $_.Split('/')[-1] }) -join ', '). 끝난 뒤 다시 한다." }
+  if ($running) {
+    $ids = $running.ForEach({ $_.Split('/')[-1] })
+    throw "앞에서 시작한 옮기기 작업이 아직 돈다. 끝난 뒤 다시 한다. 끝나지 않으면 멈춘다: aws ecs stop-task --region $r --cluster $o-cs-app --task $($ids -join ' 또는 ')"
+  }
 }
 
 # 복원한 클러스터의 DB 하나를 빈 DB로 옮긴다. 덤프 파일은 컨테이너 안에만 있고 작업이 끝나면 사라진다.
@@ -216,6 +239,8 @@ function Invoke-DbCopy {
   $drill = $FromDb -ceq 'restore_drill' -and $To -eq 'restored' -and $ToDb -ceq 'restore_drill_out'
   $real = $FromDb -ceq "cs_$e" -and $To -eq 'source' -and $ToDb -ceq "cs_${e}_restored"
   if (-not $drill -and -not $real) { throw "정해 둔 경우가 아니다: $FromDb -> $To/$ToDb" }
+
+  Clear-RestoreState Copied   # 끝까지 지켜본 옮기기만 전환에 쓴다.
 
   # 오류 원문에는 행 내용이 들어갈 수 있다. 합성 데이터만 있는 시험에서만 보여 준다.
   $script = @'
@@ -258,6 +283,7 @@ echo "넣기 완료"
     $arn = aws ecs register-task-definition --region $r --cli-input-json "file://$($file.FullName)" --query taskDefinition.taskDefinitionArn --output text
   } finally { Remove-Item -LiteralPath $file }
   Invoke-Task $arn 'db-copy' 'restore'
+  if ($real) { Set-RestoreState Copied $ToDb }
   Mark "옮기기 완료: $FromDb -> $ToDb"
 }
 
@@ -293,7 +319,7 @@ function Initialize-RestoredCluster {
     # 정리에 쓸 옵션을 이 CLI가 아는지 과금 전에 본다. --generate-cli-skeleton output은 입력만 검사하고 요청을 보내지 않는다.
     aws rds delete-db-cluster --db-cluster-identifier $dst --delete-db-instances --skip-final-snapshot --delete-automated-backups --generate-cli-skeleton output | Out-Null
 
-    Clear-RestoreState Good, RestoredSecret
+    Clear-RestoreState Good, Copied, RestoredSecret
     Set-RestoreState RestoredT $t
     Mark '복원 시작. 지금부터 과금된다'
     aws rds restore-db-cluster-to-point-in-time --region $r `
@@ -455,6 +481,15 @@ function Assert-NothingLeft {
   if (-not $secret) { Write-Warning '복원한 클러스터의 시크릿 이름이 기록돼 있지 않다. Secrets Manager 콘솔에서 Purpose=restore 태그를 찾아본다.' }
   if ((Get-SourceState) -cne $before) { throw '원래 클러스터의 설정이 달라졌다. 저장한 값(Get-RestoreState Before)과 비교한다.' }
   Mark '남은 리소스 없음. 원래 클러스터 설정 그대로'
+
+  # 시작할 때부터 예약이 없었으면 알리기만 한다. 있었는데 꺼져 있거나 없어졌으면 대화가 지워지지 않고 쌓인다.
+  $purge = Get-PurgeState
+  if ($purge -eq '없음' -and (Get-RestoreState Purge) -eq '없음') { Write-Warning '정리 예약이 시작할 때부터 없었다. 만들기 전에는 7일 지난 대화가 지워지지 않는다.' }
+  elseif ($purge -ne '켜짐') { throw "리소스는 다 지웠지만 정리 예약이 ${purge}이다. 꺼짐이면 Set-PurgeSchedule -Active `$true로 켜고, 없음이면 02_purge_schedule.sql을 다시 적용한다." }
+  if (Get-RestoreState AppCount -Optional) { throw '리소스는 다 지웠지만 앱을 다시 켠 기록이 없다. Start-App을 실행한다.' }
+
+  Remove-Item -LiteralPath (Join-Path $stateDir 'state.xml')   # 끝난 일의 값을 다음에 쓰지 않게 한다. log.txt는 남긴다.
+  Mark '모두 끝났다'
 }
 
 # ---------------------------------------------------------------------------
@@ -477,24 +512,26 @@ function Start-App {
   $count = Get-RestoreState AppCount
   aws ecs update-service --region $r --cluster "$o-cs-app" --service "$o-cs-app-$e" --desired-count $count --query service.desiredCount | Out-Null
   Wait-Until '앱 켜기' 20 { (Get-AppService).runningCount -eq $count }
+  Clear-RestoreState AppCount
   Mark "앱을 켰다: ${count}대"
 }
 
 # 원래 클러스터의 만료 대화 정리 예약을 끄거나 켠다.
+# Aurora에서 cron.alter_job은 rdsadmin만 실행할 수 있어 cron.job을 직접 고친다. 바뀐 행이 하나가 아니면 통째로 취소된다.
 function Set-PurgeSchedule([Parameter(Mandatory)] [bool] $Active) {
-  $name = "agent-purge-expired-$e"; $value = $Active ? 'true' : 'false'
-  $job = Invoke-Sql source postgres "SELECT jobid FROM cron.job WHERE jobname = '$name'" -AllowSource
-  if (@($job).Count -ne 1) { throw "예약을 찾지 못했다: $name" }
-  Invoke-Sql source postgres "DO 'BEGIN PERFORM cron.alter_job($($job.jobid), active => $value); END'" -AllowSource
-  $now = (Invoke-Sql source postgres "SELECT active FROM cron.job WHERE jobname = '$name'" -AllowSource).active
-  if ($now -ne $Active) { throw "예약이 바뀌지 않았다: $name" }
-  Mark "정리 예약 켜짐: $now"
+  if ((Get-PurgeState) -eq '없음') { throw "정리 예약이 없다: agent-purge-expired-$e" }
+  $sql = 'DO $do$ DECLARE n int; BEGIN UPDATE cron.job SET active = {0} WHERE jobname = ''agent-purge-expired-{1}''; GET DIAGNOSTICS n = ROW_COUNT; IF n <> 1 THEN RAISE EXCEPTION ''updated % rows'', n; END IF; END $do$'
+  Invoke-Sql source postgres ($sql -f ($Active ? 'true' : 'false'), $e) -AllowSource
+  $now = Get-PurgeState
+  if ($now -ne ($Active ? '켜짐' : '꺼짐')) { throw "정리 예약이 바뀌지 않았다. 지금: $now" }
+  Mark "정리 예약: $now"
 }
 
 # 손상된 DB와 복원한 DB의 이름을 맞바꾼다. 중간에 멈췄으면 다시 실행해 이어서 한다.
 function Switch-RestoredDb {
   $good = @(Get-RestoreState Good)   # 이름을 바꾸기 전에 비교할 값이 있는지 먼저 본다.
   $live = "cs_$e"; $new = "cs_${e}_restored"; $damaged = "cs_${e}_damaged"
+  if ((Get-RestoreState Copied -Optional) -cne $new) { throw "$new 로 옮기기가 끝난 기록이 없다. 새 DB를 지우고 옮기기부터 다시 한다." }
   Assert-NoCopyRunning
   $names = @((Invoke-Sql source postgres "SELECT datname FROM pg_database WHERE datname IN ('$live', '$new', '$damaged')" -AllowSource).datname)
   $open = (Invoke-Sql source postgres "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname IN ('$live', '$new')" -AllowSource).n
@@ -526,5 +563,6 @@ if ($live.DBClusterArn -cne $cluster) { throw "지금 로그인한 계정의 $sr
 $master = $live.MasterUserSecret.SecretArn
 if (-not $master -or -not $net -or -not $secrets."owner-$e" -or -not $secrets."backup-$e") { throw '시크릿이나 네트워크 값을 읽지 못했다.' }
 [void] (New-Item -ItemType Directory -Force -Path $stateDir)
+Set-RestoreState Environment $e
 Mark "준비: 환경 $e, 복원용 이름 $dst"
 "저장된 값: $(((Read-RestoreState).Keys | Sort-Object) -join ', ')"
