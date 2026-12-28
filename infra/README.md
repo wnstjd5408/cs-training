@@ -1593,7 +1593,7 @@ git grep -n "DB_REST_URL" <배포된 커밋 SHA> -- backend/app/config.py
    Remove-Item $file
    ```
    끝에 시크릿 이름이 나와야 한다. 나오지 않으면 시크릿은 바뀌지 않았다. 원인을 고칠 때까지 다음 단계로 가지 않는다.
-4. **지금 버전 번호를 적고 stg를 멈춘다.** 번호는 "stg에서 S3를 단독으로 켜 보기" 2단계의 3번 명령으로 확인한다. 그다음 App ops에서 stg를 0개로 만든다([AWS 앱 배포](../docs/app-deploy.md)). Vercel 스테이징도 같은 Supabase DB를 쓰므로 그쪽에서 쓰지 않도록 알린다.
+4. **지금 버전 번호를 적고 stg를 멈춘다.** 번호는 "stg에서 S3를 단독으로 켜 보기" 2단계의 3번 명령으로 확인한다. 그다음 App ops에서 stg를 0개로 만든다([AWS 앱 배포](../docs/app-deploy.md)). ECS 콘솔에서 이 서비스의 태스크가 모두 `STOPPED`인지 본 뒤 다음 단계로 간다. 멈추는 중인 태스크는 이미 받은 요청을 옛 DB에 쓸 수 있고, 배포 스크립트가 이를 걸러 내는지는 확인하지 못했다. Vercel 스테이징도 같은 Supabase DB를 쓰므로 그쪽에서 쓰지 않도록 알린다.
 5. **스위치를 켠다.** `infra\app\terraform.tfvars`에 2단계의 SHA를 넣는다.
    ```hcl
    postgrest_image_tags = { stg = "<커밋 SHA 40자>" }
@@ -1611,24 +1611,25 @@ git grep -n "DB_REST_URL" <배포된 커밋 SHA> -- backend/app/config.py
 6. **배포한다.** 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다. 로그에 `postgrest container: present`가 나와야 한다. 이 문구는 컨테이너가 있다는 뜻일 뿐, 앱이 Aurora를 쓴다는 증거가 아니다.
 7. **화면과 접속을 확인한다.** 로그인, 노트 목록, 용어 검색, 저장이 되는지 본다. 로그 그룹 `/ecs/<owner>-cs-app-stg`의 `postgrest` 스트림에 `Successfully connected`가 있어야 한다. ECS 콘솔에서 태스크의 메모리 사용률도 적어 둔다.
 8. **앱이 Aurora에 썼는지 확인한다.** 7단계가 모두 통과해도 앱이 Supabase를 쓰고 있을 수 있으므로 건너뛰지 않는다. 이 확인만 하는 도구는 없어서 운영자 화면과 Data API로 본다.
-   1. stg ECS의 운영자 화면에서 이름이 `meg364check`인 시험용 용어를 만든다.
-   2. Aurora에서 찾는다. `1`이 나와야 한다. `0`이면 앱이 Aurora에 쓰지 않은 것이므로 "끄는 순서"로 되돌린다.
+   1. 용어를 만들기 전에 Aurora에서 아래 SQL을 실행한다. `0`이 나와야 한다. `0`이 아니면 전에 만든 시험용 용어가 남은 것이다. 이때는 이 단계의 용어 이름과 SQL의 이름을 함께 다른 것으로 바꾸고 다시 `0`인지 본다.
       ```powershell
       $cluster = terraform -chdir=infra/nrag-aurora output -raw cluster_arn
       $secrets = terraform -chdir=infra/nrag-aurora output -json app_db_user_secret_arns | ConvertFrom-Json
-      aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $secrets.'owner-stg' --database cs_stg --sql "SELECT count(*) FROM public.terms WHERE label = 'meg364check'" --query "records[0][0].longValue"
+      aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $secrets.'owner-stg' --database cs_stg --sql "SELECT count(*) FROM public.terms WHERE label = 'meg364check' AND source = 'glossary'" --query "records[0][0].longValue"
       ```
-      저장소 루트에서 실행한다. `infra/nrag-aurora`를 init하지 않은 폴더면 먼저 `terraform -chdir=infra/nrag-aurora init "-backend-config=../backend.hcl"`을 한다. `owner` 시크릿에 값이 있어야 한다.
-   3. Vercel 스테이징 화면에는 이 용어가 없어야 한다. Vercel은 계속 Supabase를 쓴다.
-   4. stg ECS의 운영자 화면에서 시험용 용어를 지운다.
+      저장소 루트에서 실행한다. `infra/nrag-aurora`를 init하지 않은 폴더면 먼저 `terraform -chdir=infra/nrag-aurora init "-backend-config=../backend.hcl"`을 한다. `owner` 시크릿에 값이 있어야 한다. 용어를 지워도 `terms` 행은 `source = 'ai'`로 남으므로 `source` 조건을 빼지 않는다.
+   2. stg ECS의 운영자 화면에서 이름이 `meg364check`인 시험용 용어를 만든다.
+   3. 같은 SQL을 다시 실행한다. `1`이 나와야 한다. `0`이면 앱이 Aurora에 쓰지 않은 것이므로 "끄는 순서"로 되돌린다.
+   4. Vercel 스테이징 화면에는 이 용어가 없어야 한다. Vercel은 계속 Supabase를 쓴다.
+   5. stg ECS의 운영자 화면에서 시험용 용어를 지운다.
 
 **끄는 순서**
 
-1. App ops에서 stg를 0개로 만든다. 켠 동안 Aurora에 쓴 내용은 Supabase로 돌아가지 않는다. 남길 것이 있는지 먼저 정한다.
+1. App ops에서 stg를 0개로 만들고, ECS 콘솔에서 이 서비스의 태스크가 모두 `STOPPED`인지 본 뒤 다음 단계로 간다. 켠 동안 Aurora에 쓴 내용은 Supabase로 돌아가지 않는다. 남길 것이 있는지 먼저 정한다.
 2. `terraform.tfvars`에서 `postgrest_image_tags`를 지우고 plan·apply한다. 켤 때와 같이 `Plan: 1 to add, 1 to change, 1 to destroy.`다(유예 시간 180 → 60).
 3. 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다. 로그에 `postgrest container: absent`가 나와야 한다.
 
-급하면 1단계로 stg를 0개로 만든 뒤, 2·3단계 대신 App ops 되돌리기에 켜기 전 버전 번호를 넣는다. 되돌리기가 태스크를 다시 1개로 올린다. 0개로 멈추지 않으면 되돌리기가 거절된다. 번호를 비우면 PostgREST를 켜고 끈 경계를 넘는 버전은 고르지 않는다. 되돌린 뒤에는 바로 2단계를 한다. 하지 않으면 다음 배포가 다시 PostgREST를 켜려고 한다.
+급하면 1단계대로 stg를 0개로 만들고 태스크가 모두 `STOPPED`인지까지 본 뒤, 2·3단계 대신 App ops 되돌리기에 켜기 전 버전 번호를 넣는다. 되돌리기가 태스크를 다시 1개로 올린다. 0개로 멈추지 않으면 되돌리기가 거절된다. 번호를 비우면 PostgREST를 켜고 끈 경계를 넘는 버전은 고르지 않는다. 되돌린 뒤에는 바로 2단계를 한다. 하지 않으면 다음 배포가 다시 PostgREST를 켜려고 한다.
 
 `app-postgrest/`와 시크릿 값은 지우지 않는다. PostgREST가 있던 버전으로 되돌리거나 그 버전의 태스크를 새로 띄울 때 필요하다.
 
