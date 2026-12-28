@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# 일회성 DB 작업(MEG-363). 사람이 ECS run-task로만 실행한다. 절차는 infra/README.md "일회성 DB 작업".
+#
+#   status            적용한 파일과 남은 파일을 보여 준다. 아무것도 바꾸지 않는다.
+#   migrate           /opt/db-job/migrations의 남은 파일을 이름순으로 적용한다. 파일마다 트랜잭션 하나.
+#   restore <파일>    /work의 덤프(pg_dump -Fc --data-only --schema=public)를 비어 있는 표에 넣는다. 트랜잭션 하나.
+#   verify [파일]     public 표마다 행 수와 체크섬을 낸다. /work의 파일(예전 출력)을 주면 비교한다.
+#
+# 로그 규칙: psql·pg_restore의 출력은 그대로 내보내지 않는다. 오류 원문에는 접속 주소나 행 내용(DETAIL, COPY CONTEXT)이
+# 들어갈 수 있다. SQLSTATE와 줄 번호, 여기 적힌 고정 문구만 낸다.
+set -euo pipefail
+umask 077
+# 데비안의 psql 래퍼(pg_wrapper) 대신 17 버전을 바로 부른다.
+PATH=/usr/lib/postgresql/17/bin:$PATH
+
+MIGRATIONS=/opt/db-job/migrations
+WORK=/work
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+
+say() { printf '%s\n' "$*"; }
+die() { printf '중단: %s\n' "$*"; exit 1; }
+
+# ---------------------------------------------------------------------------
+# 접속
+# ---------------------------------------------------------------------------
+
+# 역할을 고르고 다른 역할의 비밀번호는 환경에서 지운다. 비밀번호는 환경변수로만 넘긴다(명령 인자에 넣지 않는다).
+connect_as() {
+  local password
+  case "$1" in
+    owner) password=${DB_OWNER_PASSWORD:-} ;;
+    backup) password=${DB_BACKUP_PASSWORD:-} ;;
+  esac
+  unset DB_OWNER_PASSWORD DB_BACKUP_PASSWORD
+  [ -n "$password" ] || die "cs_$1_$DB_ENV 의 비밀번호가 비어 있다. 시크릿 값을 먼저 넣는다."
+  export PGPASSWORD=$password PGUSER="cs_$1_$DB_ENV"
+}
+
+setup_connection() {
+  case "${DB_ENV:-}" in stg | prd) ;; *) die "DB_ENV는 stg 또는 prd다." ;; esac
+  [ -n "${DB_HOST:-}" ] || die "DB_HOST가 없다."
+  # 밖에서 넣은 libpq 설정이 아래 값을 바꾸지 못하게 한다.
+  local name
+  for name in $(compgen -e PG); do unset "$name"; done
+  export PGHOST=$DB_HOST PGPORT=5432 PGDATABASE="cs_$DB_ENV" PGCONNECT_TIMEOUT=10 PGAPPNAME=cs-db-job
+  export PGSSLMODE=verify-full PGSSLROOTCERT=/opt/db-job/rds-ca.pem
+}
+
+# 표준 오류는 파일로만 받는다. VERBOSITY=sqlstate라 서버 오류는 "ERROR:  23505" 꼴만 남는다.
+db() {
+  psql -X -q -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -v SHOW_CONTEXT=never "$@" 2>"$tmp/err"
+}
+
+# 정해진 모양의 줄만 옮긴다. 나머지는 버린다.
+explain() {
+  local found
+  found=$(sed -nE \
+    -e 's/^psql:[^ ]*:([0-9]+): (ERROR|FATAL|PANIC):  ([0-9A-Z]{5})$/SQLSTATE \3 (파일 \1번째 줄에서 끝나는 문장)/p' \
+    -e 's/^(ERROR|FATAL|PANIC):  ([0-9A-Z]{5})$/SQLSTATE \2/p' "$tmp/err" | head -n 1)
+  if [ -n "$found" ]; then
+    say "  원인: $found"
+    case "$found" in
+      *DBJ01*) say "  대상 표가 비어 있지 않다. 덮어쓰지 않는다." ;;
+      *55P03*) say "  잠금을 10초 안에 얻지 못했다. 다른 작업이 돌고 있는지 본다." ;;
+      *25001*) say "  트랜잭션 안에서 실행할 수 없는 문장이다(db/README.md)." ;;
+    esac
+  elif grep -q 'password authentication failed' "$tmp/err"; then
+    say "  원인: 비밀번호가 맞지 않는다. set-password.ps1을 다시 실행한다."
+  elif grep -qE 'certificate|SSL' "$tmp/err"; then
+    say "  원인: TLS 연결이나 서버 인증서 확인에 실패했다."
+  elif grep -qE 'database ".*" does not exist|permission denied for database' "$tmp/err"; then
+    say "  원인: DB가 없거나 접속 권한이 없다. cluster/ SQL을 먼저 적용한다."
+  elif grep -qE 'timeout expired|Connection refused|could not translate host name|No route to host' "$tmp/err"; then
+    say "  원인: DB에 닿지 못했다. 서브넷과 보안 그룹을 본다."
+  else
+    say "  원인: 분류하지 못했다. 오류 원문은 로그에 남기지 않는다."
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# 마이그레이션
+# ---------------------------------------------------------------------------
+
+# 파일이 스스로 트랜잭션을 끝내면 "파일 하나 = 트랜잭션 하나"가 깨진다. psql 메타 명령(\)도 받지 않는다.
+# 주석·문자열·달러 인용(함수 본문)을 뺀 뒤 문장의 첫 단어를 본다. 함수 본문의 begin … end는 걸리지 않는다.
+# SQL 표준 본문(BEGIN ATOMIC … END)은 걸린다. 달러 인용으로 쓴다.
+runs_in_one_transaction() {
+  perl -0777 -ne '
+    s{(--[^\n]*|/\*.*?\*/)|\b[eE]\x27(?:[^\x27\\]|\\.|\x27\x27)*\x27|\x27(?:[^\x27]|\x27\x27)*\x27|"(?:[^"]|"")*"|(\$(?:[A-Za-z_]\w*)?\$).*?\2}{defined $1 ? " " : " x "}gse;
+    exit 1 if /\\/;
+    for (split /;/) {
+      exit 1 if /^\s*(?:begin|commit|end|rollback|abort|savepoint|release|start\s+transaction|prepare\s+transaction)\b/i;
+    }
+  ' "$1"
+}
+
+hash_of() { sha256sum -- "$1" | cut -d ' ' -f 1; }
+
+# 이력을 "파일 해시" 줄로 읽는다. 이력 표가 없으면 비어 있다.
+load_history() {
+  local exists
+  exists=$(db -At -c "select to_regclass('db_job.schema_migrations') is not null") || { explain; die "이력을 읽지 못했다."; }
+  : >"$tmp/history"
+  if [ "$exists" = t ]; then
+    db -At -F ' ' -c "select filename, sha256 from db_job.schema_migrations order by filename" >"$tmp/history" ||
+      { explain; die "이력을 읽지 못했다."; }
+  fi
+}
+
+# 이미 적용한 파일이 이미지에 같은 내용으로 있는지 모두 확인하고, 남은 파일을 $tmp/pending에 적는다.
+plan() {
+  local file name recorded changed=0
+  : >"$tmp/pending"
+  while read -r name recorded; do
+    if [ ! -f "$MIGRATIONS/$name" ]; then
+      say "이미 적용했지만 이미지에 없다: $name"
+      changed=1
+    elif [ "$(hash_of "$MIGRATIONS/$name")" != "$recorded" ]; then
+      say "적용한 뒤 내용이 바뀌었다: $name"
+      changed=1
+    fi
+  done <"$tmp/history"
+  [ "$changed" = 0 ] || die "이력과 이미지가 다르다. 아무것도 적용하지 않았다. 파일을 되돌리고 바꿀 내용은 새 파일로 만든다."
+
+  for file in "$MIGRATIONS"/*.sql; do
+    name=${file##*/}
+    [[ "$name" =~ ^[0-9]{14}_[a-z0-9_]+\.sql$ ]] || die "마이그레이션 파일 이름이 규칙과 다르다."
+    grep -q "^$name " "$tmp/history" || printf '%s\n' "$name" >>"$tmp/pending"
+  done
+}
+
+status() {
+  load_history
+  plan
+  say "적용함: $(wc -l <"$tmp/history")개"
+  sed -E 's/^([^ ]+) (.{12}).*/  \1 (sha256 \2)/' "$tmp/history"
+  say "남음: $(wc -l <"$tmp/pending")개"
+  sed 's/^/  /' "$tmp/pending"
+}
+
+migrate() {
+  local name file sha rendered
+  load_history
+  plan
+  if [ ! -s "$tmp/pending" ]; then
+    say "적용할 파일이 없다."
+    return
+  fi
+  while read -r name; do
+    runs_in_one_transaction "$MIGRATIONS/$name" ||
+      die "$name 에 트랜잭션 명령이나 psql 메타 명령이 있다. 아무것도 적용하지 않았다."
+  done <"$tmp/pending"
+
+  # 이력 표는 앱이 쓰는 public 밖에 둔다. 백업 역할은 전체 덤프가 막히지 않게 읽기만 준다.
+  db -1 -o /dev/null -c "
+    set local lock_timeout = '10s';
+    select pg_advisory_xact_lock(hashtext('cs-db-job'));
+    create schema if not exists db_job;
+    create table if not exists db_job.schema_migrations (
+      filename text primary key,
+      sha256 text not null check (sha256 ~ '^[0-9a-f]{64}\$'),
+      applied_at timestamptz not null default now(),
+      applied_by text not null default session_user
+    );
+    grant usage on schema db_job to cs_backup_$DB_ENV;
+    grant select on db_job.schema_migrations to cs_backup_$DB_ENV;" || { explain; die "이력 표를 만들지 못했다."; }
+
+  while read -r name <&3; do
+    file=$MIGRATIONS/$name
+    sha=$(hash_of "$file")
+    rendered=$tmp/migration.sql
+    sed "s/{{env}}/$DB_ENV/g" "$file" >"$rendered"
+    # -1은 모든 -c와 -f를 트랜잭션 하나로 묶는다. 이력을 먼저 넣어, 같은 파일을 동시에 적용하면 본문 전에 멈춘다.
+    # 이름은 위 정규식, 해시는 sha256sum의 출력이라 SQL에 그대로 넣어도 된다. 조회 결과(-o)는 버린다.
+    if db -1 -o /dev/null \
+      -c "set local lock_timeout = '10s'" \
+      -c "select pg_advisory_xact_lock(hashtext('cs-db-job'))" \
+      -c "insert into db_job.schema_migrations (filename, sha256) values ('$name', '$sha')" \
+      -f "$rendered" \
+      -c "notify pgrst, 'reload schema'" >/dev/null; then
+      say "적용: $name (sha256 ${sha:0:12})"
+    else
+      say "실패: $name"
+      explain
+      die "이 파일의 변경은 모두 취소됐고 이력에도 없다. 앞에서 \"적용\"으로 나온 파일은 그대로다."
+    fi
+  done 3<"$tmp/pending"
+
+  load_history
+  plan
+  [ ! -s "$tmp/pending" ] || die "적용한 뒤에도 이력에 없는 파일이 있다."
+  say "완료: 이력 $(wc -l <"$tmp/history")개"
+}
+
+# ---------------------------------------------------------------------------
+# 복원과 대조. 덤프를 /work에 가져오는 방법과 ID 변환은 데이터 이전 이슈(Aurora 이전 6번)가 정한다.
+# ---------------------------------------------------------------------------
+
+work_file() {
+  [[ "${1:-}" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "파일은 $WORK 안의 이름만 받는다."
+  [ -f "$WORK/$1" ] || die "$WORK 에 그 파일이 없다."
+}
+
+restore() {
+  work_file "${1:-}"
+  # 먼저 SQL로 다 풀어 본다. 잘린 덤프면 DB에 접속하기 전에 멈춘다.
+  pg_restore --data-only --schema=public --no-owner --no-privileges -f "$tmp/restore.sql" -- "$WORK/$1" >/dev/null 2>"$tmp/err" ||
+    die "덤프를 읽지 못했다. pg_dump -Fc로 만든 온전한 파일인지 본다."
+  db -1 -o /dev/null \
+    -c "set local lock_timeout = '10s'" \
+    -c "select pg_advisory_xact_lock(hashtext('cs-db-job'))" \
+    -c "do \$\$
+      declare t regclass; found boolean;
+      begin
+        for t in select oid from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r', 'p') loop
+          execute format('select exists (select from %s)', t) into found;
+          if found then raise exception using errcode = 'DBJ01'; end if;
+        end loop;
+      end \$\$" \
+    -f "$tmp/restore.sql" >/dev/null || { explain; die "복원하지 못했다. 모두 취소됐다."; }
+  say "복원 완료. verify로 대조한다."
+}
+
+verify() {
+  [ $# -eq 0 ] || work_file "$1"
+  # 같은 시점의 값을 보고, 글자로 바꾸는 설정을 고정해 다른 서버의 결과와 비교할 수 있게 한다. 행 순서에는 영향받지 않는다.
+  db -At -f - >"$tmp/verify" <<'SQL' || { explain; die "대조 값을 구하지 못했다."; }
+begin isolation level repeatable read read only;
+set local timezone = 'UTC';
+set local datestyle = 'ISO, YMD';
+set local intervalstyle = 'postgres';
+set local extra_float_digits = 1;
+set local bytea_output = 'hex';
+select format(
+  'select %L, count(*), coalesce(md5(string_agg(h, '''' order by h collate "C")), ''-'') from (select md5(t::text) as h from public.%I t) s',
+  relname, relname)
+from pg_class
+where relnamespace = 'public'::regnamespace and relkind in ('r', 'p')
+order by relname collate "C" \gexec
+commit;
+SQL
+  say "표|행 수|체크섬"
+  cat "$tmp/verify"
+  say "표 $(wc -l <"$tmp/verify")개"
+  if [ $# -gt 0 ]; then
+    grep -E '^[a-z0-9_]+\|[0-9]+\|([0-9a-f]{32}|-)$' "$WORK/$1" >"$tmp/expected" || die "비교할 파일에 대조 값이 없다."
+    if ! diff "$tmp/expected" "$tmp/verify" >"$tmp/diff"; then
+      say "다른 표:"
+      sed -nE 's/^[<>] ([a-z0-9_]+)\|.*/  \1/p' "$tmp/diff" | sort -u
+      die "대조 값이 다르다."
+    fi
+    say "대조 일치"
+  fi
+}
+
+command=${1:-}
+[ $# -eq 0 ] || shift
+case "$command:$#" in
+  status:0 | migrate:0 | restore:1) role=owner ;;
+  verify:0 | verify:1) role=backup ;;
+  *) die "사용법: status | migrate | restore <파일> | verify [파일]" ;;
+esac
+setup_connection
+say "작업: $command, 환경: $DB_ENV"
+connect_as "$role"
+"$command" "$@"
