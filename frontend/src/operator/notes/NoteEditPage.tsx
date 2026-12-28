@@ -9,6 +9,7 @@ import { isApiError } from '../../api/client.ts'
 import { Button, StateMessage, TextField } from '../../components/index.ts'
 import { operatorPaths } from '../../routes/paths.ts'
 import { MarkdownEditor } from '../editor/MarkdownEditor.tsx'
+import { useMaintenance } from '../../maintenance/useMaintenance.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
 import { NoteDeleteDialog } from './NoteDeleteDialog.tsx'
 import { NoteDraftDialog } from './NoteDraftDialog.tsx'
@@ -54,6 +55,7 @@ export default function NoteEditPage() {
   const { noteId } = useParams()
   const creating = noteId === undefined
   const operatorFetch = useOperatorApi()
+  const { handleMaintenance } = useMaintenance()
   const [attempt, setAttempt] = useState(0)
   const [load, setLoad] = useState<Load | null>(null)
 
@@ -65,12 +67,12 @@ export default function NoteEditPage() {
     let live = true
     getNote(operatorFetch, Number(noteId)).then(
       (note) => live && setLoad({ key: `${noteId}:${attempt}`, note }),
-      (failure) => live && setLoad({ key: `${noteId}:${attempt}`, state: isApiError(failure, 'not_found') ? 'notFound' : 'failed' }),
+      (failure) => live && !handleMaintenance(failure) && setLoad({ key: `${noteId}:${attempt}`, state: isApiError(failure, 'not_found') ? 'notFound' : 'failed' }),
     )
     return () => {
       live = false
     }
-  }, [noteId, attempt, operatorFetch])
+  }, [noteId, attempt, operatorFetch, handleMaintenance])
 
   const heading = creating ? '새 노트' : '노트 수정'
   return (

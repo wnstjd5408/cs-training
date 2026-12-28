@@ -1,0 +1,26 @@
+.page {
+  min-height: 100svh;
+}
+
+.main {
+  padding: var(--space-6) var(--space-4) var(--space-4);
+}
+
+/* 확인한 결과. 누르기 전에는 비어 있어 자리를 차지하지 않는다 */
+.notice {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.notice:not(:empty) {
+  margin-top: var(--space-2);
+}
+
+@media (min-width: 1024px) {
+  .main {
+    max-width: 1040px;
+    margin-inline: auto;
+    padding: var(--space-8) var(--space-6);
+  }
+}
