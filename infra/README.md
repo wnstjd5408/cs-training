@@ -815,7 +815,14 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    ./infra/nrag-db/apply.ps1 -File ../../db/migrations/cluster/00_roles.sql @common
    ./infra/nrag-db/apply.ps1 -File ../../db/migrations/cluster/01_database.sql @common
    ```
-   두 파일은 다시 실행하면 "이미 있다"는 오류로 멈춘다. 중간에 실패하면 원인을 고치고 남은 문장만 실행한다.
+   두 파일은 문장마다 바로 확정되고, 다시 실행하면 "이미 있다"는 오류로 멈춘다. `[번호] 실패`가 나오면 원인을 고친 뒤, 그 문장부터 파일 순서대로 하나씩 보낸다. `{{env}}`는 환경 이름으로 바꾼다. 예:
+   ```powershell
+   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql "REVOKE CONNECT, TEMPORARY ON DATABASE cs_$e FROM PUBLIC"
+   ```
+   끝나면 다른 환경의 역할이 이 DB에 접속할 수 없는지 확인한다. `false`가 나와야 한다. `true`면 위 `REVOKE`가 빠진 것이다.
+   ```powershell
+   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql "SELECT has_database_privilege('public', 'cs_$e', 'CONNECT')" --query "records[0][0].booleanValue"
+   ```
 2. **비밀번호를 만들어 DB와 시크릿에 넣는다.** 세 번 모두 `3/3 Data API 접속 확인`이 나와야 한다.
    ```powershell
    foreach ($k in 'owner', 'authenticator', 'backup') {
@@ -823,7 +830,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    }
    ```
    비밀번호를 바꿀 때도 같은 명령을 쓴다. 앱이 PostgREST로 접속하기 시작한 뒤(4번 이슈)에 `authenticator`를 바꾸면 앱을 새로 배포해야 한다.
-3. **AWS 리소스를 만든다.** `terraform.tfvars`에 `owner`와, 이미지를 만들 커밋의 SHA 40자(`git rev-parse HEAD`)를 `image_tag`로 넣는다.
+3. **AWS 리소스를 만든다.** `terraform.tfvars`에 `owner`와, 이미지를 만들 커밋(아래 "이미지 올리기"의 조건을 따른다)의 SHA 40자(`git rev-parse HEAD`)를 `image_tag`로 넣는다.
    ```powershell
    cd infra\db-job
    Copy-Item terraform.tfvars.example terraform.tfvars
@@ -844,9 +851,14 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 
 **이미지 올리기 (사람, 마이그레이션이 바뀔 때마다)**
 
-이미지에는 빌드한 커밋의 `db/migrations/*.sql`이 들어 있다. 커밋하지 않은 변경이 섞이지 않게 `git status`가 깨끗한 상태에서 만든다. 태그는 덮어쓸 수 없다.
+이미지에는 빌드한 커밋의 `db/migrations/*.sql`이 들어 있다. **`origin/staging`에 병합된 커밋에서만 만든다.** 병합 전 파일을 적용한 뒤 리뷰에서 내용이 바뀌면 해시가 달라져 이후 `migrate`가 모두 멈춘다. 커밋하지 않은 변경도 섞이지 않아야 한다. 태그는 덮어쓸 수 없다. 저장소 루트에서 실행한다.
 
 ```powershell
+$o = "<owner>"; $e = "stg"   # 새 창이면 다시 정한다
+git fetch origin staging
+if ($LASTEXITCODE) { throw "origin/staging을 가져오지 못했다." }
+git merge-base --is-ancestor HEAD origin/staging
+if ($LASTEXITCODE) { throw "origin/staging에 병합된 커밋이 아니다." }
 if (git status --porcelain db) { throw "db/에 커밋하지 않은 변경이 있다." }
 $tag  = git rev-parse HEAD
 $repo = (terraform -chdir=infra\db-job output -json ecr_repository_urls | ConvertFrom-Json).$e
@@ -859,9 +871,11 @@ docker push "${repo}:$tag"
 
 **실행 (사람)**
 
-아래 함수를 붙여 넣고 명령을 하나씩 실행한다. 태스크가 끝날 때까지 기다린 뒤 로그와 종료 코드를 보여 준다. 비밀값을 명령이나 `overrides`에 넣지 않는다. CloudTrail과 태스크 정보에 남는다.
+아래 함수를 붙여 넣고 명령을 하나씩 실행한다. 태스크가 끝날 때까지 기다린 뒤 로그와 종료 코드를 보여 준다. 비밀값을 명령이나 `overrides`에 넣지 않는다. CloudTrail과 태스크 정보에 남는다. 저장소 루트에서 실행한다.
 
 ```powershell
+$o = "<owner>"; $e = "stg"   # 새 창이면 다시 정한다
+
 function Invoke-DbJob([string[]] $Command) {
   $name = (terraform -chdir=infra\db-job output -json task_families | ConvertFrom-Json).$e
   $net  = terraform -chdir=infra\db-job output -raw network_configuration
@@ -883,7 +897,7 @@ Invoke-DbJob migrate   # "적용할 파일이 없다."
 Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 ```
 
-처음 `migrate`가 끝나면 7일 지난 대화를 지우는 예약을 만든다. 마지막 문장의 결과에 `agent-purge-expired-<env>` 한 행이 있어야 한다. 없으면 대화가 지워지지 않고 계속 쌓인다.
+처음 `migrate`가 끝나면 7일 지난 대화를 지우는 예약을 만든다. 마지막 문장의 결과에 `agent-purge-expired-<env>` 한 행이 있어야 한다. 없으면 대화가 지워지지 않고 계속 쌓인다. 새 창이면 준비 1단계에서 `$o`부터 `$common`까지 정하는 줄을 먼저 다시 실행한다(`apply.ps1` 두 줄은 빼고).
 
 ```powershell
 ./infra/nrag-db/apply.ps1 -File ../../db/migrations/cluster/02_purge_schedule.sql @common
@@ -893,10 +907,31 @@ Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 
 | 보이는 것 | 할 일 |
 |---|---|
-| `실패: <파일>`과 `SQLSTATE` | 그 파일의 변경은 모두 취소됐다. 아직 적용되지 않은 파일이므로 PR로 고치고, 새 이미지를 올려 다시 실행한다 |
-| `적용한 뒤 내용이 바뀌었다` | 아무것도 적용되지 않았다. 파일을 되돌리고 바꿀 내용은 새 마이그레이션으로 만든다. 이력 표를 손으로 고치지 않는다 |
+| `이 파일의 변경은 모두 취소됐고 이력에도 없다` | 취소를 DB에서 확인한 결과다. 아직 적용되지 않은 파일이므로 PR로 고치고, 새 이미지를 올려 다시 실행한다 |
+| `변경이 일부나 전부 확정됐을 수 있다` | **다시 실행하지 않는다.** 아래 "확정됐을 수 있다고 나올 때"를 따른다 |
+| `다른 실행이 먼저 적용했다` | 두 작업이 겹쳤다. `status`로 이력을 확인한다 |
+| `쓸 수 없는 것이 있다` | 아무것도 적용되지 않았다. [db/README.md](../db/README.md)의 "쓸 수 없는 것"을 보고 PR로 고친다 |
+| `적용한 뒤 내용이 바뀌었다` | 아무것도 적용되지 않았다. 파일을 되돌리고 바꿀 내용은 새 마이그레이션으로 만든다. 이력 표를 손으로 고치지 않는다(예외는 아래 절차의 4번뿐이다) |
 | `이미지에 없다` | DB보다 오래된 이미지다. 최신 커밋의 이미지를 쓴다 |
 | 로그가 없고 `stoppedReason`이 `CannotPullContainerError`·`ResourceInitializationError` | 이미지 태그, 시크릿 값, 443 규칙을 차례로 본다 |
+
+**확정됐을 수 있다고 나올 때**
+
+파일이 중간에 트랜잭션을 끝냈거나, `COMMIT` 무렵 연결이 끊긴 경우다. 원인을 확인할 때까지 `migrate`를 실행하지 않고 새 이미지도 올리지 않는다.
+
+1. **도는 작업이 없는지 본다.** ECS 콘솔에서 이 작업의 태스크가 모두 멈췄는지 확인한다.
+2. **이력을 본다.** `Invoke-DbJob status`에서 그 파일이 "적용함"에 있는지 적어 둔다. 이력만으로 결론을 내리지 않는다. 이력이 없어도 일부가 남았을 수 있다.
+3. **파일이 만든 것이 DB에 있는지 모두 대조한다(읽기 전용).** 파일의 문장을 처음부터 보며 표·열·함수·권한·데이터를 하나씩 조회한다. `$cluster`와 `$secrets`는 준비 1단계에서 정한 값이다.
+   ```powershell
+   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $secrets."owner-$e" --database "cs_$e" --sql "SELECT to_regclass('public.<표>') IS NOT NULL" --query "records[0][0].booleanValue"
+   ```
+4. **결과에 따라 처리한다.**
+
+   | 이력 | 파일이 만든 것 | 할 일 |
+   |---|---|---|
+   | 있음 | 모두 있음 | 전부 확정됐다. 그대로 두고 `status`가 정상인지 본 뒤 다음 작업을 한다 |
+   | 없음 | 하나도 없음 | 모두 취소됐다. 원인을 고치고 다시 실행한다 |
+   | 어느 쪽이든 | 일부만 있음, 또는 이력과 맞지 않음 | 멈춘다. 확인한 내용을 이슈에 적고, 남은 것을 지우고 이력 한 줄도 지우는 SQL을 만들어 사람의 승인을 받은 뒤 실행한다. 한꺼번에 취소될 수 있게 `DO` 블록 하나로 쓴다. 그다음 파일을 PR로 고쳐 새 이미지로 적용한다 |
 
 적용한 마이그레이션을 되돌리는 명령은 없다. 되돌리는 SQL을 새 마이그레이션으로 만든다.
 

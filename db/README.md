@@ -77,7 +77,12 @@
 - **이력:** 적용한 파일 이름과 sha256을 `db_job.schema_migrations`에 남긴다. 해시는 `{{env}}`를 바꾸기 전 원본 파일의 값이다.
 - **변경 검사:** 적용한 파일의 내용이 바뀌었거나 이미지에 없으면 아무것도 적용하지 않고 멈춘다. 바꿀 내용은 새 파일로 만든다.
 - **트랜잭션:** 파일 본문과 이력 한 줄이 트랜잭션 하나다. 실패한 파일은 흔적이 남지 않고, 앞서 성공한 파일은 그대로 있다. 고친 뒤 다시 실행하면 남은 파일부터 이어진다.
-- **쓸 수 없는 것:** `COMMIT` 같은 트랜잭션 명령, psql 메타 명령(`\`), `BEGIN ATOMIC` 함수 본문이 있으면 시작하기 전에 멈춘다. `CREATE DATABASE`나 `CREATE INDEX CONCURRENTLY`처럼 트랜잭션 안에서 실행할 수 없는 문장은 실행 중 오류(SQLSTATE 25001)로 멈추고 취소된다. 꼭 필요하면 `cluster/`에 두고 `apply.ps1`로 적용한다.
+- **실패 안내:** 실패하면 새로 접속해 그 트랜잭션의 결과와 이력을 다시 묻는다. 취소를 확인했을 때만 "모두 취소됐다"고 알린다. 파일이 중간에 트랜잭션을 끝냈거나, `COMMIT` 무렵 연결이 끊겨 결과를 확인하지 못하면 "확정됐을 수 있다"고 알린다. 이때는 다시 실행하지 말고 [infra/README.md](../infra/README.md)의 "확정됐을 수 있다고 나올 때"를 따른다.
+- **쓸 수 없는 것:** 아래가 있으면 시작하기 전에 멈춘다. 해석이 애매한 글은 뜻을 추측하지 않고 거부하므로, 문제없는 SQL이 걸리면 다르게 쓴다.
+  - 문장 첫머리의 `BEGIN`·`COMMIT`·`END`·`ROLLBACK`·`ABORT`·`SAVEPOINT`·`RELEASE`·`START`·`PREPARE`·`COPY`. 함수 본문은 `BEGIN ATOMIC` 대신 달러 인용(`$$`)으로 쓴다.
+  - psql 메타 명령(`\`)과 변수(`:이름`). 배열 범위는 `[a : b]`처럼 띄어 쓴다.
+  - UTF-8 BOM, CR 줄바꿈, 중첩 주석, 줄을 넘겨 이은 문자열, `$`가 든 이름, `standard_conforming_strings`나 `client_encoding`이라는 글자.
+- **트랜잭션 안에서 실행할 수 없는 문장:** `CREATE DATABASE`나 `CREATE INDEX CONCURRENTLY`처럼 트랜잭션 안에서 실행할 수 없는 문장은 실행 중 오류(SQLSTATE 25001)로 멈추고 취소된다. 꼭 필요하면 `cluster/`에 두고 `apply.ps1`로 적용한다.
 
 **로그:** 오류는 SQLSTATE와 줄 번호만 나온다. 원문에는 접속 주소나 행 내용이 섞일 수 있어 버린다. SQLSTATE의 뜻은 PostgreSQL 문서의 "PostgreSQL Error Codes"에서 찾는다.
 
