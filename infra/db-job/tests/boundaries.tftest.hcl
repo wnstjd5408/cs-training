@@ -172,6 +172,15 @@ run "defaults" {
     error_message = "By default only the stg job exists."
   }
 
+  # MEG-370: the dump bucket and the task role exist only while data is being moved.
+  assert {
+    condition = (
+      length(aws_s3_bucket.dump) == 0 && length(aws_s3_bucket_policy.dump) == 0 && length(aws_iam_role.task) == 0 &&
+      length(aws_iam_role_policy.task) == 0 && length(output.dump_bucket_names) == 0
+    )
+    error_message = "By default no dump bucket and no task role exist."
+  }
+
   assert {
     condition = (
       jsondecode(aws_ecs_task_definition.job["stg"].container_definitions)[0].command == ["status"] &&
@@ -196,4 +205,30 @@ run "reject_moving_image_tag" {
     image_tag = "latest"
   }
   expect_failures = [var.image_tag]
+}
+
+run "reject_dump_environment_without_a_job" {
+  command = plan
+  variables {
+    dump_environments = ["prd"]
+    dump_admin_arns   = ["arn:aws:iam::000000000000:user/test-admin"]
+  }
+  expect_failures = [var.dump_environments]
+}
+
+run "reject_dump_without_an_admin" {
+  command = plan
+  variables {
+    dump_environments = ["stg"]
+  }
+  expect_failures = [var.dump_admin_arns]
+}
+
+run "reject_wildcard_and_session_admins" {
+  command = plan
+  variables {
+    dump_environments = ["stg"]
+    dump_admin_arns   = ["arn:aws:iam::000000000000:user/*", "arn:aws:sts::000000000000:assumed-role/test/session"]
+  }
+  expect_failures = [var.dump_admin_arns]
 }
