@@ -2,7 +2,10 @@
 
 **위에서 아래로 따라 한다.** 원본 DB `cs_<env>`가 Aurora로 옮겨 간 뒤에 쓰는 절차다. 복원 시험은 [복원 시험](aurora-restore-drill.md)을 따른다.
 
-> **아직 실제로 해 보지 않았다(MEG-366).** 명령은 공식 문서와 가짜 응답으로만 확인했다. 운영에 쓰기 전에 stg로 한 번 연습한다. AI는 실행하지 않는다.
+> **일부만 실제로 해 봤다(MEG-366).** 2026-12-28에 stg에서 [복원 시험](aurora-restore-drill.md)을 했다. 운영에 쓰기 전에 이 절차를 stg로 한 번 연습한다. AI는 실행하지 않는다.
+>
+> - **확인한 것:** 새 클러스터로 복원하기(3단계), DB 하나를 옮기는 작업(5단계의 `Invoke-DbCopy`. 복원한 클러스터 안의 작은 시험 DB로만), 지우기(7단계).
+> - **해 보지 않은 것:** `Stop-App`과 `Start-App`, `Set-PurgeSchedule`, `Sync-RestoredPassword`, 원래 클러스터로 옮기기, `Switch-RestoredDb`. 가짜 응답으로만 확인했다. 실제 데이터 양에서 걸리는 시간도 모른다.
 
 **하는 일:** 시점 복구는 DB 하나가 아니라 클러스터 전체를 새 클러스터로 만든다. 그래서 새 클러스터를 만들고, 필요한 DB 하나만 원래 클러스터로 옮긴 뒤, 새 클러스터를 지운다.
 
@@ -14,14 +17,21 @@
 
 PowerShell 7.4 이상의 새 창을 저장소 루트에서 연다. `<env>`에는 손상된 환경(`stg`나 `prd`)을 넣는다. 날짜는 시작한 날이고, 날이 바뀌어도 같은 값을 쓴다.
 
+**준비물:** `aws login`으로 로그인한 프로필. `infra/nrag-aurora`와 `infra/db-job` **둘 다** `terraform init`이 되어 있어야 한다. 불러올 때 두 폴더의 출력을 읽는다.
+
 ```powershell
+$env:AWS_PROFILE = '<프로필>'
+aws configure export-credentials --format powershell | Out-String | Invoke-Expression
 . ./infra/nrag-db/restore.ps1 -Owner <owner> -Environment <env> -Date <yyyymmdd>
+Remove-Item Env:AWS_ACCESS_KEY_ID, Env:AWS_SECRET_ACCESS_KEY, Env:AWS_SESSION_TOKEN, Env:AWS_CREDENTIAL_EXPIRATION -ErrorAction Ignore
 Save-SourceState
 ```
 
+내보낸 자격 증명은 약 15분 뒤 만료되므로 불러올 때 terraform에만 쓰고 바로 지운다. 지우지 않으면 aws CLI도 `AWS_PROFILE` 대신 이 값을 써서 복원 도중에 만료된다.
+
 - **정상:** `준비: 환경 <env>, …`와 `원래 클러스터의 설정을 저장했다. 정리 예약: …`이 나온다.
-- **창을 닫았으면** 첫 줄만 **같은 환경으로** 다시 실행하고 멈춘 단계부터 이어서 한다. 정한 시각과 비교 값은 이 PC에 저장돼 있다. 환경이 다르면 `이 날짜의 복원은 … 환경으로 시작했다`로 멈춘다.
-- **멈출 조건:** 오류가 나온다. 로그인한 계정과 `terraform init`을 확인한다.
+- **창을 닫았으면** `Save-SourceState`를 뺀 네 줄을 **같은 환경으로** 다시 실행하고 멈춘 단계부터 이어서 한다. 정한 시각과 비교 값은 이 PC에 저장돼 있다. 환경이 다르면 `이 날짜의 복원은 … 환경으로 시작했다`로 멈춘다.
+- **멈출 조건:** 오류가 나온다. 로그인한 계정과 두 폴더의 `terraform init`을 확인한다.
 - 손상된 지 7일이 넘었으면 이 절차로 할 수 없다. 맨 아래 "다른 상황"을 본다.
 
 ## 2. 더 나빠지지 않게 멈추고 시각을 정한다
@@ -147,7 +157,9 @@ Remove-RestoredCluster
 Assert-NothingLeft
 ```
 
-- **정상:** `클러스터 삭제 완료`, `남은 리소스 없음. 원래 클러스터 설정 그대로`, `모두 끝났다`. 정리 예약과 앱을 다시 켰는지도 함께 본다.
+인스턴스를 먼저 지우고, 다 지워지면 클러스터를 지운다. 시험에서는 인스턴스에 약 11분, 클러스터에 약 1분이 걸렸다. 창이 닫혔으면 다시 불러와 같은 명령을 실행하면 이어서 지운다.
+
+- **정상:** `인스턴스 삭제 완료`, `클러스터 삭제 완료`, `남은 리소스 없음. 원래 클러스터 설정 그대로`, `모두 끝났다`. 정리 예약과 앱을 다시 켰는지도 함께 본다.
 - **`정리 예약이 꺼짐이다`가 나오면** 리소스는 다 지워졌다. 6단계의 예약 켜기를 하고 `Assert-NothingLeft`를 다시 실행한다. 손상 원인이라 아직 켤 수 없으면 이슈에 남기고, 고친 뒤에 한다.
 - **옮기기 작업이 돌고 있어 지우지 못하면** 오류에 나온 `aws ecs stop-task` 명령으로 멈추고 다시 한다. 그동안에도 요금이 나간다.
 - **`state.xml`이 깨져 불러오기부터 막히면** 아래 "저장 파일이 깨졌을 때"대로 지운다.
@@ -168,6 +180,7 @@ Save-SourceState
 Assert-NothingLeft
 ```
 
+- 새 창이면 둘째 줄(불러오기)의 앞뒤에 1단계의 자격 증명 줄도 함께 실행한다.
 - 저장한 값이 없어 **시작할 때와 비교하는 검사는 되지 않는다.** 원래 클러스터의 설정은 `infra/nrag-aurora`의 `terraform plan`이 `No changes.`인지로 확인한다.
 - 앱을 멈춘 상태였으면 켜졌는지 직접 본다. 원래 대수는 같은 폴더의 `log.txt`나 `state-broken.xml`에서 찾는다.
 
