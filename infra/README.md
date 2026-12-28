@@ -1530,8 +1530,10 @@ group by status;
 **켜기 전에 알아 둘 것**
 
 - **켜면 앱이 다른 DB를 본다.** Aurora에 스키마와 데이터를 옮기고 대조한 뒤, 사람이 승인했을 때만 켠다.
-- **apply만으로는 앱이 바뀌지 않는다.** 다음 배포부터 바뀐다. apply한 뒤에는 어떤 `staging` 병합이든 앱을 Aurora로 넘기므로, 켜는 동안 다른 병합을 멈춘다.
-- **옛 태스크와 새 태스크를 함께 돌리지 않는다.** 배포 중에는 둘이 겹쳐, 옛 태스크는 Supabase에 쓰고 새 태스크는 Aurora에 쓴다. 켜거나 끄기 전에 stg를 0개로 멈춘다.
+- **apply만으로는 앱이 바뀌지 않는다.** 다음 배포부터 바뀐다. apply한 뒤의 `staging` 배포는 태스크가 0개면 앱을 Aurora로 넘기고, 태스크가 남아 있으면 실패한다. 그래서 켜고 끄는 동안 다른 병합을 멈춘다.
+- **옛 태스크와 새 태스크를 함께 돌리지 않는다.** 배포 중에는 둘이 겹쳐, 옛 태스크는 Supabase에 쓰고 새 태스크는 Aurora에 쓴다. 켜거나 끄기 전에 stg를 0개로 멈춘다. 태스크가 남아 있으면 배포와 되돌리기가 `Stop the service (0 tasks) first`로 멈춘다. 배포가 실패한 뒤 아직 도는 옛 태스크의 버전으로 돌아가는 것만 예외다.
+- **prd에서 켜고 끄는 방법은 아직 정하지 않았다.** App ops는 prd를 0개로 만들 수 없어서, 지금은 prd의 스위치를 바꾸는 배포가 위 검사에서 멈춘다. 서비스를 잠깐 멈추는 방법과 시점을 사람이 정한 뒤 이 절에 더한다. 아래 켜고 끄는 순서는 stg용이다.
+- **켠 뒤에는 `infra\app`의 모든 plan에서 `postgrest` 컨테이너가 사라지지 않는지 본다.** `terraform.tfvars`는 커밋하지 않고 작업 폴더마다 따로 둔다. `postgrest_image_tags`가 없는 폴더에서 apply하면 스위치가 꺼진다. 이때 plan에 유예 시간 180 → 60이 보인다.
 
 **구성**
 
@@ -1541,13 +1543,22 @@ group by status;
 | DB 접속 | `cs_authenticator_<env>`, `verify-full` | 비밀번호는 `PGPASSWORD`로 따로 넘겨 특수문자가 있어도 된다 |
 | 시작 순서 | PostgREST가 DB에 붙은 뒤 앱이 시작 | 배포가 30초쯤 길어진다. 켠 환경은 ALB 유예 시간을 60초에서 180초로 늘린다 |
 | 프로세스가 죽을 때 | 태스크 전체를 바꾼다(`essential`) | 앱은 PostgREST 없이는 503만 낸다 |
-| DB가 끊길 때 | 약 5분까지는 태스크를 그대로 두고, DB가 돌아오면 스스로 다시 붙는다 | 30초 간격으로 10번 실패해야 비정상이 된다. **5분을 넘기면 태스크를 바꾼다** |
+| DB가 끊길 때 | 약 5분까지는 태스크를 그대로 두고, DB가 돌아오면 스스로 다시 붙는다 | 30초 간격으로 10번 실패해야 비정상이 된다. **5분을 넘기면 태스크를 바꾼다.** 새 태스크도 DB에 붙어야 앱을 시작하므로, DB가 돌아올 때까지 실패하고 다시 뜨기를 반복할 것으로 보인다(추정, Fargate 미검증). 이대로 받아들일지는 사람이 정한다(미결정) |
 | DB 연결 수 | 태스크마다 최대 11개(풀 10, 알림 1) | 배포로 겹치면 환경마다 22개, stg와 prd가 동시에 겹치면 44개 |
 | CPU·메모리 | 그대로(0.5 vCPU, 1GB) | 로컬에서 잰 PostgREST 메모리는 12MB 이하다. Fargate에서는 아직 재지 않았다 |
 
 태스크 안의 통신은 암호화하지 않는다. 그래서 컨테이너에 프록시 환경변수(`HTTP_PROXY` 등)를 넣지 않는다. `app_settings`는 그런 이름을 거부한다.
 
 **켜는 순서 (사람, 승인받은 뒤)**
+
+**먼저 확인: PR #295(앱이 `DB_REST_URL`을 읽는 변경)가 들어간 커밋이 stg에 배포돼 있어야 한다.** 없으면 앱은 새 설정을 무시하고 계속 Supabase에 쓴다. 이때도 PostgREST는 정상이라 배포와 smoke가 통과한다. 마지막으로 성공한 stg 배포의 커밋 SHA로 확인한다. 한 줄 이상 나와야 하고, 아무것도 나오지 않으면 켜지 않는다.
+
+```powershell
+git fetch origin staging
+git grep -n "DB_REST_URL" <배포된 커밋 SHA> -- backend/app/config.py
+```
+
+1~3단계는 한 작업 폴더에서 이어서 한다. 최신 `staging`을 받은 깨끗한 폴더를 쓴다. 폴더를 바꾸면 `terraform init`을 다시 해야 2단계의 `terraform output`이 된다.
 
 1. **저장소와 권한을 만든다.** `owner`는 `app/`과 같은 값이다. `app/`과 `nrag-aurora/`를 먼저 적용해 두어야 한다.
    ```powershell
@@ -1561,7 +1572,7 @@ group by status;
    terraform apply plan.tfplan
    Remove-Item plan.tfplan
    ```
-2. **이미지를 올린다.** 최신 `staging`을 받은 깨끗한 작업 폴더의 루트에서 실행한다. 태그는 커밋 SHA 40자다. 배포 워크플로는 이 이미지를 만들지 않는다.
+2. **이미지를 올린다.** 1단계와 같은 폴더의 저장소 루트에서 실행한다(`cd ..\..`). 태그는 커밋 SHA 40자다. 배포 워크플로는 이 이미지를 만들지 않는다.
    ```powershell
    git status --short   # 아무것도 나오지 않아야 한다
    $sha  = git rev-parse HEAD
@@ -1578,10 +1589,10 @@ group by status;
    $file = "$env:TEMP\cs-app-stg.json"
    aws secretsmanager get-secret-value --region ap-northeast-2 --secret-id <owner>-cs-app-stg --query SecretString --output text | Set-Content -Encoding utf8 $file
    python -X utf8 db/postgrest/add_db_jwt.py stg $file
-   aws secretsmanager put-secret-value --region ap-northeast-2 --secret-id <owner>-cs-app-stg --secret-string "file://$file" --query Name
+   if ($LASTEXITCODE -eq 0) { aws secretsmanager put-secret-value --region ap-northeast-2 --secret-id <owner>-cs-app-stg --secret-string "file://$file" --query Name }
    Remove-Item $file
    ```
-   `add_db_jwt.py`가 실패하면 `put-secret-value`를 실행하지 말고 파일을 지운 뒤 멈춘다.
+   끝에 시크릿 이름이 나와야 한다. 나오지 않으면 시크릿은 바뀌지 않았다. 원인을 고칠 때까지 다음 단계로 가지 않는다.
 4. **지금 버전 번호를 적고 stg를 멈춘다.** 번호는 "stg에서 S3를 단독으로 켜 보기" 2단계의 3번 명령으로 확인한다. 그다음 App ops에서 stg를 0개로 만든다([AWS 앱 배포](../docs/app-deploy.md)). Vercel 스테이징도 같은 Supabase DB를 쓰므로 그쪽에서 쓰지 않도록 알린다.
 5. **스위치를 켠다.** `infra\app\terraform.tfvars`에 2단계의 SHA를 넣는다.
    ```hcl
@@ -1597,22 +1608,35 @@ group by status;
    terraform apply plan.tfplan
    Remove-Item plan.tfplan
    ```
-6. **배포한다.** 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다. 로그에 `database: Aurora through postgrest`가 나와야 한다.
-7. **확인한다.** 로그인, 노트 목록, 용어 검색, 저장이 되는지 본다. 로그 그룹 `/ecs/<owner>-cs-app-stg`의 `postgrest` 스트림에 `Successfully connected`가 있어야 한다. ECS 콘솔에서 태스크의 메모리 사용률도 적어 둔다.
+6. **배포한다.** 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다. 로그에 `postgrest container: present`가 나와야 한다. 이 문구는 컨테이너가 있다는 뜻일 뿐, 앱이 Aurora를 쓴다는 증거가 아니다.
+7. **화면과 접속을 확인한다.** 로그인, 노트 목록, 용어 검색, 저장이 되는지 본다. 로그 그룹 `/ecs/<owner>-cs-app-stg`의 `postgrest` 스트림에 `Successfully connected`가 있어야 한다. ECS 콘솔에서 태스크의 메모리 사용률도 적어 둔다.
+8. **앱이 Aurora에 썼는지 확인한다.** 7단계가 모두 통과해도 앱이 Supabase를 쓰고 있을 수 있으므로 건너뛰지 않는다. 이 확인만 하는 도구는 없어서 운영자 화면과 Data API로 본다.
+   1. stg ECS의 운영자 화면에서 이름이 `meg364check`인 시험용 용어를 만든다.
+   2. Aurora에서 찾는다. `1`이 나와야 한다. `0`이면 앱이 Aurora에 쓰지 않은 것이므로 "끄는 순서"로 되돌린다.
+      ```powershell
+      $cluster = terraform -chdir=infra/nrag-aurora output -raw cluster_arn
+      $secrets = terraform -chdir=infra/nrag-aurora output -json app_db_user_secret_arns | ConvertFrom-Json
+      aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $secrets.'owner-stg' --database cs_stg --sql "SELECT count(*) FROM public.terms WHERE label = 'meg364check'" --query "records[0][0].longValue"
+      ```
+      저장소 루트에서 실행한다. `infra/nrag-aurora`를 init하지 않은 폴더면 먼저 `terraform -chdir=infra/nrag-aurora init "-backend-config=../backend.hcl"`을 한다. `owner` 시크릿에 값이 있어야 한다.
+   3. Vercel 스테이징 화면에는 이 용어가 없어야 한다. Vercel은 계속 Supabase를 쓴다.
+   4. stg ECS의 운영자 화면에서 시험용 용어를 지운다.
 
 **끄는 순서**
 
 1. App ops에서 stg를 0개로 만든다. 켠 동안 Aurora에 쓴 내용은 Supabase로 돌아가지 않는다. 남길 것이 있는지 먼저 정한다.
 2. `terraform.tfvars`에서 `postgrest_image_tags`를 지우고 plan·apply한다. 켤 때와 같이 `Plan: 1 to add, 1 to change, 1 to destroy.`다(유예 시간 180 → 60).
-3. 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다. 로그에 `database: Supabase`가 나와야 한다.
+3. 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다. 로그에 `postgrest container: absent`가 나와야 한다.
 
-급하면 App ops 되돌리기에 켜기 전 버전 번호를 넣는다. 번호를 비우면 DB가 바뀌는 버전은 고르지 않는다. 되돌린 뒤에도 2단계를 해야 다음 배포가 다시 Aurora로 넘어가지 않는다.
+급하면 1단계로 stg를 0개로 만든 뒤, 2·3단계 대신 App ops 되돌리기에 켜기 전 버전 번호를 넣는다. 되돌리기가 태스크를 다시 1개로 올린다. 0개로 멈추지 않으면 되돌리기가 거절된다. 번호를 비우면 PostgREST를 켜고 끈 경계를 넘는 버전은 고르지 않는다. 되돌린 뒤에는 바로 2단계를 한다. 하지 않으면 다음 배포가 다시 PostgREST를 켜려고 한다.
 
 `app-postgrest/`와 시크릿 값은 지우지 않는다. PostgREST가 있던 버전으로 되돌리거나 그 버전의 태스크를 새로 띄울 때 필요하다.
 
 **값이나 이미지를 바꿀 때**
 
-- **DB 비밀번호:** DB 역할과 시크릿을 함께 바꾸고 바로 `--force-new-deployment`로 태스크를 새로 띄운다("앱 기반" 5단계). PostgREST는 비밀번호가 틀리면 다시 시도하지 않는다.
+- **DB 비밀번호:** DB 역할의 비밀번호를 바꾸면 도는 태스크가 곧 내려간다. PostgREST는 비밀번호가 틀리면 다시 시도하지 않고 끝나기 때문이다(로컬에서 확인). 그래서 환경마다 순서가 다르다.
+  - **stg:** App ops에서 0개로 멈춘다 → DB 역할과 시크릿을 같은 비밀번호로 바꾼다 → App ops에서 1개로 켠다. 새 태스크가 시작할 때 새 시크릿을 읽는다.
+  - **prd(미검증):** 0개로 멈출 수 없다. 시크릿을 먼저 바꾼다 → DB 역할을 바꾼다 → 곧바로 `--force-new-deployment`로 태스크를 새로 띄운다("앱 기반" 5단계). 새 태스크가 뜰 때까지 서비스가 잠깐 중단된다. 중단 시간은 재지 않았다. 시크릿이 옛 값이면 새 태스크도 시작하지 못하므로 순서를 바꾸지 않는다.
 - **JWT 값:** 위 3단계를 다시 하고 태스크를 새로 띄운다. 두 값은 짝이라 하나만 바꾸면 모든 DB 요청이 401이 된다.
 - **이미지:** `db/postgrest/Dockerfile`을 고쳐 병합한 뒤 2단계와 5·6단계를 한다. 이때 plan은 `1 to add, 0 to change, 1 to destroy.`다. 저장소에는 최근 이미지 10개만 남는다.
 
