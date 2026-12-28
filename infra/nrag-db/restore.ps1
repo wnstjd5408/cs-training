@@ -317,7 +317,8 @@ function Initialize-RestoredCluster {
     if (($params | Where-Object ParameterName -ceq 'shared_preload_libraries').ParameterValue -match 'pg_cron') { throw '기본 파라미터 그룹에 pg_cron이 있다.' }
 
     # 정리에 쓸 옵션을 이 CLI가 아는지 과금 전에 본다. --generate-cli-skeleton output은 입력만 검사하고 요청을 보내지 않는다.
-    aws rds delete-db-cluster --db-cluster-identifier $dst --delete-db-instances --skip-final-snapshot --delete-automated-backups --generate-cli-skeleton output | Out-Null
+    aws rds delete-db-instance --db-instance-identifier "$dst-writer" --generate-cli-skeleton output | Out-Null
+    aws rds delete-db-cluster --db-cluster-identifier $dst --skip-final-snapshot --delete-automated-backups --generate-cli-skeleton output | Out-Null
 
     Clear-RestoreState Good, Copied, RestoredSecret
     Set-RestoreState RestoredT $t
@@ -449,10 +450,10 @@ function Remove-RestoredCluster {
     if (-not ($d.TagList | Where-Object { $_.Key -ceq 'Purpose' -and $_.Value -ceq 'restore' })) { throw "이 절차로 만든 클러스터가 아니다: $dst" }
     Assert-OwnSecret $d
     if ($d.MasterUserSecret) { Set-RestoreState RestoredSecret $d.MasterUserSecret.SecretArn }
-    # 지워지는 중인 인스턴스가 있으면 --delete-db-instances가 거절된다.
-    Wait-Until '먼저 지우던 인스턴스' 60 { -not (Get-RestoredInstance | Where-Object DBInstanceStatus -ceq 'deleting') }
-    aws rds delete-db-cluster --region $r --db-cluster-identifier $dst --delete-db-instances --skip-final-snapshot --delete-automated-backups --query DBCluster.Status --output text | Out-Null
-    Mark "삭제 시작: $dst 와 그 인스턴스"
+    # 한 번에 지우는 --delete-db-instances는 CLI 2.38.1에 없다(2026-12-28). 인스턴스를 먼저 지운다.
+    if (Get-RestoredInstance) { Remove-RestoredInstance }
+    aws rds delete-db-cluster --region $r --db-cluster-identifier $dst --skip-final-snapshot --delete-automated-backups --query DBCluster.Status --output text | Out-Null
+    Mark "클러스터 삭제 시작: $dst"
   }
   Wait-Until '클러스터 삭제' 60 { -not (Get-ClusterStatus $dst) }
 
