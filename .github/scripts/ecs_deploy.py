@@ -12,6 +12,12 @@ A deploy refuses, before registering anything, a commit that is no longer the
 head of its branch (a re-run of an old run, or a push that arrived during the
 build); going back is App ops' job.
 
+A task may also run a third container, postgrest (MEG-364). Terraform decides
+whether it is there and which image it runs; a deploy keeps both as they are in
+the latest revision. With it the app uses Aurora, without it Supabase, so a
+rollback without a revision number never crosses that line (except back to the
+tasks still serving after a failed deploy).
+
 Every command checks that the task definition it registers or selects belongs
 to this environment: family, execution/task roles, image repositories, secret
 and log group must all carry ``<APP_PREFIX>-<DEPLOY_ENV>``. Then it waits
@@ -34,7 +40,8 @@ from urllib.request import Request, urlopen
 
 ENVIRONMENTS = ("stg", "prd")
 BRANCH = {"stg": "refs/heads/staging", "prd": "refs/heads/main"}
-CONTAINERS = ("backend", "frontend")
+CONTAINERS = ("backend", "frontend")  # built and tagged by every deploy
+POSTGREST = "postgrest"  # optional; its image is pushed by hand and chosen by Terraform
 PREFIX = re.compile(r"[a-z][a-z0-9-]{0,24}-cs-app")
 REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-[0-9]")
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -175,20 +182,32 @@ def validate(ctx, task_def):
     require(task_def.get("executionRoleArn") == role + "execution", "Execution role is not this environment's.")
     require(task_def.get("taskRoleArn") == role + "task", "Task role is not this environment's.")
     containers = task_def.get("containerDefinitions") or []
-    require(sorted(c.get("name") for c in containers) == sorted(CONTAINERS),
-            "Task definition must have exactly the backend and frontend containers.")
+    names = sorted(str(c.get("name")) for c in containers)
+    require(names in (sorted(CONTAINERS), sorted((*CONTAINERS, POSTGREST))),
+            "Task definition must have exactly the backend and frontend containers, plus postgrest when it is on.")
     secret = re.compile(rf"arn:aws:secretsmanager:{re.escape(ctx.region)}:{ctx.account}:secret:"
                         rf"{re.escape(ctx.name)}-[A-Za-z0-9]{{6}}:[A-Z0-9_]+::")
+    # The database login secret has its own name (infra/nrag-aurora). Only postgrest may read it.
+    db_secret = re.compile(rf"arn:aws:secretsmanager:{re.escape(ctx.region)}:{ctx.account}:secret:"
+                           rf"{re.escape(ctx.owner)}-cs-db-authenticator-{ctx.env}-[A-Za-z0-9]{{6}}:password::")
     tags = {}
     for container in containers:
         tags[container["name"]] = image_tag(ctx, container)
         for item in container.get("secrets") or []:
-            require(secret.fullmatch(item.get("valueFrom", "")),
+            value_from = item.get("valueFrom", "")
+            require(secret.fullmatch(value_from)
+                    or (container["name"] == POSTGREST and db_secret.fullmatch(value_from)),
                     f"Container {container['name']} reads a secret that is not this environment's.")
         log = (container.get("logConfiguration") or {}).get("options") or {}
         require(log.get("awslogs-group") == f"/ecs/{ctx.name}",
                 f"Container {container['name']} logs to another environment's group.")
+    require(POSTGREST not in tags or SHA.fullmatch(tags[POSTGREST]), "The postgrest image is not a commit build.")
     return tags
+
+
+def database(tags):
+    """Which database a revision's app uses; infra/app switches both together."""
+    return "Aurora through postgrest" if POSTGREST in tags else "Supabase"
 
 
 def describe_task_definition(aws, reference):
@@ -295,22 +314,23 @@ def update_service(aws, ctx, arn, desired):
 def deploy(aws, ctx, env, sleep=time.sleep, clock=time.monotonic, github=github_head):
     service = describe_service(aws, ctx)
     revision_of(ctx, service.get("taskDefinition"))
-    # The family's latest revision carries Terraform's newest settings; only the images change.
+    # The family's latest revision carries Terraform's newest settings; only the two built images change.
     base, tags = describe_task_definition(aws, ctx.family)
-    validate(ctx, base)
+    image_tags = {**validate(ctx, base), **{c: env["IMAGE_TAG"] for c in CONTAINERS}}
     # Check right before registering: a stale run must not leave a never-served revision that
     # rollback could later pick. A push that lands after this point deploys in its own run.
     require_head(env, github)
-    arn = register(aws, ctx, base, tags, {c: env["IMAGE_TAG"] for c in CONTAINERS})
+    arn = register(aws, ctx, base, tags, image_tags)
     desired = max(int(service.get("desiredCount") or 0), 1)
-    print(f"Registered {ctx.family}:{revision_of(ctx, arn)}; updating the service to {desired} task(s).")
+    print(f"Registered {ctx.family}:{revision_of(ctx, arn)} (database: {database(image_tags)}); "
+          f"updating the service to {desired} task(s).")
     update_service(aws, ctx, arn, desired)
     wait_stable(aws, ctx, arn, desired, sleep, clock)
     return f"DEPLOYED {ctx.env} revision {revision_of(ctx, arn)} with image {env['IMAGE_TAG'][:12]}"
 
 
 def released(ctx, task_def):
-    """A revision is a rollback target only if both images are commit-SHA builds (never bootstrap)."""
+    """A revision is a rollback target only if all its images are commit-SHA builds (never bootstrap)."""
     try:
         tags = validate(ctx, task_def)
     except Stop:
@@ -348,10 +368,14 @@ def rollback_target(aws, ctx, service, requested):
         if not match or int(match.group(1)) >= current:
             continue  # other families share the prefix; newer revisions are not rollbacks
         task_def, _ = describe_task_definition(aws, arn)
+        if not released(ctx, task_def):
+            continue
         # A re-run deploy registers the same images again; that is not an earlier version.
-        if released(ctx, task_def) and validate(ctx, task_def) != current_tags:
+        # A revision on the other database is skipped too: only a person who names it may switch databases.
+        tags = validate(ctx, task_def)
+        if tags != current_tags and database(tags) == database(current_tags):
             return arn
-    raise Stop("No earlier released revision with different images; give the revision number.")
+    raise Stop("No earlier released revision with different images on the same database; give the revision number.")
 
 
 def rollback(aws, ctx, env, sleep=time.sleep, clock=time.monotonic, github=None):
@@ -359,7 +383,9 @@ def rollback(aws, ctx, env, sleep=time.sleep, clock=time.monotonic, github=None)
     current = revision_of(ctx, service.get("taskDefinition"))
     arn = rollback_target(aws, ctx, service, env.get("ROLLBACK_REVISION", "").strip())
     desired = max(int(service.get("desiredCount") or 0), 1)
-    print(f"Rolling back {ctx.family} from revision {current} to {revision_of(ctx, arn)}.")
+    target, _ = describe_task_definition(aws, arn)
+    print(f"Rolling back {ctx.family} from revision {current} to {revision_of(ctx, arn)} "
+          f"(database: {database(validate(ctx, target))}).")
     update_service(aws, ctx, arn, desired)
     wait_stable(aws, ctx, arn, desired, sleep, clock)
     return f"ROLLED_BACK {ctx.env} to revision {revision_of(ctx, arn)}"

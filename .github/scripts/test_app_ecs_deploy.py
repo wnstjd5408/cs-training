@@ -15,6 +15,7 @@ REGION = "ap-northeast-2"
 PREFIX = "tester-cs-app"
 SHA = "a" * 40
 OLD_SHA = "b" * 40
+REST_SHA = "c" * 40
 REGISTRY = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com"
 
 
@@ -53,6 +54,20 @@ def task_def(revision, tag="bootstrap", deploy_env="stg", **overrides):
     }
     body.update(overrides)
     return body
+
+
+def with_postgrest(definition, tag=REST_SHA, deploy_env="stg"):
+    """The same revision with the third container that infra/app adds when postgrest_image_tags is set."""
+    name = f"{PREFIX}-{deploy_env}"
+    secrets = f"arn:aws:secretsmanager:{REGION}:{ACCOUNT}:secret:"
+    definition["containerDefinitions"].append({
+        "name": "postgrest", "image": f"{REGISTRY}/{name}-postgrest:{tag}", "essential": True,
+        "secrets": [
+            {"name": "PGPASSWORD", "valueFrom": f"{secrets}tester-cs-db-authenticator-{deploy_env}-AbC123:password::"},
+            {"name": "PGRST_JWT_SECRET", "valueFrom": f"{secrets}{name}-AbC123:PGRST_JWT_SECRET::"}],
+        "logConfiguration": {"logDriver": "awslogs", "options": {"awslogs-group": f"/ecs/{name}"}},
+    })
+    return definition
 
 
 class FakeAws:
@@ -344,6 +359,65 @@ class DeployTest(unittest.TestCase):
         self.assertTrue(all(f"{PREFIX}-prd-" in c["image"] for c in aws.registered[0]["containerDefinitions"]))
 
 
+class PostgrestDeployTest(unittest.TestCase):
+    def test_deploy_keeps_the_postgrest_image_terraform_chose(self):
+        aws = FakeAws(revisions={1: with_postgrest(task_def(1))})
+        result, out = run("deploy", env_for(), aws)
+        self.assertIn("DEPLOYED stg revision 2", result)
+        self.assertIn("database: Aurora", out)
+        self.assertEqual({c["name"]: c["image"].rsplit(":", 1)[1] for c in aws.registered[0]["containerDefinitions"]},
+                         {"backend": SHA, "frontend": SHA, "postgrest": REST_SHA})
+
+    def test_turning_the_switch_on_or_off_takes_effect_on_the_next_deploy(self):
+        plain, rest = task_def(2, tag=OLD_SHA), with_postgrest(task_def(2, tag=OLD_SHA))
+        for running, newest, names in ((plain, with_postgrest(task_def(3)), ["backend", "frontend", "postgrest"]),
+                                       (rest, task_def(3), ["backend", "frontend"])):
+            aws = FakeAws(revisions={2: running, 3: newest}, current=2, desired=1)
+            run("deploy", env_for(), aws)
+            self.assertEqual([c["name"] for c in aws.registered[0]["containerDefinitions"]], names)
+
+    def assert_refused(self, change, message):
+        base = with_postgrest(task_def(1))
+        containers = base["containerDefinitions"]
+        change({c["name"]: c for c in containers}, containers)
+        aws = FakeAws(revisions={1: base})
+        with self.assertRaisesRegex(d.Stop, message):
+            run("deploy", env_for(), aws)
+        self.assertEqual(aws.registered, [])
+        self.assertNotIn(("ecs", "update-service"), aws.ops())
+
+    def test_refuses_an_unknown_missing_or_repeated_container(self):
+        message = "exactly the backend and frontend"
+        self.assert_refused(lambda c, every: c["postgrest"].update(name="sidecar"), message)
+        self.assert_refused(lambda c, every: every.append(dict(c["postgrest"], name="sidecar")), message)
+        self.assert_refused(lambda c, every: every.append(dict(c["postgrest"])), message)
+        self.assert_refused(lambda c, every: every.remove(c["frontend"]), message)
+
+    def test_refuses_another_repository_or_an_image_that_is_not_a_commit_build(self):
+        def image(value):
+            return lambda c, every: c["postgrest"].update(image=value)
+
+        self.assert_refused(image("postgrest/postgrest:v16.8"), "repository")
+        self.assert_refused(image(f"{REGISTRY}/{PREFIX}-prd-postgrest:{REST_SHA}"), "repository")
+        self.assert_refused(image(f"{REGISTRY}/{PREFIX}-stg-postgrest:bootstrap"), "not a commit build")
+
+    def test_only_postgrest_reads_only_its_own_login_secret(self):
+        def read(container, secret):
+            value = f"arn:aws:secretsmanager:{REGION}:{ACCOUNT}:secret:{secret}"
+            return lambda c, every: c[container].update(secrets=[{"name": "PGPASSWORD", "valueFrom": value}])
+
+        self.assert_refused(read("backend", "tester-cs-db-authenticator-stg-AbC123:password::"), "backend reads a secret")
+        for secret in ("tester-cs-db-authenticator-prd-AbC123:password::", "tester-cs-db-owner-stg-AbC123:password::",
+                       "other-cs-db-authenticator-stg-AbC123:password::", "tester-cs-db-authenticator-stg-AbC123"):
+            with self.subTest(secret):
+                self.assert_refused(read("postgrest", secret), "postgrest reads a secret")
+
+    def test_prd_uses_prd_names(self):
+        base = with_postgrest(task_def(1, deploy_env="prd"), deploy_env="prd")
+        result, _ = run("deploy", env_for(deploy_env="prd"), FakeAws(deploy_env="prd", revisions={1: base}))
+        self.assertIn("DEPLOYED prd", result)
+
+
 class InputTest(unittest.TestCase):
     def assert_refused_without_aws(self, command, env, message):
         aws = FakeAws()
@@ -443,6 +517,54 @@ class RollbackTest(unittest.TestCase):
         aws = FakeAws(revisions=released_history(), current=4, desired=0)
         run("rollback", env_for("rollback"), aws)
         self.assertEqual(aws.desired, 1)
+
+
+class PostgrestRollbackTest(unittest.TestCase):
+    """Without postgrest the app uses Supabase, with it Aurora. Only a named revision may switch."""
+
+    def test_automatic_rollback_does_not_switch_databases(self):
+        histories = {
+            "just turned on": {1: task_def(1, tag=OLD_SHA), 2: with_postgrest(task_def(2, tag=SHA))},
+            "just turned off": {1: with_postgrest(task_def(1, tag=OLD_SHA)), 2: task_def(2, tag=SHA)},
+        }
+        for name, history in histories.items():
+            with self.subTest(name):
+                aws = FakeAws(revisions=history, current=2, desired=1)
+                with self.assertRaisesRegex(d.Stop, "same database; give the revision number"):
+                    run("rollback", env_for("rollback"), aws)
+                self.assertNotIn(("ecs", "update-service"), aws.ops())
+
+    def test_automatic_rollback_stays_on_the_running_database(self):
+        aws = FakeAws(revisions={1: with_postgrest(task_def(1, tag=OLD_SHA)), 2: task_def(2, tag=OLD_SHA),
+                                 3: with_postgrest(task_def(3, tag=SHA))}, current=3, desired=1)
+        result, _ = run("rollback", env_for("rollback"), aws)
+        self.assertIn("revision 1", result)
+
+    def test_a_different_postgrest_image_is_an_earlier_version(self):
+        aws = FakeAws(revisions={1: with_postgrest(task_def(1, tag=SHA), tag="d" * 40),
+                                 2: with_postgrest(task_def(2, tag=SHA))}, current=2, desired=1)
+        result, _ = run("rollback", env_for("rollback"), aws)
+        self.assertIn("revision 1", result)
+
+    def test_a_named_revision_may_switch_either_way_and_the_log_says_so(self):
+        for current, target, message in ((2, 1, "database: Supabase"), (1, 2, "database: Aurora")):
+            with self.subTest(message):
+                aws = FakeAws(revisions={1: task_def(1, tag=OLD_SHA), 2: with_postgrest(task_def(2, tag=SHA))},
+                              current=current, desired=1)
+                result, out = run("rollback", env_for("rollback", ROLLBACK_REVISION=str(target)), aws)
+                self.assertIn(f"revision {target}", result)
+                self.assertIn(message, out)
+                self.assertEqual(aws.registered, [])
+
+    def test_a_failed_switch_returns_to_the_tasks_still_serving(self):
+        aws = FakeAws(revisions={1: task_def(1, tag=OLD_SHA), 2: with_postgrest(task_def(2, tag=SHA))},
+                      current=2, desired=1)
+        aws.override_deployments = [
+            {"status": "PRIMARY", "taskDefinition": aws.arn(2), "rolloutState": "FAILED", "runningCount": 0},
+            {"status": "ACTIVE", "taskDefinition": aws.arn(1), "runningCount": 1},
+        ]
+        result, _ = run("rollback", env_for("rollback"), aws)
+        self.assertIn("revision 1", result)
 
 
 class ScaleTest(unittest.TestCase):
