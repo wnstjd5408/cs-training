@@ -2,7 +2,7 @@
 
 **DB 구조를 바꾸는 PR은 `supabase/migrations/`와 `db/migrations/`를 함께 고친다.** 한쪽만 고치면 CI의 `Product backend SQL`이 실패한다. 이 규칙은 Aurora 이전의 마지막 연습 전까지 적용한다(MEG-327 결정 D4).
 
-지금 운영하는 DB는 Supabase다. 이 폴더는 옮겨 갈 Aurora용 스키마이고 아직 원격 DB에 적용하지 않았다(MEG-355).
+지금 운영하는 DB는 Supabase다. 이 폴더는 옮겨 갈 Aurora용 스키마이고 아직 원격 DB에 적용하지 않았다(MEG-355). 적용하는 도구도 여기에 있다(아래 "일회성 DB 작업").
 
 ## 스키마를 바꿀 때
 
@@ -47,19 +47,45 @@
 
 ## 파일과 실행 순서
 
-환경마다 아래 순서로 한 번씩 실행한다. **원격 적용은 사람이 한다.**
+환경마다 아래 순서로 한 번씩 실행한다. **원격 적용은 사람이 한다.** 명령은 [infra/README.md](../infra/README.md)의 "일회성 DB 작업"에 있다.
 
-| 순서 | 파일 | 접속 DB | 실행 역할 |
-|---|---|---|---|
-| 1 | `migrations/cluster/00_roles.sql` | `postgres` | 마스터 |
-| 2 | `migrations/cluster/01_database.sql` | `postgres` | 마스터 |
-| 3 | `migrations/*.sql`(이름순, 파일마다 트랜잭션 하나) | `cs_<env>` | `cs_owner_<env>` |
-| 4 | `migrations/cluster/02_purge_schedule.sql` | `postgres` | 마스터 |
+| 순서 | 파일 | 접속 DB | 실행 역할 | 도구 |
+|---|---|---|---|---|
+| 1 | `migrations/cluster/00_roles.sql` | `postgres` | 마스터 | `infra/nrag-db/apply.ps1` |
+| 2 | `migrations/cluster/01_database.sql` | `postgres` | 마스터 | `infra/nrag-db/apply.ps1` |
+| 3 | `migrations/*.sql`(이름순, 파일마다 트랜잭션 하나) | `cs_<env>` | `cs_owner_<env>` | 일회성 DB 작업 `migrate` |
+| 4 | `migrations/cluster/02_purge_schedule.sql` | `postgres` | 마스터 | `infra/nrag-db/apply.ps1` |
 
 - 2번의 `CREATE DATABASE`는 트랜잭션 안에서 실행할 수 없다. 문장마다 따로 보낸다.
 - 4번은 클러스터 파라미터 `shared_preload_libraries`에 `pg_cron`이 있어야 한다. 없으면 오류로 멈춘다.
-- LOGIN 역할의 비밀번호는 파일에 넣지 않고 따로 설정한다.
-- PostgREST가 새 구조를 읽게 하는 `NOTIFY pgrst`는 이 파일들에 없다. 마이그레이션을 적용하는 쪽이 보내야 한다.
+- LOGIN 역할의 비밀번호는 파일에 넣지 않고 `infra/nrag-db/set-password.ps1`로 설정한다.
+- PostgREST가 새 구조를 읽게 하는 `NOTIFY pgrst`는 이 파일들에 없다. `migrate`가 파일마다 보낸다.
+
+## 일회성 DB 작업 (MEG-363)
+
+`Dockerfile`과 `job/db-job.sh`는 `psql` 17과 `migrations/*.sql`을 담은 이미지를 만든다. 명령은 넷이다.
+
+| 명령 | 하는 일 | DB 역할 |
+|---|---|---|
+| `status`(기본) | 적용한 파일과 남은 파일을 보여 준다. 바꾸지 않는다 | `cs_owner_<env>` |
+| `migrate` | 남은 파일을 이름순으로 적용한다 | `cs_owner_<env>` |
+| `restore <파일>` | `/work`의 덤프를 비어 있는 표에 넣는다 | `cs_owner_<env>` |
+| `verify [파일]` | 표마다 행 수와 체크섬을 낸다. `/work`의 예전 출력과 비교할 수 있다 | `cs_backup_<env>` |
+
+**`migrate`의 규칙**
+
+- **이력:** 적용한 파일 이름과 sha256을 `db_job.schema_migrations`에 남긴다. 해시는 `{{env}}`를 바꾸기 전 원본 파일의 값이다.
+- **변경 검사:** 적용한 파일의 내용이 바뀌었거나 이미지에 없으면 아무것도 적용하지 않고 멈춘다. 바꿀 내용은 새 파일로 만든다.
+- **트랜잭션:** 파일 본문과 이력 한 줄이 트랜잭션 하나다. 실패한 파일은 흔적이 남지 않고, 앞서 성공한 파일은 그대로 있다. 고친 뒤 다시 실행하면 남은 파일부터 이어진다.
+- **쓸 수 없는 것:** `COMMIT` 같은 트랜잭션 명령, psql 메타 명령(`\`), `BEGIN ATOMIC` 함수 본문이 있으면 시작하기 전에 멈춘다. `CREATE DATABASE`나 `CREATE INDEX CONCURRENTLY`처럼 트랜잭션 안에서 실행할 수 없는 문장은 실행 중 오류(SQLSTATE 25001)로 멈추고 취소된다. 꼭 필요하면 `cluster/`에 두고 `apply.ps1`로 적용한다.
+
+**로그:** 오류는 SQLSTATE와 줄 번호만 나온다. 원문에는 접속 주소나 행 내용이 섞일 수 있어 버린다. SQLSTATE의 뜻은 PostgreSQL 문서의 "PostgreSQL Error Codes"에서 찾는다.
+
+**시험:** Docker가 필요하고 1분쯤 걸린다. CI에는 아직 연결하지 않았으므로 `db/job/`이나 `db/Dockerfile`을 고치면 직접 돌린다.
+
+```powershell
+python -X utf8 db/tests/test_db_job.py
+```
 
 ## 역할
 
