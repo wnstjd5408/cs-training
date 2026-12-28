@@ -9,6 +9,8 @@ ADD --checksum=sha256:913fb5b814f17af79d4c1622584a8d0ceddf5b0d76fe353d0c7d1186cd
   https://truststore.pki.rds.amazonaws.com/ap-northeast-2/ap-northeast-2-bundle.pem /opt/db-job/rds-ca.pem
 
 COPY --chmod=755 job/db-job.sh /opt/db-job/db-job.sh
+# 데이터 이전(MEG-365)에 쓰는 SQL과 덤프 변환 스크립트
+COPY --chmod=644 job/import-files.pl job/load.sql job/load-check.sql job/move.sql job/checksums.sql /opt/db-job/
 # cluster/의 SQL은 넣지 않는다. 마스터 권한이 필요해 infra/nrag-db/apply.ps1로 적용한다(db/README.md).
 COPY --chmod=644 migrations/*.sql /opt/db-job/migrations/
 
