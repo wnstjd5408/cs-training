@@ -646,6 +646,7 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
 
   값은 사람이 넣는다. DB 역할을 만든 뒤(`db/migrations/cluster/00_roles.sql`) 비밀번호를 정한다. 넣는 절차는 "일회성 DB 작업" 절의 준비 2단계다. Terraform은 시크릿 값을 만들지 않아 상태 파일에 비밀번호가 남지 않는다.
 - **백업 역할 권한:** AWS 관리형 정책 `AWSBackupServiceRolePolicyForBackup`을 붙인다. 이 정책은 리소스를 좁히지 않는다. 백업 대상은 계획의 대상 지정이 클러스터 ARN 하나로 정한다. 복원 정책은 붙이지 않았다. 복원 시험은 7번 이슈에서 한다.
+- **복원:** 복원 시험과 손상 복구는 [Aurora 복원](../docs/aurora-restore.md)을 따른다. 시험 절차와 2026-12-28 stg 시험 결과는 [Aurora 복원 시험](../docs/aurora-restore-drill.md)에 있다.
 - **비용(추정):** 시크릿 6개 약 USD 2.4, 백업 저장 공간 USD 1 미만(DB 5GB 이하 가정)으로 월 약 USD 3~4가 늘어난다. 보안 그룹·규칙·볼트·계획은 과금이 없다. 실제 금액은 적용 뒤 청구서에서 확인한다.
 - **시험:** `nrag-aurora/tests/backup.tftest.hcl`과 `app/tests/boundaries.tftest.hcl`의 `aurora_port_boundaries`가 모의 공급자로 확인한다. AWS를 부르지 않는다. 실제 plan에 교체가 없는지와 백업 작업이 성공하는지는 아래 절차에서 사람이 확인한다.
 - **시험의 한계:** 규칙 경계는 `.tf` 파일의 리소스 수와 참조 수를 세어 확인한다. 기존 규칙을 지우면서 같은 종류의 규칙을 더하고 개수를 맞추면 통과한다. 모의 공급자라서 `app/`이 클러스터 보안 그룹을 틀린 이름으로 조회해도 통과한다. 실제 규칙은 아래 7단계의 조회로만 확인된다. 그 주 백업이 실패하면 남는 백업은 7개가 된다. 실패 알림은 아직 없다.
