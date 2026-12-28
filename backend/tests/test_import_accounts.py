@@ -4,6 +4,7 @@
 가짜 풀은 AWS 문서에 적힌 동작만 흉내 낸다. 실제 Cognito가 CSV를 받아들이는지는 여기서 확인하지 않는다.
 """
 
+import hashlib
 import json
 import subprocess
 import uuid
@@ -503,6 +504,20 @@ def test_verify_needs_the_mapping(world):
     moved(world)
     world.files.mapping.unlink()
     assert world.run("verify") == import_accounts.EXIT_DIFFERENT
+
+
+def test_the_mapping_mark_is_written_only_for_a_verified_mapping(world):
+    """DB 이전 작업(db/job/db-job.sh load)이 읽는 형식이다. 바꾸면 그쪽도 함께 고친다."""
+    moved(world)
+    assert world.run("verify") == 0
+    assert not world.files.mapping_env.exists()
+    mapping = world.files.mapping.read_bytes()
+    world.files.mapping.write_bytes(mapping + b"x,y\n")
+    assert world.run("verify", "--mark") == import_accounts.EXIT_DIFFERENT
+    assert not world.files.mapping_env.exists()
+    world.files.mapping.write_bytes(mapping)
+    assert world.run("verify", "--mark") == 0
+    assert world.files.mapping_env.read_bytes() == f"stg {hashlib.sha256(mapping).hexdigest()}\n".encode()
 
 
 def test_verify_works_after_the_hash_file_is_deleted(world):

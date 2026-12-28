@@ -4,12 +4,13 @@ backend 폴더에서 실행한다. 순서, 가져오기 작업 실행, 파일 �
 
     uv run python -m scripts.import_accounts export --env stg --pool-id <풀 ID> --dump <data.sql>
     uv run python -m scripts.import_accounts map    --env stg --pool-id <풀 ID>
-    uv run python -m scripts.import_accounts verify --env stg --pool-id <풀 ID>
+    uv run python -m scripts.import_accounts verify --env stg --pool-id <풀 ID> [--mark]
     uv run python -m scripts.import_accounts retry  --env stg --pool-id <풀 ID> [--new-passwords] [--apply]
 
 export는 auth.users와 profiles가 든 COPY 형식 덤프로 가져오기 CSV를 만든다. Cognito에서는 풀 설정만 읽는다.
 map은 옛 ID → 새 ID(sub) 대응표를 만든다. 빠진 계정이 있거나 sub를 uuid 열에 넣을 수 없으면 만들지 않는다.
 verify는 계정 수, 빠진 계정, 중복, 상태, 대응표를 대조한다. 아무것도 쓰지 않는다.
+  --mark를 붙이면 대조가 일치할 때만 mapping-env.txt에 환경과 대응표의 해시를 적는다. DB 이전 작업(db/job)이 환경을 확인할 때 쓴다.
 retry는 아직 없는 계정만 다시 처리한다. 해시가 있으면 다시 가져올 CSV를, 없으면 새 초기 비밀번호로 계정을 만든다.
 --apply가 없으면 아무것도 쓰지 않는다. 로그인할 수 있는 계정은 건드리지 않는다.
 
@@ -21,6 +22,7 @@ AWS 자격증명은 boto3 기본 순서로 찾는다(AWS_PROFILE 등).
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -208,6 +210,7 @@ class Files:
         self.accounts = self.folder / "accounts.json"
         self.passwords = self.folder / "initial-passwords.csv"
         self.mapping = self.folder / "mapping.csv"
+        self.mapping_env = self.folder / "mapping-env.txt"
 
     def write(self, path: Path, lines: list[str]) -> None:
         """다 쓴 뒤에 바꿔 넣는다. BOM 없는 UTF-8이다.
@@ -453,7 +456,7 @@ def make_mapping(pool: Pool, env: str, files: Files) -> int:
     return 0
 
 
-def verify(pool: Pool, env: str, files: Files) -> int:
+def verify(pool: Pool, env: str, files: Files, mark: bool = False) -> int:
     pool.describe(env)
     accounts, blocked = files.read_accounts()
     users = pool.users()
@@ -474,6 +477,10 @@ def verify(pool: Pool, env: str, files: Files) -> int:
         print("주의: 옮길 계정이 0개다. 덤프를 맞게 골랐는지 확인한다")
     same = difference.same and mapping_matches and not blocked and bool(accounts)
     print("대조 결과: 일치" if same else "대조 결과: 불일치")
+    if same and mark:
+        # 해시를 함께 적어 다른 환경의 대응표나 나중에 고친 대응표에는 맞지 않게 한다.
+        files.write(files.mapping_env, [f"{env} {hashlib.sha256(files.mapping.read_bytes()).hexdigest()}"])
+        print("대응표의 환경 표지를 썼다")
     return 0 if same else EXIT_DIFFERENT
 
 
@@ -565,7 +572,8 @@ def _parser() -> argparse.ArgumentParser:
     exporting = commands.add_parser("export", help="덤프로 가져오기 CSV를 만든다")
     exporting.add_argument("--dump", required=True, type=Path, help="COPY 형식 data.sql(auth, public)")
     mapping = commands.add_parser("map", help="옛 ID → 새 ID 대응표를 만든다")
-    checking = commands.add_parser("verify", help="옮길 계정, 풀, 대응표를 대조한다. 쓰지 않는다")
+    checking = commands.add_parser("verify", help="옮길 계정, 풀, 대응표를 대조한다. --mark가 없으면 쓰지 않는다")
+    checking.add_argument("--mark", action="store_true", help="일치하면 대응표의 환경 표지(mapping-env.txt)를 쓴다")
     retrying = commands.add_parser("retry", help="아직 없는 계정만 다시 처리한다. 기본은 미리 보기다")
     retrying.add_argument("--new-passwords", action="store_true",
                           help="해시가 있는 계정도 다시 가져오지 않고 새 초기 비밀번호를 준다")
@@ -590,7 +598,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "map":
             return make_mapping(pool, args.env, files)
         if args.command == "verify":
-            return verify(pool, args.env, files)
+            return verify(pool, args.env, files, args.mark)
         return retry(pool, args.env, files, args.new_passwords, args.apply)
     except ImportAccountsError as error:
         # 이 예외의 메시지에는 개수와 오류 코드만 들어 있다.
