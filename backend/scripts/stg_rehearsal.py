@@ -121,13 +121,19 @@ class ToolError(Exception):
     """실행하다 실패했다(종료 코드 1). 문구에는 값을 넣지 않는다."""
 
 
-# ECS가 태스크를 멈추려고 신호를 보내면 켠다. 회차와 부하는 이 표시를 보고 새 요청을 시작하지 않는다. 그래서 강제 종료(120초)
-# 전에 정리할 시간이 남는다. 신호 처리기에서 예외를 던지지 않는 이유는 asyncio가 콜백 안의 예외를 삼켜 부하가 계속 돌기 때문이다.
+# ECS가 태스크를 멈추려고 신호를 보내면 켠다. 회차와 부하는 이 표시를 보고 새 요청을 시작하지 않는다. 평소에는
+# 몇 초 안에 정리까지 끝난다. DB가 느리면 아래 시간에서 정리를 그만두고 결과를 남긴다. 그러지 않으면 강제 종료(120초)로 결과 없이 끝난다.
+# 신호 처리기에서 예외를 던지지 않는 이유는 asyncio가 콜백 안의 예외를 삼켜 부하가 계속 돌기 때문이다.
 STOPPING = threading.Event()
 STOP_POLL_SECONDS = 0.2
+CLEANUP_SECONDS = 80  # 신호 뒤 이만큼 지나면 새 DB 요청을 보내지 않는다. 마지막 요청의 제한 30초를 더해도 120초 안이다.
+_stopped_at: float | None = None
 
 
 def _on_signal(*_args) -> None:
+    global _stopped_at
+    if _stopped_at is None:
+        _stopped_at = time.monotonic()
     STOPPING.set()
 
 
@@ -272,6 +278,8 @@ class Database:
                     self._ledger_ids.add(row["ledger_id"])
 
     def request(self, method: str, table: str, params: Mapping[str, str], **kwargs) -> httpx.Response:
+        if _stopped_at is not None and time.monotonic() - _stopped_at > CLEANUP_SECONDS:
+            raise ToolError("중지 신호를 받은 뒤 정리할 시간이 지났다")
         headers = {"Authorization": f"Bearer {self._settings.jwt}", **kwargs.pop("headers", {})}
         try:
             response = self.http.request(
@@ -334,6 +342,7 @@ class Contract:
     """계약의 한 단계. 겹침이 부족한 단계가 다른 단계에 가려지지 않게 단계마다 하나씩 만들어 따로 판정한다."""
 
     name: str
+    planned: int  # 하기로 한 회차. 중간에 멈춰 다 채우지 못하면 판정하지 않는다
     rounds: int = 0
     raced: int = 0  # 요청이 모두 겹친 회차
     broken: list[str] = field(default_factory=list)
@@ -342,7 +351,7 @@ class Contract:
     def verdict(self) -> str:
         if self.broken:
             return "실패"
-        if not self.rounds or self.raced < self.rounds * MIN_RACED_SHARE:
+        if not self.rounds or self.rounds < self.planned or self.raced < self.rounds * MIN_RACED_SHARE:
             return "판정 못 함"
         return "통과"
 
@@ -386,7 +395,7 @@ def _mismatch(what: str, got, expected) -> str | None:
 
 def check_reservations(db: Database, rounds: int) -> list[Contract]:
     """동시에 예약해도 합계가 한도를 넘지 않는다. 한도는 시험 사용자 한 명의 몫으로 건다."""
-    result, user = Contract("AI 비용 예약"), USERS[0]
+    result, user = Contract("AI 비용 예약", rounds), USERS[0]
     store = SupabaseLedgerStore(db.client)
     share = STEP_USD * RESERVE_SLOTS / FAKE_DAILY_USD
     for _ in _rounds(rounds):
@@ -413,7 +422,7 @@ def check_reservations(db: Database, rounds: int) -> list[Contract]:
 
 def check_quiz_claims(db: Database, rounds: int) -> list[Contract]:
     """같은 날 세트를 하나만 만든다. 처음 만들 때와, 실패한 세트를 다시 만들 때를 따로 본다."""
-    steps, user = {1: Contract("퀴즈 세트 처음 만들기"), 2: Contract("퀴즈 세트 다시 만들기")}, USERS[1]
+    steps, user = {1: Contract("퀴즈 세트 처음 만들기", rounds), 2: Contract("퀴즈 세트 다시 만들기", rounds * HARD_STEP_FACTOR)}, USERS[1]
     store = SupabaseLedgerStore(db.client)
     expected = Counter(claimed=1, generating=RACERS - 1)
     for number in _rounds(rounds * HARD_STEP_FACTOR):
@@ -449,7 +458,8 @@ def _claim_payload(user: str, conversation: str, key: str) -> dict:
 
 def check_turn_claims(db: Database, rounds: int) -> list[Contract]:
     """같은 대화에 동시에 보내면 하나만 진행한다. 없는 대화는 MEG02가 본문의 code로 온다(첫 단계에 함께 적는다)."""
-    different, same, user = Contract("대화 턴 선점(서로 다른 키)"), Contract("대화 턴 선점(같은 키)"), USERS[2]
+    different, user = Contract("대화 턴 선점(서로 다른 키)", rounds), USERS[2]
+    same = Contract("대화 턴 선점(같은 키)", rounds * HARD_STEP_FACTOR)
     for number in _rounds(rounds * HARD_STEP_FACTOR):
         for step, same_key, loser in ((different, False, "in_progress"), (same, True, "existing")):
             if not same_key and number >= rounds:
@@ -474,7 +484,7 @@ def check_turn_claims(db: Database, rounds: int) -> list[Contract]:
 
 def check_rate_limit(db: Database, rounds: int) -> list[Contract]:
     """동시에 보낸 수와 센 수가 같다."""
-    result, store, limit = Contract("속도 제한"), SupabaseCounterStore(db.client), 5
+    result, store, limit = Contract("속도 제한", rounds), SupabaseCounterStore(db.client), 5
     for _ in _rounds(rounds):
         key = f"check{KEY_MARK}{uuid.uuid4()}"
         outcomes, raced = race([lambda: "허용" if store.hit(key, limit, 86400).allowed else "거절"] * RACERS)
@@ -488,7 +498,7 @@ async def check_turns_over_http(db: Database, app_: "TestApp", rounds: int = 3) 
     """FastAPI의 질문 API로 같은 대화에 동시에 보낸다. 하나만 200이고 나머지는 409다."""
     from app.agent_retrieval import FixedRetriever, get_retriever
 
-    result = Contract("대화 턴 선점(API)")
+    result = Contract("대화 턴 선점(API)", rounds)
     # 이긴 요청이 끝나기 전에 나머지가 모두 도착하도록 검색에서 기다린다. 근거가 없으므로 AI 단계까지 가지 않는다.
     app_.app.dependency_overrides[get_retriever] = lambda: FixedRetriever((), on_retrieve=lambda: time.sleep(2))
     try:
@@ -844,7 +854,8 @@ async def run_check(db: Database, rounds: int) -> bool:
         # 뒤의 시험이 실패해도 앞의 결과가 남게 끝나는 대로 출력한다.
         for item in contracts:
             verdicts.append(item.verdict)
-            _say(f"[{item.verdict}] {item.name}: {item.rounds}회 중 어긋남 {len(item.broken)}회, 요청 {RACERS}개가 모두 겹침 {item.raced}회")
+            short = f" (계획한 {item.planned}회를 채우지 못함)" if item.rounds < item.planned else ""
+            _say(f"[{item.verdict}] {item.name}: {item.rounds}회 중 어긋남 {len(item.broken)}회, 요청 {RACERS}개가 모두 겹침 {item.raced}회{short}")
             for problem, count in Counter(item.broken).most_common(3):
                 _say(f"    {problem} ({count}회)")
 

@@ -7,6 +7,7 @@ import time
 from collections import Counter
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -329,7 +330,7 @@ def test_the_steps_that_miss_violations_easily_are_repeated_more(monkeypatch, si
 
 
 def test_requests_that_did_not_overlap_are_not_a_pass():
-    contract = tool.Contract("x")
+    contract = tool.Contract("x", 4)
     assert contract.verdict == "판정 못 함"
     for raced in (True, False, False):
         contract.add(None, raced)
@@ -338,6 +339,40 @@ def test_requests_that_did_not_overlap_are_not_a_pass():
     assert contract.verdict == "통과"
     contract.add("응답: {}", True)
     assert contract.verdict == "실패"
+
+
+def test_a_step_that_was_cut_short_is_not_a_pass():
+    contract = tool.Contract("x", 90)
+    for _ in range(4):
+        contract.add(None, True)
+    assert contract.verdict == "판정 못 함"
+    contract.add("응답: {}", True)
+    assert contract.verdict == "실패"
+
+
+def test_cleanup_gives_up_before_the_forced_stop(monkeypatch, signals):
+    sent = []
+
+    class Http:
+        def request(self, *args, **_kwargs):
+            sent.append(args)
+            return httpx.Response(200)
+
+    db = object.__new__(tool.Database)
+    db.http, db._settings = Http(), SimpleNamespace(url="http://db", jwt="x")
+    now = [1000.0]
+    monkeypatch.setattr(tool, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    db.request("GET", "profiles", {})
+    now[0] += 500  # 신호가 없으면 오래 걸려도 막지 않는다
+    db.request("GET", "profiles", {})
+    tool._on_signal()
+    now[0] += tool.CLEANUP_SECONDS - 1
+    tool._on_signal()  # 두 번째 신호가 시간을 늘리지 않는다
+    db.request("GET", "profiles", {})
+    now[0] += 2
+    with pytest.raises(tool.ToolError, match="정리할 시간"):
+        db.request("GET", "profiles", {})
+    assert len(sent) == 3 and tool.CLEANUP_SECONDS + 30 < 120
 
 
 def test_race_counts_errors_without_their_text():
@@ -386,8 +421,10 @@ def signals():
     """도구가 바꾼 신호 처리기와 중지 표시를 되돌린다."""
     before = {name: tool.signal.getsignal(name) for name in (tool.signal.SIGTERM, tool.signal.SIGINT)}
     tool.STOPPING.clear()
+    tool._stopped_at = None
     yield
     tool.STOPPING.clear()
+    tool._stopped_at = None
     for name, handler in before.items():
         tool.signal.signal(name, handler)
 
