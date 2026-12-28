@@ -9,7 +9,15 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.ai_ledger import AiBudget
 from app.bedrock import BedrockSettings
-from app.config import allowed_origins, check_required_settings, deployed_outside_vercel, image_storage
+from app.cognito_auth import CognitoSettings
+from app.config import (
+    AUTH_PROVIDER_COGNITO,
+    allowed_origins,
+    auth_provider_name,
+    check_required_settings,
+    deployed_outside_vercel,
+    image_storage,
+)
 from app.errors import (
     ApiError,
     handle_api_error,
@@ -59,6 +67,9 @@ def install_common_layer(app: FastAPI) -> None:
     check_required_settings()
     check_signing_key()
     image_storage()
+    if auth_provider_name() == AUTH_PROVIDER_COGNITO:
+        # 풀 ID·클라이언트 ID의 모양까지 본다. AWS에는 묻지 않는다.
+        CognitoSettings.from_env()
     if deployed_outside_vercel():
         # 값이 있어도 쓸 수 없으면 AI 요청마다 500이 난다. 오류에는 변수 이름만 나온다(AiConfigError).
         AiBudget.from_env()

@@ -26,6 +26,9 @@ LIMITED_RULE = RateRule("test_limit", 2, 60)
 class FakeAuth:
     """가짜 인증 공급자(app.auth_provider.AuthProvider). Supabase Auth처럼 액세스 토큰으로 세션을 끊는다."""
 
+    # 타입을 적지 않아 dataclass 필드가 아닌 클래스 속성이다.
+    revokes_by_refresh_token = False
+
     # 세션 토큰 -> 사용자 id
     sessions: dict[str, str] = field(default_factory=dict)
     # 전체 장애(DB 포함)와 Auth만의 장애

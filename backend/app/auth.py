@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from fastapi import Depends, Request
 
 from app.auth_provider import AuthProvider, AuthSession, SessionTokens
-from app.config import REFRESH_COOKIE, SESSION_COOKIE
+from app.cognito_auth import get_cognito_provider
+from app.config import AUTH_PROVIDER_COGNITO, REFRESH_COOKIE, SESSION_COOKIE, auth_provider_name
 from app.errors import ApiError
 from app.net import UNKNOWN_IP, client_ip
 from app.session import RefreshCookie, decode_refresh_cookie, has_session_cookie, stage_clear, stage_session
@@ -40,10 +41,12 @@ def forwarded_ip(request: Request) -> str | None:
 
 
 def get_auth_provider(supabase: SupabaseClient = Depends(get_supabase)) -> AuthProvider:
-    """FastAPI 의존성. 인증 공급자는 지금 Supabase Auth 하나이고 DB 클라이언트의 연결을 함께 쓴다.
+    """FastAPI 의존성. AUTH_PROVIDER로 고른다(기본 Supabase Auth). Supabase Auth는 DB 클라이언트의 연결을 함께 쓴다.
 
-    get_supabase를 바꿔 끼운 시험은 그 가짜의 auth를 받는다. 공급자를 고르는 설정은 Cognito 구현(MEG-303 ④)에서 넣는다.
+    get_supabase를 바꿔 끼운 시험은 그 가짜의 auth를 받는다.
     """
+    if auth_provider_name() == AUTH_PROVIDER_COGNITO:
+        return get_cognito_provider()
     return supabase.auth
 
 

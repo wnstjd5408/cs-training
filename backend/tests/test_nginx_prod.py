@@ -29,17 +29,24 @@ SECURITY_HEADERS = {
 }
 # 받은 헤더를 본문(/api/*) 또는 X-Seen 헤더(/health, /api)로 돌려주는 가짜 백엔드. /api/drop은 응답 없이 연결을 끊어 nginx가 502를 만들게 한다.
 SEEN = 'uri=[$request_uri] auth=[$http_authorization] access=[$http_x_staging_access] vercel=[$http_x_vercel_protection_bypass]'
+# Cognito 토큰을 담은 세션 쿠키 흉내(MEG-360). 두 개를 합치면 6KB가 넘는다.
+LONG_COOKIE = "x" * 3100
 FAKE_BACKEND = r"""server {
     listen 8080;
     location = /health { add_header X-Seen "@SEEN@" always; return 200 "ok"; }
     location = /api { add_header X-Seen "@SEEN@" always; return 404; }
     location /api/drop { return 444; }
+    location = /api/session-cookies {
+        add_header Set-Cookie "cs_session=@COOKIE@; Path=/; Secure; HttpOnly" always;
+        add_header Set-Cookie "cs_refresh=@COOKIE@; Path=/; Secure; HttpOnly" always;
+        return 200 "cookies";
+    }
     location /api/ {
         default_type text/plain;
         return 200 "auth=[$http_authorization] access=[$http_x_staging_access] vercel=[$http_x_vercel_protection_bypass]";
     }
 }
-""".replace("@SEEN@", SEEN)
+""".replace("@SEEN@", SEEN).replace("@COOKIE@", LONG_COOKIE)
 
 
 def docker(*args: str, timeout: float = 120, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -264,6 +271,23 @@ def test_exact_locations_also_strip_the_access_headers(password, path, credentia
     response = httpx.get(url + path, headers=headers)
 
     assert response.headers["x-seen"].endswith("auth=[] access=[] vercel=[]")
+
+
+# --- MEG-360: Cognito 토큰을 담은 긴 쿠키 ---
+
+
+def test_session_cookies_over_6kb_pass_in_both_directions(public):
+    url, _ = public
+    response = httpx.get(url + "/api/session-cookies")
+
+    assert response.status_code == 200
+    cookies = response.headers.get_list("set-cookie")
+    assert [cookie.split(";")[0] for cookie in cookies] == [f"cs_session={LONG_COOKIE}", f"cs_refresh={LONG_COOKIE}"]
+    assert sum(len(cookie) for cookie in cookies) > 6 * 1024
+
+    # 브라우저는 다음 요청부터 두 쿠키를 한 줄로 돌려보낸다.
+    sent = {"cookie": f"cs_session={LONG_COOKIE}; cs_refresh={LONG_COOKIE}"}
+    assert httpx.get(url + "/api/echo", headers=sent).status_code == 200
 
 
 # --- MEG-346: 유휴 연결 시간 ---
