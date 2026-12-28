@@ -38,6 +38,8 @@ HIDDEN_COMMITS = {
     "BOM": "\ufeffcommit;\n" + _X,
     "CR ends a line comment": _X + "-- c\rcommit;",
     "COPY data": _X + "create table public.c (v text);\ncopy public.c from stdin;\n'\n\\.\ncommit; --'",
+    # \udc95는 archive가 바이트 0x95로 쓴다. SJIS에서 0x95 0x5C는 한 글자라 \가 따옴표를 가리지 않는다.
+    "SET NAMES": _X + "set names 'SJIS';\nselect e'\udc95\\' ; commit; --'",
 }
 
 # 시험용 인증 기관과, HOST 이름의 서버 인증서를 컨테이너 안에서 만든다.
@@ -80,7 +82,7 @@ def archive(files):
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as tar:
         for path, content in files.items():
-            content = content.encode() if isinstance(content, str) else content
+            content = content.encode(errors="surrogateescape") if isinstance(content, str) else content
             info = tarfile.TarInfo(path.lstrip("/"))
             info.size, info.mode, info.uid, info.gid = len(content), 0o755 if path.endswith(".sh") else 0o644, 999, 999
             tar.addfile(info, io.BytesIO(content))
@@ -230,7 +232,8 @@ class JobTest(unittest.TestCase):
     def test_files_that_control_the_transaction_are_refused_before_anything_runs(self):
         plain = ("commit;", "-- c\nCOMMIT AND CHAIN;", "select 1; /* x */ rollback;", "begin;", "end;", "start  transaction;",
                  "savepoint s;", "\\! id", "select 1 \\gexec", "select 'it''s'; commit;", "select $a$ ; $a$; commit;",
-                 r"select e'\'; commit; --';" + "\nabort;", "select :'x';", "select 'open", "select $1$a$;")
+                 r"select e'\'; commit; --';" + "\nabort;", "select :'x';", "select 'open", "select $1$a$;",
+                 "SET /* x */ LOCAL\nNAMES 'SJIS';", "set session names default;")
         bodies = [*(f"create table public.x (id int);\n{statement}\n" for statement in plain), *HIDDEN_COMMITS.values()]
         results = self.migrate_each([(Path(X_FILE).name, body) for body in bodies])
         for body, (code, output) in zip(bodies, results, strict=True):
@@ -249,6 +252,8 @@ class JobTest(unittest.TestCase):
         cases = {f"{name}, then error": f"{body}\nselect 1/0;" for name, body in HIDDEN_COMMITS.items()}
         cases |= {"commit, no error": "create table public.x (id int);\ncommit;\ncreate table public.y (id int);",
                   "commit and begin": "create table public.x (id int);\ncommit;\nbegin;",
+                  "forged transaction id": "create table public.x (id int);\ncommit;\nbegin;\n"
+                                           "select set_config('db_job.xid', pg_current_xact_id()::text, false);",
                   # 이력은 취소되고 뒤의 표만 남는다. 이력만 보면 "모두 취소"로 잘못 안다.
                   "rollback": "rollback;\ncreate table public.x (id int);\nselect 1/0;"}
         # 확정된 파일은 이력에 남으므로 파일과 표 이름을 사례마다 다르게 한다. 이력에 없는 rollback은 마지막이다.
@@ -305,11 +310,34 @@ class JobTest(unittest.TestCase):
                 self.assertIn(expected, output)
                 self.assertEqual("확정됐을 수 있다" in output, name != "before", output)
 
+    def test_failed_connection_is_told_apart_from_a_lost_one(self):
+        # 첫 파일이 새 접속을 막아, 다음 파일의 트랜잭션만 접속하지 못한다.
+        files = {f"{JOB}/migrations/29990101000000_a.sql": "alter database cs_stg connection limit 0;",
+                 f"{JOB}/migrations/29990102000000_b.sql": "create table public.b (id int);"}
+        output = self.fails("migrate", files=files)
+        self.assertIn("적용: 29990101000000_a.sql", output)
+        self.assertIn("실패: 29990102000000_b.sql", output)
+        self.assertIn("아무것도 보내지 않았다", output)
+        self.assertNotIn("확정됐을 수 있다", output)
+        self.assertEqual(sql("cs_stg", "select to_regclass('public.b') is null;"), "t")
+
+        # 접속한 뒤 첫 결과를 받기 전에 끊기면 종료 코드와 빈 출력은 같다. 때를 맞추기 어려워 psql이 남기는 문구로 흉내 낸다.
+        self.setUp()
+        script = (DB / "job" / "db-job.sh").read_text(encoding="utf-8")
+        call = '  db -1 -At -v QUIET=off -o "$tmp/out" \\\n'
+        self.assertEqual(script.count(call), 1)
+        lost = "  lost() { echo 'psql: error: connection to server was lost' >\"$tmp/err\"; return 2; }\n  lost \\\n"
+        output = self.fails("migrate", files={f"{JOB}/db-job.sh": script.replace(call, lost)})
+        self.assertIn("연결이 끊겼다", output)
+        self.assertIn("확정됐을 수 있다", output)
+        self.assertNotIn("보내지 않았다", output)
+
     def test_transaction_words_inside_bodies_strings_and_comments_are_allowed(self):
         self.ok("migrate", files={f"{JOB}/migrations/29990101000000_ok.sql": """
             -- commit; \\q
             create function public.f() returns int language plpgsql as $f$ begin; perform 1; return 1; end; $f$;
             /* ' commit; */ select '; commit; \\ ', e'\\'; commit;', 1 as "; end", date '2026-01-01', (array[1,2])[1:2], '1'::int;
+            create table public.n (names text); update public.n set names = 'a'; set local work_mem = '8MB';
             do $$ begin execute $q$ select '$$x' $q$; end $$;""".replace("begin;", "begin").replace("$$x", "$x")})
 
     # --- AC-3 ---
@@ -388,6 +416,7 @@ class JobTest(unittest.TestCase):
         self.assertRegex(source, r"(?m)^reports\|0\|-$")
         dump = docker("exec", SERVER, "pg_dump", "-U", "postgres", "-Fc", "--data-only", "--schema=public", "cs_stg").stdout
 
+        self.assertIn("아무것도 보내지 않았다", self.fails("restore", "d.dump", files={"/work/d.dump": dump}, env={"DB_HOST": "missing.meg363.test"}))
         # 비어 있지 않으면 덮어쓰지 않는다.
         self.assertIn("비어 있지 않다", self.fails("restore", "d.dump", files={"/work/d.dump": dump}))
         self.assertEqual(sql("cs_stg", "select count(*) from public.notes;"), "2")

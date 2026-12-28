@@ -95,6 +95,7 @@ reject_reason() {
     refuse("CR 줄바꿈이나 NUL 문자") if /[\r\0]/;
     refuse("문자열 해석을 바꾸는 설정") if /standard_conforming_strings|client_encoding/i;
     my ($first, $after_string) = (1, 0);   # 문장의 첫 토큰인가, 바로 앞 토큰이 문자열인가
+    my $set = 0;                           # SET [SESSION | LOCAL] 바로 뒤인가
     until (/\G\z/gc) {
       next if /\G[ \t\n\f\x0B]+/gc || /\G--[^\n]*/gc;
       if (m{\G/\*}gc) {
@@ -105,6 +106,8 @@ reject_reason() {
       if (/\G([0-9A-Za-z_\x80-\xFF]+)/gc) {
         my $word = $1;
         refuse("$1 문장") if $first && $word =~ /^(begin|commit|end|rollback|abort|savepoint|release|start|prepare|copy)$/i;
+        if ($first) { $set = $word =~ /^set$/i }
+        elsif ($set && $word !~ /^(session|local)$/i) { refuse("SET NAMES 문장") if $word =~ /^names$/i; $set = 0 }
         refuse("이름에 쓴 \$") if /\G\$/;
         if (/\G\x27/) {
           refuse("숫자에 붙은 문자열") if $word =~ /^[0-9]/;
@@ -140,7 +143,11 @@ render() { sed "s/{{env}}/$DB_ENV/g" "$MIGRATIONS/$1"; }
 
 # psql 인자(-c, -f)를 트랜잭션 하나(-1)로 실행한다. 다른 작업과 겹치면 10초까지 기다린다.
 # 조회 결과와 명령 태그는 파일로만 받는다. 마지막에 처음과 같은 트랜잭션인지 확인해, 오류 없이 끝난 중간 commit도 실패로 만든다.
+# 파일이 db_job.xid를 다시 설정하면 이 비교를 속일 수 있어, 성공했을 때도 명령 태그를 본다.
+# 접속하지 못해 아무것도 보내지 않은 것이 확실하면 nothing_sent=yes다. 접속한 뒤 끊긴 경우의 오류 문구는 다르므로 no로 남는다.
 run_transaction() {
+  local code=0
+  nothing_sent=no
   : >"$tmp/out"
   db -1 -At -v QUIET=off -o "$tmp/out" \
     -c "select 'db-job-xid ' || set_config('db_job.xid', pg_current_xact_id()::text, false)" \
@@ -151,7 +158,21 @@ run_transaction() {
       if pg_catalog.current_setting('db_job.xid', true) is distinct from pg_catalog.pg_current_xact_id()::text then
         raise exception using errcode = 'DBJ02';
       end if;
-    end \$\$" >/dev/null
+    end \$\$" >/dev/null || code=$?
+  if [ "$code" = 0 ] && ended_midway; then
+    echo 'ERROR:  DBJ02' >"$tmp/err"   # explain이 읽는다.
+    return 1
+  fi
+  if [ "$code" = 2 ] && [ ! -s "$tmp/out" ] &&
+    sed -n 1p "$tmp/err" | grep -qE '^psql: error: (connection to server (at|on) |could not translate host name )'; then
+    nothing_sent=yes
+  fi
+  return "$code"
+}
+
+# 트랜잭션을 여닫는 명령의 태그가 있는가. psql -1이 스스로 보내는 BEGIN과 COMMIT의 태그는 남지 않는다.
+ended_midway() {
+  grep -qxE 'BEGIN|START TRANSACTION|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PREPARE TRANSACTION' "$tmp/out"
 }
 
 # 실패한 run_transaction의 변경이 모두 취소됐다고 확인될 때만 참이다. 확인하지 못하면 거짓이다.
@@ -159,7 +180,7 @@ run_transaction() {
 # - COMMIT을 보낸 뒤 연결이 끊기면 서버에는 확정됐을 수 있다. 새로 접속해 그 트랜잭션의 결과를 묻는다.
 all_rolled_back() {
   local xid result
-  if grep -qxE 'BEGIN|START TRANSACTION|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|PREPARE TRANSACTION' "$tmp/out"; then return 1; fi
+  if ended_midway; then return 1; fi
   xid=$(sed -nE '1s/^db-job-xid ([0-9]+)$/\1/p' "$tmp/out")
   [ -n "$xid" ] || return 1
   result=$(db -At -c "select pg_xact_status('$xid')") || return 1
@@ -258,6 +279,7 @@ migrate() {
     fi
     say "실패: $name"
     explain
+    [ "$nothing_sent" = no ] || die "DB에 접속하지 못해 이 파일은 아무것도 보내지 않았다. 앞에서 \"적용\"으로 나온 파일은 그대로다. 원인을 고치고 다시 실행한다."
     if all_rolled_back; then rolled_back=yes; else rolled_back=no; fi
     in_history=$(recorded "$name")
     case "$rolled_back:$in_history" in
@@ -303,6 +325,7 @@ restore() {
       end \$\$" \
     -f "$tmp/restore.sql"; then
     explain
+    [ "$nothing_sent" = no ] || die "DB에 접속하지 못해 아무것도 보내지 않았다. 원인을 고치고 다시 실행한다."
     if all_rolled_back; then die "복원하지 못했다. 모두 취소됐다."; fi
     die "복원이 확정됐는지 알 수 없다. 다시 실행하지 말고 verify로 표가 비어 있는지 먼저 본다."
   fi

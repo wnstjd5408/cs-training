@@ -909,6 +909,7 @@ Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 |---|---|
 | `이 파일의 변경은 모두 취소됐고 이력에도 없다` | 취소를 DB에서 확인한 결과다. 아직 적용되지 않은 파일이므로 PR로 고치고, 새 이미지를 올려 다시 실행한다 |
 | `변경이 일부나 전부 확정됐을 수 있다` | **다시 실행하지 않는다.** 아래 "확정됐을 수 있다고 나올 때"를 따른다 |
+| `아무것도 보내지 않았다` | DB에 접속하지 못했다. 함께 나온 원인을 고치고 다시 실행한다 |
 | `다른 실행이 먼저 적용했다` | 두 작업이 겹쳤다. `status`로 이력을 확인한다 |
 | `쓸 수 없는 것이 있다` | 아무것도 적용되지 않았다. [db/README.md](../db/README.md)의 "쓸 수 없는 것"을 보고 PR로 고친다 |
 | `적용한 뒤 내용이 바뀌었다` | 아무것도 적용되지 않았다. 파일을 되돌리고 바꿀 내용은 새 마이그레이션으로 만든다. 이력 표를 손으로 고치지 않는다(예외는 아래 절차의 4번뿐이다) |
@@ -919,9 +920,12 @@ Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 
 파일이 중간에 트랜잭션을 끝냈거나, `COMMIT` 무렵 연결이 끊긴 경우다. 원인을 확인할 때까지 `migrate`를 실행하지 않고 새 이미지도 올리지 않는다.
 
-1. **도는 작업이 없는지 본다.** ECS 콘솔에서 이 작업의 태스크가 모두 멈췄는지 확인한다.
+1. **도는 작업이 없는지 본다.** ECS 콘솔에서 이 작업의 태스크가 모두 멈췄는지 확인한다. 태스크가 멈춰도 DB 세션은 잠시 남아 뒤늦게 확정할 수 있으므로 세션도 본다. `0`이 나올 때까지 기다린 뒤 2번으로 간다. `$cluster`와 `$secrets`는 준비 1단계에서 정한 값이다.
+   ```powershell
+   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $secrets."owner-$e" --database "cs_$e" --sql "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'cs-db-job' AND datname = current_database()" --query "records[0][0].longValue"
+   ```
 2. **이력을 본다.** `Invoke-DbJob status`에서 그 파일이 "적용함"에 있는지 적어 둔다. 이력만으로 결론을 내리지 않는다. 이력이 없어도 일부가 남았을 수 있다.
-3. **파일이 만든 것이 DB에 있는지 모두 대조한다(읽기 전용).** 파일의 문장을 처음부터 보며 표·열·함수·권한·데이터를 하나씩 조회한다. `$cluster`와 `$secrets`는 준비 1단계에서 정한 값이다.
+3. **파일이 만든 것이 DB에 있는지 모두 대조한다(읽기 전용).** 파일의 문장을 처음부터 보며 표·열·함수·권한·데이터를 하나씩 조회한다.
    ```powershell
    aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $secrets."owner-$e" --database "cs_$e" --sql "SELECT to_regclass('public.<표>') IS NOT NULL" --query "records[0][0].booleanValue"
    ```

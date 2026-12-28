@@ -81,7 +81,8 @@
 - **쓸 수 없는 것:** 아래가 있으면 시작하기 전에 멈춘다. 해석이 애매한 글은 뜻을 추측하지 않고 거부하므로, 문제없는 SQL이 걸리면 다르게 쓴다.
   - 문장 첫머리의 `BEGIN`·`COMMIT`·`END`·`ROLLBACK`·`ABORT`·`SAVEPOINT`·`RELEASE`·`START`·`PREPARE`·`COPY`. 함수 본문은 `BEGIN ATOMIC` 대신 달러 인용(`$$`)으로 쓴다.
   - psql 메타 명령(`\`)과 변수(`:이름`). 배열 범위는 `[a : b]`처럼 띄어 쓴다.
-  - UTF-8 BOM, CR 줄바꿈, 중첩 주석, 줄을 넘겨 이은 문자열, `$`가 든 이름, `standard_conforming_strings`나 `client_encoding`이라는 글자.
+  - UTF-8 BOM, CR 줄바꿈, 중첩 주석, 줄을 넘겨 이은 문자열, `$`가 든 이름, `standard_conforming_strings`나 `client_encoding`이라는 글자, `SET NAMES`.
+- **검사의 한계:** 이름을 이어 붙여 설정을 바꾸는 SQL(`set_config('standard_conforming' || '_strings', …)`)까지는 막지 않는다. 검사가 놓친 중간 `COMMIT`은 취소할 수 없다. 작업은 실패로 끝나고 "확정됐을 수 있다"고 알린다. 조회 결과 한 줄이 `COMMIT` 같은 명령 이름과 똑같을 때도 같은 안내가 나온다.
 - **트랜잭션 안에서 실행할 수 없는 문장:** `CREATE DATABASE`나 `CREATE INDEX CONCURRENTLY`처럼 트랜잭션 안에서 실행할 수 없는 문장은 실행 중 오류(SQLSTATE 25001)로 멈추고 취소된다. 꼭 필요하면 `cluster/`에 두고 `apply.ps1`로 적용한다.
 
 **로그:** 오류는 SQLSTATE와 줄 번호만 나온다. 원문에는 접속 주소나 행 내용이 섞일 수 있어 버린다. SQLSTATE의 뜻은 PostgreSQL 문서의 "PostgreSQL Error Codes"에서 찾는다.
