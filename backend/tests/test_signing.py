@@ -142,6 +142,7 @@ def test_blank_or_short_key_stops_startup_without_showing_it(monkeypatch, env, v
         monkeypatch.delenv(name, raising=False)
     for name in REQUIRED_WHEN_DEPLOYED:
         monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("AUTH_PROVIDER", "supabase")
     monkeypatch.setenv("APP_ENV", env)
     monkeypatch.setenv("SESSION_SIGNING_KEY", value)
 

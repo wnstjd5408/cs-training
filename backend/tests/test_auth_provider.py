@@ -39,7 +39,9 @@ def test_interface_has_the_six_auth_operations_and_nothing_about_profiles_or_cou
 
 
 def test_supabase_provider_exposes_only_the_interface():
-    assert public_names(SupabaseAuthProvider) == OPERATIONS
+    # 값이 없는 속성 선언은 vars에 나오지 않아 따로 더한다.
+    assert public_names(SupabaseAuthProvider) == OPERATIONS | {"revokes_by_refresh_token"}
+    assert SupabaseAuthProvider.revokes_by_refresh_token is False
 
 
 @pytest.mark.parametrize("implementation", [SupabaseAuthProvider, FakeAuth, FakeSupabase])
@@ -170,6 +172,19 @@ def test_logout_revokes_with_both_tokens_of_the_browser_session(fake):
     assert response.status_code == 204
     assert fake.revoke_args == [tokens]
     assert tokens.access_token and tokens.refresh_token
+
+
+def test_logout_never_refreshes_first_when_the_provider_revokes_by_refresh_token(fake):
+    """구현 클래스가 아니라 공급자의 속성으로 정한다. Cognito를 감싸거나 대신하는 구현도 같은 경로를 탄다."""
+    header, tokens = session_of(login(fresh_client(fake)))
+    fake.revokes_by_refresh_token = True
+    fake.expire_access(tokens.access_token)
+
+    response = fresh_client(fake).post("/api/auth/logout", headers={**origin(), **header})
+
+    assert response.status_code == 204
+    assert fake.revoke_args == [tokens]
+    assert "refresh" not in fake.auth_calls
 
 
 def test_logout_with_an_expired_access_token_revokes_the_refreshed_session(fake):

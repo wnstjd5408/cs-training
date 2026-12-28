@@ -25,6 +25,7 @@ def deployed(monkeypatch):
         monkeypatch.setenv(name, "1" if name.startswith("AI_") else SECRET)
     monkeypatch.setenv("ALLOWED_ORIGINS", "https://app.example.com")
     monkeypatch.setenv("IMAGE_STORAGE", "supabase")
+    monkeypatch.setenv("AUTH_PROVIDER", "supabase")
     monkeypatch.setenv("AI_AUTH_MODE", "task_role")
 
 
