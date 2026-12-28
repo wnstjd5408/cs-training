@@ -1,8 +1,8 @@
 """앱의 DB 메서드 전부를 실제 PostgREST와 Postgres에 붙여 시험한다 (MEG-364 AC-2~AC-5).
 
 일회용 postgres:17에 db/migrations/를 적용하고 PostgREST를 같은 네트워크 네임스페이스에 띄운다(ECS 태스크와 같은 모양).
-컨테이너는 이 파일이 만들고 지운다. Docker가 없으면 건너뛴다. 원격 주소나 자격증명은 받지 않는다.
-CI는 "Product backend SQL (Aurora)" 작업에서만 돌린다.
+컨테이너는 이 파일이 만들고 지운다. 원격 주소나 자격증명은 받지 않는다.
+POSTGREST_CLIENT_TEST=1일 때만 돌고, 켰는데 Docker가 없으면 실패한다. CI는 "Product backend SQL (Aurora)" 작업에서만 돌린다.
 
 맨 끝의 시험이 "모든 메서드를 실제로 불렀는지" 확인하므로 파일 전체를 돌린다. 일부만 고르면(-k) 그 시험이 실패한다.
 """
@@ -13,7 +13,7 @@ import hashlib
 import hmac
 import inspect
 import json
-import shutil
+import os
 import subprocess
 import threading
 import time
@@ -71,16 +71,8 @@ def docker(*args, timeout=180, check=True):
                           timeout=timeout, check=check)
 
 
-def docker_ready():
-    if shutil.which("docker") is None:
-        return False
-    try:
-        return docker("info", timeout=90, check=False).returncode == 0
-    except subprocess.TimeoutExpired:
-        return False
-
-
-pytestmark = pytest.mark.skipif(not docker_ready(), reason="Docker가 없어 PostgREST와 Postgres를 띄울 수 없다")
+# 켰는데 Docker가 없으면 건너뛰지 않고 stack fixture에서 실패한다.
+pytestmark = pytest.mark.skipif(os.environ.get("POSTGREST_CLIENT_TEST") != "1", reason="PostgREST client test not selected")
 
 
 def token(role=API_ROLE, secret=JWT_SECRET, **claims):

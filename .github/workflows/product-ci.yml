@@ -165,6 +165,7 @@ jobs:
         working-directory: backend
     env:
       SQL_TEST_SCHEMA: aurora
+      POSTGREST_CLIENT_TEST: "1"
       AI_LEDGER_TEST_CONTAINER: product-ci-postgres
       GLOSSARY_SQL_TEST_CONTAINER: product-ci-postgres
       NOTION_IMPORT_TEST_CONTAINER: product-ci-postgres

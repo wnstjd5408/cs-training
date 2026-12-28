@@ -125,12 +125,12 @@ uv run --no-sync pytest tests --ignore=tests/integration --ignore=tests/test_acc
 uv run --no-sync python scripts/check_test_report.py unit-results.xml
 ```
 
-SQL은 workflow에 고정된 PostgreSQL 이미지로 `--network none` 컨테이너를 만들고 `pg_isready`로 준비 완료를 기다린다. 공개 포트를 열지 않으며 컨테이너 내부 연결만 허용한다. `AI_LEDGER_TEST_CONTAINER`, `GLOSSARY_SQL_TEST_CONTAINER`, `NOTION_IMPORT_TEST_CONTAINER`를 그 컨테이너 이름으로 설정한 뒤 아래 명령을 실행한다. 실행 종료 시 성공·실패와 관계없이 **직접 만든 해당 컨테이너만** 제거한다. 로컬의 기존 DB나 원격 Supabase를 사용하지 않는다. PostgREST 시험만 예외로, 컨테이너 두 개를 스스로 만들고 지우며 호스트의 `127.0.0.1`에 빈 포트 하나를 연다.
+SQL은 workflow에 고정된 PostgreSQL 이미지로 `--network none` 컨테이너를 만들고 `pg_isready`로 준비 완료를 기다린다. 공개 포트를 열지 않으며 컨테이너 내부 연결만 허용한다. `AI_LEDGER_TEST_CONTAINER`, `GLOSSARY_SQL_TEST_CONTAINER`, `NOTION_IMPORT_TEST_CONTAINER`를 그 컨테이너 이름으로 설정한 뒤 아래 명령을 실행한다. 실행 종료 시 성공·실패와 관계없이 **직접 만든 해당 컨테이너만** 제거한다. 로컬의 기존 DB나 원격 Supabase를 사용하지 않는다. PostgREST 시험만 예외로, `POSTGREST_CLIENT_TEST=1`이면 컨테이너 두 개를 스스로 만들고 지우며 호스트의 `127.0.0.1`에 빈 포트 하나를 연다.
 
 ```bash
 uv run --no-sync pytest tests/integration --ignore=tests/integration/test_postgrest_client.py --junitxml=sql-results.xml -q
 uv run --no-sync python scripts/check_test_report.py sql-results.xml
-SQL_TEST_SCHEMA=aurora uv run --no-sync pytest tests/integration --ignore=tests/integration/test_aurora_schema_sql.py --ignore=tests/integration/test_aurora_roles_sql.py --junitxml=sql-aurora-results.xml -q
+SQL_TEST_SCHEMA=aurora POSTGREST_CLIENT_TEST=1 uv run --no-sync pytest tests/integration --ignore=tests/integration/test_aurora_schema_sql.py --ignore=tests/integration/test_aurora_roles_sql.py --junitxml=sql-aurora-results.xml -q
 uv run --no-sync python scripts/check_test_report.py sql-aurora-results.xml
 ```
 
