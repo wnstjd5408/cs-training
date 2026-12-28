@@ -1095,7 +1095,7 @@ Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 - **배포와 Terraform의 경계:** 서비스가 쓰는 태스크 정의 버전과 태스크 수는 배포 워크플로(6번 이슈)만 바꾼다. Terraform은 둘의 차이를 무시한다. Terraform으로 환경변수를 바꾸면 새 태스크 정의 버전만 생기고, 다음 배포 때 반영된다.
 - **역할 경계:** 실행 역할은 자기 환경의 이미지·로그·앱 시크릿만 다룬다. 태스크 역할은 Bedrock 생성 모델(글로벌 추론 프로필), 서울 Titan, Data API, 자기 환경의 NRAG reader 시크릿만 쓴다. 이미지 버킷 권한은 `app-images/`가, Cognito 사용자 풀 권한은 `app-auth/`가 따로 붙인다. 배포 역할은 자기 환경의 ECR 저장소에 올리고, 자기 환경의 서비스만 바꾸고, 자기 환경의 두 역할만 넘길 수 있다. 태스크 정의 등록은 자기 환경 패밀리(`<owner>-cs-app-<env>`)에만 할 수 있고, 서비스에는 그 패밀리 버전만 올릴 수 있다. 조회·목록은 리소스를 지정할 수 없어 모든 패밀리에 열려 있다.
 - **실행 역할 신뢰:** AWS 문서 예시대로 조건 없이 `ecs-tasks.amazonaws.com`만 받는다. 태스크 역할은 이 계정 ECS 리소스(`aws:SourceAccount`·`aws:SourceArn`)로 좁힌다.
-- **app_settings:** 허용한 이름 16개만 받는다(`variables.tf`). `MAINTENANCE_MODE`(전환용 점검 모드, MEG-356)는 선택 값이고 비우거나 `0`, `1`만 된다. 바꾼 값은 다음 배포부터 반영된다. **`AUTH_PROVIDER`는 필수다**(MEG-360). 켜진 환경에 없거나 비어 있으면 plan이 멈춘다. 이미 적용한 stg에는 아래 "`AUTH_PROVIDER`를 stg에 넣을 때"를 먼저 한다. `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`는 선택 값이고 `cognito`일 때만 앱이 읽는다. `AUTH_PROVIDER`는 `supabase`와 `cognito`를 받는다. `cognito`는 그 환경의 PostgREST(`postgrest_image_tags`)를 켜고 `COGNITO_*` 세 개를 넣었을 때만 되고, 풀과 클라이언트가 그 환경 것이 아니면 plan이 멈춘다(MEG-367). stg와 prd의 `SUPABASE_URL`이 같아도 멈춘다. 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 9개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 `supabase`와 `s3`를 받는다. `s3`는 이미지 버킷과 권한(`app-images/`)을 적용한 환경에서만 쓴다. 적용했는지는 plan이 확인하지 않는다. 저장소와 버킷 이름 두 개는 함께 바꿔야 한다. `s3`인데 버킷 이름이 `<owner>-cs-learning-{note,glossary}-images-<env>`가 아니거나, `supabase`인데 버킷 이름이 S3 이름(어느 환경 것이든)이면 plan이 멈춘다. 바꾸는 절차는 "stg에서 S3를 단독으로 켜 보기" 절에 있다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
+- **app_settings:** 허용한 이름 16개만 받는다(`variables.tf`). `MAINTENANCE_MODE`(전환용 점검 모드, MEG-356)는 선택 값이고 비우거나 `0`, `1`만 된다. 바꾼 값은 다음 배포부터 반영되고, MEG-356이 들어간 앱만 이 값을 읽는다. **`AUTH_PROVIDER`는 필수다**(MEG-360). 켜진 환경에 없거나 비어 있으면 plan이 멈춘다. 이미 적용한 stg에는 아래 "`AUTH_PROVIDER`를 stg에 넣을 때"를 먼저 한다. `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`는 선택 값이고 `cognito`일 때만 앱이 읽는다. `AUTH_PROVIDER`는 `supabase`와 `cognito`를 받는다. `cognito`는 그 환경의 PostgREST(`postgrest_image_tags`)를 켜고 `COGNITO_*` 세 개를 넣었을 때만 되고, 풀과 클라이언트가 그 환경 것이 아니면 plan이 멈춘다(MEG-367). **prd는 S3, Cognito, PostgREST를 모두 켜거나 모두 끈 상태만 받는다.** 운영에 AWS와 Supabase를 섞지 않기 위해서다. stg는 하나씩 켤 수 있다. stg와 prd의 `SUPABASE_URL`이 같은 호스트여도 멈춘다. 두 주소를 서로 바꿔 넣은 것은 막지 못하므로 사람이 확인한다. 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 9개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 `supabase`와 `s3`를 받는다. `s3`는 이미지 버킷과 권한(`app-images/`)을 적용한 환경에서만 쓴다. 적용했는지는 plan이 확인하지 않는다. 저장소와 버킷 이름 두 개는 함께 바꿔야 한다. `s3`인데 버킷 이름이 `<owner>-cs-learning-{note,glossary}-images-<env>`가 아니거나, `supabase`인데 버킷 이름이 S3 이름(어느 환경 것이든)이면 plan이 멈춘다. 바꾸는 절차는 "stg에서 S3를 단독으로 켜 보기" 절에 있다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
 - **ARN 참조:** VPC(`Name` 태그), 클러스터, NRAG reader 시크릿, GitHub OIDC 공급자를 이름으로 찾는다. `nrag-aurora/`와 `github-oidc/`를 적용한 뒤에만 plan이 된다.
 - **시간 과금:** ALB, 실행 중인 Fargate 태스크, 공인 IPv4 주소(ALB·태스크), 호스팅 영역, 시크릿이 과금된다. stg 태스크는 쓰지 않을 때 0개로 둘 수 있다. ALB와 호스팅 영역은 0개여도 과금되므로 수업이 끝나면 "정리(삭제) 방법"대로 지운다.
 - **시험:** `tests/boundaries.tftest.hcl`이 모의 공급자로 위 경계를 확인한다. AWS를 부르지 않는다.
@@ -1233,6 +1233,7 @@ Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 
 - **만들기만 하면 prd 태스크는 0개다.** 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 바꾸고 `main`에 push가 있어야 첫 태스크가 뜬다. PR 병합으로는 리소스가 생기지 않는다. Infra CD는 `infra/` 바로 아래의 `.tf`만 다루고 아래 폴더들은 실행하지 않는다.
 - **루트 주소는 바뀌지 않는다.** prd의 DNS 레코드는 만들지 않는다. 전환 이슈(9번)까지 루트 주소는 지금처럼 Vercel을 가리킨다.
+- **첫 배포에 필요한 `main` push는 Vercel 운영도 새 코드로 바꾼다.** 리소스를 만드는 것만으로는 바뀌지 않는다. Vercel의 `main` 자동 배포를 언제 멈출지는 MEG-369에서 사람이 정한다. 그 전에는 `APP_DEPLOY_PRD_ENABLED`를 켜지 않는다.
 - **태스크가 뜨면 prd는 비밀번호 없이 열린다(D-083).** DNS를 바꾸기 전이라도 ALB 주소와 서비스 주소를 아는 사람은 Host를 지정해 들어올 수 있다. 배포를 켜는 시점은 따로 정한다.
 - **prd를 더한 뒤에는 `terraform.tfvars`에 prd가 없는 작업 폴더에서 apply하지 않는다.** `environments`에 prd가 빠진 폴더의 plan은 prd를 지우려 한다. destroy가 보이면 멈춘다.
 
@@ -1244,7 +1245,7 @@ Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 | 2 | `app/`: `environments = ["stg", "prd"]`와 `app_settings.prd`를 넣는다. 이때 `AUTH_PROVIDER`는 `supabase`로 두고 `postgrest_image_tags`에 prd를 넣지 않는다. 풀과 이미지가 아직 없어서다. `IMAGE_STORAGE`도 `supabase`로 시작한다 | `16 to add, 0 to change, 0 to destroy` |
 | 3 | `app-images/`: `environments`에 prd를 더한다 | `15 to add, 0 to change, 0 to destroy` |
 | 4 | `app-auth/`: 같다. 만든 뒤 바꿀 수 없는 설정 표를 먼저 본다 | `6 to add, 0 to change, 0 to destroy` |
-| 5 | `app-postgrest/`: 같다 | `3 to add, 0 to change, 0 to destroy` |
+| 5 | `app-postgrest/`: 같다. 적용한 뒤 PostgREST 이미지를 prd 저장소에 올린다. "PostgREST 컨테이너" 켜는 순서 2단계의 명령에서 끝의 `.stg`를 `.prd`로 바꾼다. 이미지가 없으면 8번 plan이 멈춘다 | `3 to add, 0 to change, 0 to destroy` |
 | 6 | `db-job/`: 같다. `image_tag` 하나를 두 환경이 함께 쓰므로 바꾸지 않는다. 같은 태그의 이미지를 prd 저장소에도 올린다 | `6 to add, 0 to change, 0 to destroy` |
 | 7 | 시크릿 값을 넣는다(아래 표) | 없음 |
 | 8 | `app/`: prd의 S3, Cognito, PostgREST를 켠다. **데이터를 옮기고 대조한 뒤, 첫 배포 전에 한다** | `1 to add, 1 to change, 1 to destroy`(prd 태스크 정의 교체, prd 서비스 유예 시간 60 → 180) |
@@ -1257,11 +1258,13 @@ Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 | `<owner>-cs-app-prd` | `PGRST_JWT_SECRET`, `DB_REST_JWT`("PostgREST 컨테이너" 3단계, `add_db_jwt.py prd`) | 8번 전 |
 | `<owner>-cs-db-{owner,authenticator,backup}-prd` | `username`, `password`("일회성 DB 작업" 준비 2단계, `$e = "prd"`) | `db-job`을 prd에서 쓰기 전 |
 
-8번에서 `app_settings.prd`에 넣는 값은 `terraform.tfvars.example`의 prd 예시를 따른다. 서비스가 0개일 때 켜면 배포 스크립트의 "도는 태스크가 있으면 PostgREST를 더하지 않는다"는 검사에 걸리지 않는다(코드로 확인, 실제 환경 미검증). 첫 배포 뒤에 prd 스위치를 바꾸는 방법은 아직 정하지 않았다.
+8번에서 `app_settings.prd`에 넣는 값은 `terraform.tfvars.example`의 prd 예시를 따른다. 셋 가운데 일부만 켜면 plan이 멈춘다. **셋 다 끈 상태는 plan이 막지 못한다.** 그래서 첫 배포 전에 [AWS 앱 배포](../docs/app-deploy.md) "prd를 켤 때" 5번으로 태스크 정의를 확인한다. 서비스가 0개일 때 켜면 배포 스크립트의 "도는 태스크가 있으면 PostgREST를 더하지 않는다"는 검사에 걸리지 않는다(코드로 확인, 실제 환경 미검증). 첫 배포 뒤에 prd 스위치를 바꾸는 방법은 아직 정하지 않았다.
 
 전환 전에 prd를 확인하는 방법은 [AWS 앱 배포](../docs/app-deploy.md)의 "전환 전에 prd 확인하기"에 있다.
 
-**더한 prd만 되돌릴 때** (첫 배포와 데이터 이전 전): 만든 순서의 반대로 한다. 데이터가 들어간 뒤에는 이 절차를 쓰지 않는다. 모든 폴더에서 plan에 stg가 없는지 본 뒤 적용한다.
+**더한 prd만 되돌릴 때** (첫 배포와 데이터 이전 전): 만든 순서의 반대로 한다. 데이터가 들어간 뒤에는 이 절차를 쓰지 않는다. 모든 폴더에서 plan에 stg가 없는지 본 뒤 적용한다. PowerShell 7.3 이상에서 실행한다. 더 낮은 버전은 `-target` 안의 따옴표를 빼고 넘길 수 있다.
+
+8번까지 했다면 먼저 `app/`에서 prd의 S3, Cognito, PostgREST를 모두 끄고 버킷 이름도 Supabase 것으로 되돌려 적용한다. 그대로 두면 4번에서 이미 지운 이미지와 사용자 풀을 조회하다 plan이 실패할 수 있다.
 
 1. `db-job/`, `app-postgrest/`: prd ECR 저장소의 이미지를 콘솔에서 모두 지우고, `environments`에서 prd를 빼 적용한다(각각 `6 to destroy`, `3 to destroy`).
 2. `app-auth/`: `prevent_destroy` 때문에 그대로는 plan이 멈춘다. `main.tf`를 로컬에서만 고친다(커밋하지 않는다).
@@ -1924,7 +1927,7 @@ git grep -n "DB_REST_URL" <배포된 커밋 SHA> -- backend/app/config.py
    ```
    마지막 줄이 `Destroy complete! Resources: 3 destroyed.`여야 한다(stg만일 때).
 
-   그다음 앱 기반을 지운다. PostgREST나 Cognito를 켠 환경이 있었다면 먼저 `app/terraform.tfvars`에서 `postgrest_image_tags`를 지우고 `AUTH_PROVIDER`를 `supabase`로 바꾼다. 그대로 두면 이미 지운 이미지와 사용자 풀을 조회하다 plan이 실패한다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
+   그다음 앱 기반을 지운다. PostgREST나 Cognito를 켠 환경이 있었다면 먼저 `app/terraform.tfvars`에서 `postgrest_image_tags`를 지우고 `AUTH_PROVIDER`를 `supabase`로 바꾼다. prd는 `IMAGE_STORAGE`와 버킷 이름 두 개도 Supabase 것으로 함께 바꿔야 plan이 된다. 그대로 두면 이미 지운 이미지와 사용자 풀을 조회하다 plan이 실패한다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
    ```powershell
    cd app
    aws ecs update-service --region ap-northeast-2 --cluster "$o-cs-app" --service "$o-cs-app-stg" --desired-count 0 --query service.desiredCount

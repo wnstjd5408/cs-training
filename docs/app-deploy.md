@@ -75,6 +75,7 @@
    - 직전 배포가 실패해 옛 태스크가 아직 돌고 있으면, 그 옛 버전으로 간다.
    - 아니면 지금 버전보다 낮은 버전 가운데, 모든 이미지(있으면 PostgREST 포함)가 커밋 SHA 태그이고 그중 하나라도 지금과 다른 가장 최근 버전으로 간다. 같은 커밋을 다시 배포해 생긴 버전은 건너뛴다.
    - PostgREST를 켜거나 끈 경계를 넘는 버전은 고르지 않는다. 앱이 보는 DB가 바뀌기 때문이다. DB까지 바꿔 되돌리려면 stg를 0개로 멈춘 뒤 번호를 넣는다. 태스크가 남아 있으면 거절된다. prd는 0개로 만들 수 없어 방법을 아직 정하지 않았다. 첫 항목(배포 실패)은 예외로, 멈추지 않아도 옛 태스크의 버전으로 간다.
+   - **점검 중에는 `revision`을 꼭 넣는다.** 비우면 `MAINTENANCE_MODE`가 없는 버전을 골라 점검이 풀리고 앱이 다시 DB에 쓸 수 있다(MEG-356).
    - 실패 이력은 태스크 정의만으로 알 수 없다. 확실하지 않으면 로그나 ECS 콘솔에서 번호를 확인해 넣는다.
 4. 서비스가 그 버전으로 안정되고 smoke가 통과하면 끝이다. 로그 끝의 `ROLLED_BACK ... revision N`을 확인한다.
 
@@ -102,10 +103,18 @@
    App ops는 `APP_DEPLOY_PRD_ENABLED`가 켜지기 전에는 prd를 받지 않는다. 없는 Environment를 가리키는 실행이 규칙 없는 Environment를 만들지 않게 하려는 것이다.
 2. 앱 기반에 prd를 더한다(infra/README "prd를 더할 때"). 이때 prd 배포 역할이 생긴다.
 3. stg 표와 같은 이름으로 값을 넣는다. `SITE_BYPASS_TOKEN`은 넣지 않는다. 값은 `prd` 키에서 가져온다. `ALB_DNS_NAME`은 stg와 같다(ALB 공유).
-4. 첫 배포 전에 prd의 S3, Cognito, PostgREST를 켠다(infra/README "prd를 더할 때" 8번). 태스크가 뜬 뒤에는 PostgREST를 켜는 배포가 멈춘다.
-5. 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 만든다. 이때부터 `main` push가 Release tree check를 통과하면 운영에 배포된다. **첫 배포가 끝나면 prd는 비밀번호 없이 열린다(D-083).** DNS를 바꾸기 전이라도 ALB 주소와 서비스 주소를 아는 사람은 들어올 수 있다.
+4. 첫 배포 전에 prd의 S3, Cognito, PostgREST를 함께 켠다(infra/README "prd를 더할 때" 8번). 태스크가 뜬 뒤에는 PostgREST를 켜는 배포가 멈춘다.
+5. **최신 태스크 정의에 셋이 모두 켜졌는지 확인한다.** 배포는 이 버전에서 이미지만 바꾼다. 모두 끈 상태는 Terraform도 배포 스크립트도 막지 않는다. 그대로 배포하면 AWS prd가 운영 Supabase에 쓰고, 문서에 있는 방법으로는 PostgREST를 켤 수 없다.
+   ```powershell
+   $td = aws ecs describe-task-definition --region ap-northeast-2 --task-definition <owner>-cs-app-prd --query "taskDefinition.containerDefinitions" --output json | ConvertFrom-Json
+   $td.name
+   ($td | Where-Object name -eq "backend").environment | Where-Object name -in "IMAGE_STORAGE", "AUTH_PROVIDER", "DB_REST_URL"
+   ```
+   이름 3개(`backend`, `frontend`, `postgrest`)와 `IMAGE_STORAGE` `s3`, `AUTH_PROVIDER` `cognito`, `DB_REST_URL` `http://127.0.0.1:3000`이 모두 나와야 한다. 하나라도 다르면 6번으로 가지 않는다.
+6. **Vercel의 `main` 자동 배포를 어떻게 할지 먼저 정한다.** 첫 배포를 일으키는 `main` push는 Vercel 운영도 새 코드로 바꾼다(`vercel.json`은 `staging` 자동 배포만 끈다). 언제 멈출지는 MEG-369에서 사람이 정한다. 그 전에는 아래 변수를 켜지 않는다.
+7. 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 만든다. 이때부터 `main` push가 Release tree check를 통과하면 운영에 배포된다. **첫 배포가 끝나면 prd는 비밀번호 없이 열린다(D-083).** DNS를 바꾸기 전이라도 ALB 주소와 서비스 주소를 아는 사람은 들어올 수 있다.
 
-1~4번을 해도 태스크는 0개이고 루트 주소는 Vercel을 가리킨다.
+1~5번을 해도 태스크는 0개이고, 루트 주소와 Vercel 운영의 코드는 바뀌지 않는다.
 
 운영 배포는 STG 묶음 E2E에서 수락한 것과 같은 트리를 `main`에서 다시 빌드한다(D-084). Release tree check가 트리가 같은지 확인하고, 다르면 배포하지 않는다. 제품 테스트는 같은 트리로 `staging`에서 이미 돌았다.
 

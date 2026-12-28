@@ -36,7 +36,8 @@ app_settings = {
 
   # prd를 더할 때(infra/README.md "앱 기반"의 "prd를 더할 때"). 처음에는 supabase로 만들고,
   # 이미지 버킷·사용자 풀·PostgREST 이미지가 생긴 뒤 첫 배포 전에 주석의 값으로 바꾼다.
-  # stg의 Supabase 주소, S3 버킷, 사용자 풀을 넣으면 plan이 멈춘다.
+  # S3, Cognito, PostgREST는 한꺼번에 켠다. 일부만 켜면 plan이 멈춘다.
+  # stg의 Supabase 주소, S3 버킷, 사용자 풀을 넣으면 plan이 멈춘다. stg와 prd의 Supabase 주소를 서로 바꿔 넣은 것은 막지 못하니 직접 확인한다.
   # prd = {
   #   SUPABASE_URL           = "<prd Supabase URL>"
   #   NOTE_IMAGE_BUCKET      = "<prd 노트 이미지 버킷>" # s3면 infra/app-images의 bucket_names 출력 값

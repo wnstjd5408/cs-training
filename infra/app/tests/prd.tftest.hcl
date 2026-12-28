@@ -309,6 +309,94 @@ run "both_environments_fully_on_aws" {
   }
 }
 
+# --- prd turns S3, Cognito and PostgREST on together or not at all (no mix of AWS and Supabase in production). ---
+
+# The first apply creates prd this way: the buckets, the pool and the PostgREST image do not exist yet.
+run "prd_accepts_all_three_off" {
+  command = plan
+
+  variables {
+    postgrest_image_tags = {}
+    app_settings = {
+      stg = var.app_settings.stg
+      prd = merge(var.app_settings.prd, {
+        IMAGE_STORAGE         = "supabase"
+        NOTE_IMAGE_BUCKET     = "prd-notes"
+        GLOSSARY_IMAGE_BUCKET = "prd-glossary"
+        AUTH_PROVIDER         = "supabase"
+      })
+    }
+  }
+
+  assert {
+    condition     = [for c in jsondecode(aws_ecs_task_definition.app["prd"].container_definitions) : c.name] == ["backend", "frontend"] && length(data.aws_cognito_user_pool.app) == 0
+    error_message = "prd can be created before S3, Cognito and PostgREST are ready."
+  }
+}
+
+# All three on is accepted in "prd_uses_only_prd_resources". The next four are the mixes that no other rule rejects.
+run "reject_prd_postgrest_and_cognito_without_s3" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = var.app_settings.stg
+      prd = merge(var.app_settings.prd, {
+        IMAGE_STORAGE         = "supabase"
+        NOTE_IMAGE_BUCKET     = "prd-notes"
+        GLOSSARY_IMAGE_BUCKET = "prd-glossary"
+      })
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_prd_postgrest_and_s3_without_cognito" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = var.app_settings.stg
+      prd = merge(var.app_settings.prd, { AUTH_PROVIDER = "supabase" })
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_prd_s3_alone" {
+  command = plan
+
+  variables {
+    postgrest_image_tags = {}
+    app_settings = {
+      stg = var.app_settings.stg
+      prd = merge(var.app_settings.prd, { AUTH_PROVIDER = "supabase" })
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_prd_postgrest_alone" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = var.app_settings.stg
+      prd = merge(var.app_settings.prd, {
+        IMAGE_STORAGE         = "supabase"
+        NOTE_IMAGE_BUCKET     = "prd-notes"
+        GLOSSARY_IMAGE_BUCKET = "prd-glossary"
+        AUTH_PROVIDER         = "supabase"
+      })
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
 # --- Combinations that stay blocked. Each run changes one thing in the valid configuration above. ---
 
 run "reject_prd_with_stg_note_bucket" {
@@ -354,17 +442,19 @@ run "reject_stg_with_prd_bucket" {
   expect_failures = [var.app_settings]
 }
 
-# Going back to supabase with the other environment's S3 bucket name.
+# All three off, but with the other environment's S3 bucket name.
 run "reject_supabase_with_other_environment_s3_bucket" {
   command = plan
 
   variables {
+    postgrest_image_tags = {}
     app_settings = {
       stg = var.app_settings.stg
       prd = merge(var.app_settings.prd, {
         IMAGE_STORAGE         = "supabase"
         NOTE_IMAGE_BUCKET     = "test-owner-cs-learning-note-images-stg"
         GLOSSARY_IMAGE_BUCKET = "prd-glossary"
+        AUTH_PROVIDER         = "supabase"
       })
     }
   }
@@ -385,6 +475,45 @@ run "reject_same_supabase_project" {
   expect_failures = [var.app_settings]
 }
 
+run "reject_same_supabase_project_with_port" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = var.app_settings.stg
+      prd = merge(var.app_settings.prd, { SUPABASE_URL = "https://stg.example.supabase.co:443" })
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_same_supabase_project_with_slashes" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = var.app_settings.stg
+      prd = merge(var.app_settings.prd, { SUPABASE_URL = "https://stg.example.supabase.co//" })
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
+run "reject_same_supabase_project_with_http" {
+  command = plan
+
+  variables {
+    app_settings = {
+      stg = var.app_settings.stg
+      prd = merge(var.app_settings.prd, { SUPABASE_URL = "http://stg.example.supabase.co" })
+    }
+  }
+
+  expect_failures = [var.app_settings]
+}
+
 # The database is still Supabase in prd: every Cognito login would be a 401.
 run "reject_cognito_in_prd_without_aurora" {
   command = plan
@@ -396,12 +525,20 @@ run "reject_cognito_in_prd_without_aurora" {
   expect_failures = [var.app_settings]
 }
 
-# Aurora in stg does not allow Cognito in prd.
-run "reject_cognito_in_prd_with_aurora_in_stg" {
+# Aurora in prd does not allow Cognito in stg.
+run "reject_cognito_in_stg_with_aurora_in_prd" {
   command = plan
 
   variables {
-    postgrest_image_tags = { stg = "0123456789abcdef0123456789abcdef01234567" }
+    app_settings = {
+      prd = var.app_settings.prd
+      stg = merge(var.app_settings.stg, {
+        AUTH_PROVIDER        = "cognito"
+        COGNITO_REGION       = "ap-northeast-2"
+        COGNITO_USER_POOL_ID = "ap-northeast-2_mockstg"
+        COGNITO_CLIENT_ID    = "mockstgclient"
+      })
+    }
   }
 
   expect_failures = [var.app_settings]

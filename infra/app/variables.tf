@@ -248,10 +248,23 @@ variable "app_settings" {
     error_message = "AUTH_PROVIDER가 cognito면 COGNITO_REGION(home_region과 같은 값), COGNITO_USER_POOL_ID(<리전>_로 시작), COGNITO_CLIENT_ID를 공백 없이 넣는다."
   }
 
-  # stg와 prd가 같은 Supabase 프로젝트를 쓰지 못하게 한다(MEG-367). 대소문자와 끝의 /는 무시하고 비교한다.
+  # 운영에는 AWS와 Supabase를 섞지 않는다(MEG-302 분할안 v4). prd는 S3, Cognito, PostgREST를 모두 켜거나 모두 끈다.
+  # 모두 끈 상태는 리소스를 처음 만들 때 필요해서 받는다. 그 상태로 첫 배포를 하지 않는지는 사람이 확인한다
+  # (docs/app-deploy.md "prd를 켤 때"). stg는 하나씩 켜 보는 시험이 있어 제외한다.
+  validation {
+    condition = !contains(var.environments, "prd") || length(distinct([
+      trimspace(lookup(lookup(var.app_settings, "prd", {}), "IMAGE_STORAGE", "")) == "s3",
+      lookup(lookup(var.app_settings, "prd", {}), "AUTH_PROVIDER", "") == "cognito",
+      contains(keys(var.postgrest_image_tags), "prd"),
+    ])) == 1
+    error_message = "prd는 IMAGE_STORAGE = \"s3\", AUTH_PROVIDER = \"cognito\", postgrest_image_tags의 prd를 모두 켜거나 모두 끈다. 운영에 AWS와 Supabase를 섞지 않는다."
+  }
+
+  # stg와 prd가 같은 Supabase 프로젝트를 쓰지 못하게 한다(MEG-367). 호스트만 소문자로 비교한다.
+  # 두 주소를 서로 바꿔 넣은 것은 알 수 없다. 자기 환경의 프로젝트인지는 사람이 확인한다.
   validation {
     condition = length(distinct([
-      for env, settings in var.app_settings : trimsuffix(lower(trimspace(lookup(settings, "SUPABASE_URL", env))), "/")
+      for env, settings in var.app_settings : try(regex("^(?:[a-z]+://)?([^/:?#]+)", lower(trimspace(settings["SUPABASE_URL"])))[0], env)
     ])) == length(var.app_settings)
     error_message = "stg와 prd의 SUPABASE_URL이 같다. 환경마다 자기 Supabase 프로젝트를 쓴다."
   }
