@@ -898,7 +898,7 @@ Invoke-DbJob migrate   # "적용할 파일이 없다."
 Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 ```
 
-처음 `migrate`가 끝나면 7일 지난 대화를 지우는 예약을 만든다. 마지막 문장의 결과에 `agent-purge-expired-<env>` 한 행이 있어야 한다. 없으면 대화가 지워지지 않고 계속 쌓인다. 새 창이면 준비 1단계에서 `$o`부터 `$common`까지 정하는 줄을 먼저 다시 실행한다(`apply.ps1` 두 줄은 빼고).
+처음 `migrate`가 끝나면 7일 지난 대화를 지우는 예약을 만든다. 마지막 문장의 결과에 `agent-purge-expired-<env>` 한 행이 있고 `database`가 `cs_<env>`, `active`가 참이어야 한다. 아니면 대화가 지워지지 않고 계속 쌓인다. 새 창이면 준비 1단계에서 `$o`부터 `$common`까지 정하는 줄을 먼저 다시 실행한다(`apply.ps1` 두 줄은 빼고).
 
 ```powershell
 ./infra/nrag-db/apply.ps1 -File ../../db/migrations/cluster/02_purge_schedule.sql @common
