@@ -7,7 +7,7 @@ import type { Nodes, PhrasingContent, Root, RootContent } from 'mdast'
 import type { NoteReadResponse } from '../api/types.ts'
 import { TermLink } from '../components/TermLink.tsx'
 import type { Tone } from './codeHighlight.ts'
-import { CODE_LANGUAGE_LABELS, codeLanguage } from './codeLanguage.ts'
+import { codeLanguage, codeLanguageLabel } from './codeLanguage.ts'
 import type { CodeLanguage } from './codeLanguage.ts'
 import { MermaidBlock } from './MermaidBlock.tsx'
 import styles from './NoteBody.module.css'
@@ -208,20 +208,20 @@ function codeBlockOf(node: Extract<Nodes, { type: 'code' }>, context: Context): 
   if (node.lang?.trim().toLowerCase() === 'mermaid') return <MermaidBlock source={node.value} fallback={code} />
   // 지원 언어 표시가 있는 울타리 블록만 구문 강조한다(MEG-315). 언어 없음·목록 밖 언어·들여쓴 블록은 지금처럼 한 가지 색이다.
   const language = codeLanguage(node.lang)
-  if (language && node.value !== '') return <HighlightedCode language={language} value={node.value} pieces={pieces} context={context} />
+  if (language && node.value !== '') return <HighlightedCode language={language} label={codeLanguageLabel(node.lang, language)} value={node.value} pieces={pieces} context={context} />
   return code
 }
 
 // 구문 강조한 코드 블록. 강조 모듈을 불러오기 전에는 한 가지 색으로 그리고, 불러온 뒤 같은 글자에 색만 입힌다.
 // pieces가 null이면(목록·인용 안에서 들여쓴 울타리 등) 원문 위치를 계산하지 못한 블록이라, 색만 입히고 위치는 지금처럼 모른다고 표시한다.
-function HighlightedCode({ language, value, pieces, context }: { language: CodeLanguage; value: string; pieces: Piece[] | null; context: Context }) {
+function HighlightedCode({ language, label, value, pieces, context }: { language: CodeLanguage; label: string; value: string; pieces: Piece[] | null; context: Context }) {
   const ranges = useCodeTokens(language, value)
   // 울타리 블록은 내용 전체가 원문과 1:1인 조각 하나라, 블록 안 위치에 조각 시작을 더하면 원문 위치다.
   const base = pieces?.[0]?.srcStart ?? 0
   const tones = useMemo(() => ranges?.map((range) => ({ start: base + range.start, end: base + range.end, tone: range.tone })), [ranges, base])
   const content = pieces === null && ranges ? unmappedTones(value, ranges) : segments(value, pieces, context, tones)
   return (
-    <div className={styles.codeBlock} data-code-label={CODE_LANGUAGE_LABELS[language]}>
+    <div className={styles.codeBlock} data-code-label={label}>
       <pre data-code-language={language}><code>{content}</code></pre>
     </div>
   )

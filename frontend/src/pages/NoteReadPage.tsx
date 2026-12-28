@@ -383,6 +383,7 @@ function NoteRead({ noteId }: { noteId: string }) {
     }
   }, [agentFullscreen])
   // 사전 용어가 있는 노트는 넓은 화면(1200px 이상, CSS)에서 용어 패널 자리를 늘 비워 둔다(MEG-372).
+  // 접힌 다이어그램 원문처럼 화면에 없는 용어도 여기에 들어 있어, 실제로 비울지는 CSS가 그려진 용어 링크를 보고 정한다.
   const hasTerms = (note?.glossary_spans.length ?? 0) > 0
   const pageClass = cx(styles.page, panelReserved && styles.panelOpen, agentShown === 'floating' && styles.floatingOpen, hasTerms && styles.reserved)
   // 빈 자리의 안내. 그 자리에 다른 패널이나 떠 있는 창이 열리면 숨긴다.
@@ -407,12 +408,14 @@ function NoteRead({ noteId }: { noteId: string }) {
           {showingSource && agentSourceState ? <AgentSourceDocument state={agentSourceState} ref_={agentSource.ref} onOpenTerm={openWikiTerm} /> : null}
           {/* 노트 접근 변경(F6-15, MEG-260): 노트를 더 볼 수 없으면 본문을 숨기고 안내만 둔다. */}
           {agentLost ? <AgentAccessLostDocument /> : null}
+          {/* 본문보다 앞에 둔다. 뒤에 두면 마지막 문단을 세 번 눌러 고를 때 선택 끝이 안내로 넘어가 AI 버튼이 나오지 않는다. */}
+          {showTermHint ? <p className={styles.termHint}>{MESSAGES.termHint}</p> : null}
           <article ref={articleRef} className={styles.article} tabIndex={-1} hidden={showingSource || agentLost}>
             <h1 className={styles.title}>{current.data.title}</h1>
             <p className={styles.meta}>{[...current.data.subjects.map((item) => item.name), ...(current.data.studied_on ? [current.data.studied_on] : [])].join(' · ')}</p>
             <NoteBody body={current.data.body_markdown} spans={current.data.glossary_spans} images={current.data.images}
               brokenImages={brokenImages} onTerm={showTerm} onImageError={onImageError}
-              panelId={wide ? panelId : undefined} expandedTermId={wide ? (term ? openTerm?.termId ?? null : null) : undefined} />
+              panelId={wide ? panelId : undefined} expandedTermId={wide ? openTerm?.termId ?? null : undefined} />
             {pick
               ? <SelectionAction top={pick.top} left={pick.left}
                   onPointerDown={(event) => { pressing.current = true; event.preventDefault() }}
@@ -421,7 +424,6 @@ function NoteRead({ noteId }: { noteId: string }) {
                   onClick={askAi}>{agentClosed ? 'AI 설명' : AGENT_MESSAGES.title}</SelectionAction>
               : null}
           </article>
-          {showTermHint ? <p className={styles.termHint}>{MESSAGES.termHint}</p> : null}
         </>}
     </main>
     {/* 노출 중단 플래그를 켠 빌드에서는 패널을 그리지 않는다(닫힌 dialog의 제목 'AI에게 질문'도 문서에 남기지 않는다). */}

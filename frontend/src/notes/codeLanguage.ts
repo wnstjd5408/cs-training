@@ -5,8 +5,7 @@
 export const CODE_LANGUAGE_IDS = ['bash', 'python', 'javascript', 'typescript', 'java', 'c', 'sql', 'json', 'yaml', 'http', 'dockerfile', 'html'] as const
 export type CodeLanguage = (typeof CODE_LANGUAGE_IDS)[number]
 
-// 코드 블록 위에 보이는 언어 이름표(MEG-372). 지원 언어만 보인다.
-export const CODE_LANGUAGE_LABELS: Readonly<Record<CodeLanguage, string>> = {
+const LABELS: Readonly<Record<CodeLanguage, string>> = {
   bash: 'Bash', python: 'Python', javascript: 'JavaScript', typescript: 'TypeScript', java: 'Java', c: 'C',
   sql: 'SQL', json: 'JSON', yaml: 'YAML', http: 'HTTP', dockerfile: 'Dockerfile', html: 'HTML',
 }
@@ -31,4 +30,10 @@ export function codeLanguage(lang: string | null | undefined): CodeLanguage | nu
   const name = lang.trim().toLowerCase()
   if (IDS.has(name)) return name as CodeLanguage
   return Object.hasOwn(ALIASES, name) ? ALIASES[name] : null
+}
+
+// 코드 블록 위에 보이는 언어 이름표(MEG-372). 강조 문법만 HTML과 함께 쓰는 언어는 원래 이름으로 보인다.
+export function codeLanguageLabel(lang: string | null | undefined, language: CodeLanguage): string {
+  const name = lang?.trim().toLowerCase()
+  return name === 'xml' || name === 'svg' ? name.toUpperCase() : LABELS[language]
 }

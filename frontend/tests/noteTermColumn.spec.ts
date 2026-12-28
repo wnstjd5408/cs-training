@@ -140,3 +140,40 @@ test('AC-5 언어 이름표를 지나 선택해도 원문 위치가 맞고, 이�
   expect(result.text).toContain('const a = ExampleTerm')
   expect(result.text).not.toContain('JavaScript')
 })
+
+test('AC-1 안내가 보일 때 마지막 문단을 세 번 눌러 골라도 AI 설명 버튼이 나온다', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/notes/12')
+  await expect(hint(page)).toBeVisible()
+  await page.getByText('끝 줄입니다.', { exact: true }).click({ clickCount: 3 })
+  await expect(page.getByRole('button', { name: 'AI 설명', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.getSelection()!.toString())).not.toContain(HINT)
+})
+
+test('AC-1 로그인 안내 패널이 열려도 본문은 그대로이고 안내 문구를 숨긴다', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/notes/12')
+  await expect(hint(page)).toBeVisible()
+  const before = await columnOf(page)
+  await terms(page).first().click()
+  await panel(page).getByRole('button', { name: '즐겨찾기', exact: true }).click()
+  await expect(panel(page)).toBeHidden()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(hint(page)).toHaveCount(0)
+  expect(await columnOf(page)).toEqual(before)
+})
+
+test('PC 패널의 "사전"은 테두리 없는 글자이고 헤더의 로그인 테두리는 연한 선이다', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/notes/12')
+  const line = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement('i'))
+    probe.style.color = 'var(--line-strong)'
+    const color = getComputedStyle(probe).color
+    probe.remove()
+    return color
+  })
+  await expect(page.getByRole('link', { name: '로그인' })).toHaveCSS('border-top-color', line)
+  await terms(page).first().click()
+  await expect(panel(page).getByText('사전', { exact: true })).toHaveCSS('border-top-width', '0px')
+})

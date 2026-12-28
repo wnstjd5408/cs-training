@@ -198,3 +198,35 @@ test('좁은 화면(1024px)에서는 최대가 줄고, 창을 줄이면 지금 �
   await expect(handle(page)).toHaveAttribute('aria-valuemax', String(max))
   await shot(page, testInfo, 'F6-21e 1024 최대')
 })
+
+const termHint = (page: Page) => page.getByText('밑줄 친 용어를 누르면 여기에 설명이 나와요.', { exact: true })
+
+test('MEG-372 AI 패널·떠 있는 창·전체 화면에서는 용어 안내를 숨기고, 닫으면 다시 보인다', async ({ page }) => {
+  await login(page, { width: 1280, height: 1000 })
+  await expect(termHint(page)).toBeVisible()
+  const panel = await openPanel(page)
+  await expect(termHint(page)).toHaveCount(0)
+  await panel.getByRole('button', { name: '창으로 보기' }).click()
+  await expect(termHint(page)).toHaveCount(0)
+  await panel.getByRole('button', { name: '전체 화면' }).click()
+  await expect(termHint(page)).toHaveCount(0)
+  await panel.getByRole('button', { name: '패널로 보기' }).click()
+  await panel.getByRole('button', { name: '닫기' }).click()
+  await expect(panel).toBeHidden()
+  await expect(termHint(page)).toBeVisible()
+})
+
+test('MEG-372 출처 문서는 노트 본문과 같은 폭·자리에 보인다(1440px)', async ({ page }) => {
+  await login(page, { width: 1440, height: 900 })
+  const panel = await openPanel(page)
+  await mock(page, 'answered', 20)
+  await panel.getByRole('button', { name: '자세히 설명' }).click()
+  const note = (await page.locator('article').first().boundingBox())!
+  await panel.getByRole('button', { name: '출처 1 보기: 예시 노트 · 요청이 서버까지 가는 길' }).first().click({ timeout: 10_000 })
+  const source = page.getByRole('article', { name: '출처 1' })
+  await expect(source).toBeVisible()
+  const rect = (await source.boundingBox())!
+  expect(Math.round(note.width)).toBe(640)
+  expect(Math.round(rect.width)).toBe(640)
+  expect(Math.abs(rect.x - note.x)).toBeLessThanOrEqual(8) // 스크롤 막대가 생기면 절반만큼 옮겨진다
+})
