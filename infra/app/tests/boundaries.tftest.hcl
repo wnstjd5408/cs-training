@@ -858,43 +858,7 @@ run "reject_supabase_with_s3_note_bucket" {
   expect_failures = [var.app_settings]
 }
 
-# prd has no image buckets yet. The names follow the rule, so only the environment is wrong.
-# No run here checks the <env> part of the bucket name rule: while prd rejects s3, a rule pinned to "stg" passes too.
-# When prd is allowed, add a run where prd uses s3 with the stg bucket names and expect it to fail.
-run "reject_s3_image_storage_in_prd" {
-  command = plan
-
-  variables {
-    environments = ["stg", "prd"]
-    app_settings = {
-      stg = {
-        SUPABASE_URL           = "https://stg.example.supabase.co"
-        NOTE_IMAGE_BUCKET      = "stg-notes"
-        GLOSSARY_IMAGE_BUCKET  = "stg-glossary"
-        IMAGE_STORAGE          = "supabase"
-        AI_DAILY_BUDGET_USD    = "1"
-        AI_MONTHLY_BUDGET_USD  = "10"
-        AI_INPUT_USD_PER_MTOK  = "1"
-        AI_OUTPUT_USD_PER_MTOK = "2"
-        AUTH_PROVIDER          = "supabase"
-      }
-      prd = {
-        SUPABASE_URL           = "https://prd.example.supabase.co"
-        NOTE_IMAGE_BUCKET      = "test-owner-cs-learning-note-images-prd"
-        GLOSSARY_IMAGE_BUCKET  = "test-owner-cs-learning-glossary-images-prd"
-        IMAGE_STORAGE          = "s3"
-        AI_DAILY_BUDGET_USD    = "1"
-        AI_MONTHLY_BUDGET_USD  = "10"
-        AI_INPUT_USD_PER_MTOK  = "1"
-        AI_OUTPUT_USD_PER_MTOK = "2"
-        AUTH_PROVIDER          = "supabase"
-      }
-    }
-  }
-
-  expect_failures = [var.app_settings]
-}
-
+# prd with s3, and the <env> part of the bucket name rule, are checked in prd.tftest.hcl (MEG-367).
 run "reject_unknown_image_storage" {
   command = plan
 
@@ -999,8 +963,8 @@ run "auth_settings_reach_the_backend" {
   }
 }
 
-# The DB is still Supabase, so no profile would match the Cognito user IDs. Every required value is set, so only AUTH_PROVIDER is wrong.
-run "reject_cognito_auth_provider_until_cutover" {
+# The DB is still Supabase (postgrest_image_tags is empty), so no profile would match the Cognito user IDs. Everything else is valid.
+run "reject_cognito_without_aurora" {
   command = plan
 
   variables {
@@ -1016,8 +980,8 @@ run "reject_cognito_auth_provider_until_cutover" {
         AI_OUTPUT_USD_PER_MTOK = "2"
         AUTH_PROVIDER          = "cognito"
         COGNITO_REGION         = "ap-northeast-2"
-        COGNITO_USER_POOL_ID   = "mock-pool-id"
-        COGNITO_CLIENT_ID      = "mock-client-id"
+        COGNITO_USER_POOL_ID   = "ap-northeast-2_mockstg"
+        COGNITO_CLIENT_ID      = "mockstgclient"
       }
     }
   }
