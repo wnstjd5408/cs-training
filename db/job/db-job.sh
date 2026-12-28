@@ -324,7 +324,7 @@ migrate() {
 # 하나라도 받지 못하면 멈춘다. GetObject 한 번으로 받으므로 목록 권한이 필요 없다. 없는 파일도 권한 오류(403)로 온다.
 # AWS CLI에는 DB 비밀번호를 넘기지 않는다.
 fetch() {
-  local name
+  local name sha
   [ -n "${DUMP_BUCKET:-}" ] || return 0
   for name in "$@"; do
     case "$name" in
@@ -337,7 +337,9 @@ fetch() {
       --cli-connect-timeout 10 --cli-read-timeout 60 "$tmp/fetched" >/dev/null 2>&1 ||
       die "$name 을 버킷에서 받지 못했다. DB에는 접속하지 않았다. 파일을 올렸는지(1일이 지나면 지워진다), 읽기 권한이 있는지 본다."
     mv -f -- "$tmp/fetched" "$WORK/$name"
-    say "받음: $name"
+    # 사람이 올릴 때 본 값과 비교한다. 버킷에 남은 옛 파일은 이것으로만 알 수 있다. 서로 맞는 옛 파일끼리는 대조도 일치한다.
+    sha=$(hash_of "$WORK/$name")
+    say "받음: $name (sha256 ${sha:0:12})"
   done
 }
 

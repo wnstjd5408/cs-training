@@ -614,6 +614,10 @@ class MoveTest(base.JobCase):
                 self.assertEqual(code, 0, output)
                 # 필요한 파일만 한 번씩, 읽기로만 받는다.
                 self.assertEqual(self.requests(), [f"GET stg/{name}" for name in files])
+                # 올린 파일과 같은 것인지 사람이 비교할 값을 낸다.
+                bodies = [(name, objects[f"stg/{name}"]) for name in files]
+                self.assertEqual(re.findall(r"(?m)^받음: (\S+) \(sha256 ([0-9a-f]{12})\)$", output), [
+                    (name, hashlib.sha256(body if isinstance(body, bytes) else body.encode()).hexdigest()[:12]) for name, body in bodies])
             self.assertIn("대조 일치", output)
             self.assertEqual(len(rows("cs_stg")["notes"]), len(self.source_rows["notes"]))
 
