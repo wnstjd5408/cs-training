@@ -23,6 +23,7 @@ def jwt(role):
 STG = {
     "APP_ENV": "stg", "DB_REST_URL": "http://127.0.0.1:3000", "DB_REST_JWT": jwt("cs_api_stg"), "NRAG_DATABASE": "nrag_stg",
     "ALLOWED_ORIGINS": "https://stg.example.com", "NOTE_IMAGE_BUCKET": "example-images-stg",
+    "IMAGE_STORAGE": "s3",
 }
 
 
@@ -208,7 +209,123 @@ def test_load_stops_after_repeated_server_errors_or_a_lost_connection():
     assert report.sent <= 3 and "ConnectError" in report.stopped and "secret-host" not in report.stopped
 
 
+class AskApp:
+    """질문에 정한 상태로 답한다. 사용자별 질문 수를 센다."""
+
+    def __init__(self, status="completed"):
+        self.status, self.asked = status, Counter()
+
+    async def call(self, user, _method, path, **_kwargs):
+        if path == "/api/ai/conversations":
+            return httpx.Response(201, json={"conversation_id": "c"})
+        if path.endswith("/turns"):
+            self.asked[user] += 1
+            return httpx.Response(200, json={"status": self.status})
+        return httpx.Response(200, json={})
+
+
+@pytest.mark.parametrize("mix", ["notes=1,ask=1", "notes=5,talk=5,ask=3", "ask=1"])
+def test_questions_are_spread_evenly_over_the_users(mix):
+    plan = tool.plan_load(900, tool.parse_mix(mix))
+    planned = Counter(user for name, user in zip(plan, tool.assign_users(plan), strict=True) if name == "ask")
+    assert sum(planned.values()) == plan.count("ask")
+    assert max(planned.values()) - min(planned.values()) <= 1 and max(planned.values()) <= tool.AGENT_DAILY_TURNS
+    app = AskApp()
+    run_load(app, plan, 0.5, 20)
+    # 느린 기계에서는 시간 상한에 닿아 뒤쪽 질문을 보내지 못할 수 있다. 어디서 끊겨도 고르게 나뉘어 있어야 한다.
+    asked = [app.asked[user] for user in range(len(tool.USERS))]
+    assert max(asked) >= 1 and max(asked) - min(asked) <= 1
+
+
+@pytest.mark.parametrize("status, unfinished", [("completed", 0), ("failed", 3), ("running", 3), (None, 3)])
+def test_a_question_without_a_finished_answer_is_a_failure(status, unfinished):
+    report = run_load(AskApp(status), ["ask"] * 3, 0.1, 1)
+    assert report.unfinished == unfinished
+    assert (report.failed == 0) is (unfinished == 0)
+
+
+def test_unfinished_answers_fail_the_whole_load(monkeypatch, capsys, signals):
+    use_environment(monkeypatch, STG)
+    app = AskApp("failed")
+    notes = app.call
+
+    async def call(user, method, path, **kwargs):
+        if path == "/api/notes":
+            return httpx.Response(200, json={"notes": [{"id": 1, "title": "제목"}]})
+        return await notes(user, method, path, **kwargs)
+
+    async def close():
+        pass
+
+    app.call, app.close = call, close
+    monkeypatch.setattr(tool, "open_database", FakeDatabase)
+    monkeypatch.setattr(tool, "TestApp", lambda *_args: app)
+    assert tool.main(["load", "--run", "--health-port", "0", "--requests", "4", "--seconds", "1", "--mix", "ask=1"]) == 1
+    assert "답을 끝내지 못한 질문 2개" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("storage", ["supabase", "", None])
+@pytest.mark.parametrize("run", [["--run"], []])
+def test_load_needs_s3_images(monkeypatch, capsys, no_requests, storage, run):
+    use_environment(monkeypatch, STG)
+    monkeypatch.setenv("IMAGE_STORAGE", storage) if storage is not None else monkeypatch.delenv("IMAGE_STORAGE")
+    assert tool.main(["load", *run]) == 2
+    assert "IMAGE_STORAGE" in capsys.readouterr().out
+
+
 # --- 판정 ---
+
+
+def contracts_with(monkeypatch, check, raced):
+    """DB 없이 겹침만 정해 계약 시험을 돌린다. raced는 회차 번호를 받아 겹쳤는지 답한다."""
+    calls = []
+
+    def race(_calls):
+        calls.append(None)
+        return Counter(), raced(len(calls))
+
+    monkeypatch.setattr(tool, "race", race)
+    monkeypatch.setattr(tool, "_mismatch", lambda *_args: None)
+    return check(FakeContractDatabase(), 4)
+
+
+class FakeContractDatabase:
+    """항상 맞는 값을 돌려주는 대역. 여기서는 겹침 판정만 본다."""
+
+    def __init__(self):
+        self.client = self.http = self
+        self._settings = tool.DbRestSettings(url="http://127.0.0.1:3000", jwt="x")
+
+    def rows(self, *_args):
+        return []
+
+    def count(self, *_args):
+        return 1
+
+    def request(self, *_args, **_kwargs):
+        pass
+
+    def rpc(self, *_args):
+        return [{"outcome": "claimed", "set_id": 1, "attempt": 1, "ledger_id": 1}]
+
+    def create_agent_conversation(self, _fields):
+        return {"id": "c"}
+
+    def post(self, *_args, **_kwargs):
+        return httpx.Response(400, json={"code": "MEG02"})
+
+
+@pytest.mark.parametrize("check", [tool.check_quiz_claims, tool.check_turn_claims])
+def test_a_step_that_never_overlapped_is_not_hidden_by_the_other_step(monkeypatch, signals, check):
+    # 두 단계가 번갈아 돈다. 앞 단계만 겹치면 합쳐서는 절반이라 예전에는 통과였다.
+    first, second = contracts_with(monkeypatch, check, lambda n: n % 2 == 1 and n < 8)
+    assert (first.verdict, second.verdict) == ("통과", "판정 못 함") and first.name != second.name
+
+
+@pytest.mark.parametrize("check", [tool.check_quiz_claims, tool.check_turn_claims])
+def test_the_steps_that_miss_violations_easily_are_repeated_more(monkeypatch, signals, check):
+    first, second = contracts_with(monkeypatch, check, lambda n: True)
+    assert (first.rounds, second.rounds) == (4, 4 * tool.HARD_STEP_FACTOR) and tool.HARD_STEP_FACTOR > 1
 
 
 def test_requests_that_did_not_overlap_are_not_a_pass():
@@ -235,24 +352,51 @@ def test_race_counts_errors_without_their_text():
 
 
 class FakeDatabase:
-    def __init__(self, after_clean):
-        self.after_clean, self.cleaned = after_clean, 0
+    """DB 대역. at에 적은 단계에서 실제 중지 신호를 보낸다."""
+
+    def __init__(self, after_clean=None, at=None, add_error=None):
+        self.after_clean, self.at, self.add_error, self.cleaned, self.added = after_clean or {}, at, add_error, 0, False
+        self.client = self
+
+    def _step(self, name):
+        if self.at == name:
+            tool.signal.raise_signal(tool.signal.SIGTERM)
 
     def leftovers(self):
+        self._step("leftovers")
         return {}
 
     def add_users(self):
-        pass
+        if self.add_error:
+            raise self.add_error
+        self.added = True
+        self._step("add_users")
 
     def clean(self):
+        self._step("clean")
         self.cleaned += 1
         return self.after_clean
 
+    def list_glossary_terms(self):
+        return [{"id": 1}]
+
+
+@pytest.fixture
+def signals():
+    """도구가 바꾼 신호 처리기와 중지 표시를 되돌린다."""
+    before = {name: tool.signal.getsignal(name) for name in (tool.signal.SIGTERM, tool.signal.SIGINT)}
+    tool.STOPPING.clear()
+    yield
+    tool.STOPPING.clear()
+    for name, handler in before.items():
+        tool.signal.signal(name, handler)
+
 
 @pytest.mark.parametrize("outcome, left, code", [
-    (True, {}, 0), (True, {"profiles": 2}, 1), (False, {}, 1), (tool.ToolError("x"), {}, 1), (tool.Interrupted(), {}, 1),
+    (True, {}, 0), (True, {"profiles": 2}, 1), (False, {}, 1), (tool.ToolError("x"), {}, 1), (tool.Refused("x"), {}, 1),
+    (KeyError("secret-value"), {}, 1), (BaseExceptionGroup("x", [asyncio.CancelledError("secret-value")]), {}, 1),
 ])
-def test_the_run_always_cleans_up_and_reports_what_is_left(monkeypatch, capsys, outcome, left, code):
+def test_the_run_always_cleans_up_and_reports_what_is_left(monkeypatch, capsys, signals, outcome, left, code):
     use_environment(monkeypatch, STG)
     db = FakeDatabase(left)
 
@@ -263,11 +407,91 @@ def test_the_run_always_cleans_up_and_reports_what_is_left(monkeypatch, capsys, 
 
     monkeypatch.setattr(tool, "open_database", lambda: db)
     monkeypatch.setattr(tool, "run_check", work)
-    monkeypatch.setattr(tool.signal, "signal", lambda *_args: None)
     assert tool.main(["check", "--run", "--health-port", "0"]) == code
     out = capsys.readouterr().out
     assert db.cleaned == 1
     assert ("profiles 2행" in out and "clean --run" in out) if left else "남은 시험 데이터: 없음" in out
+    assert ("결과: 통과" if code == 0 else "결과: 실패") in out and "secret-value" not in out
+
+
+def test_a_run_that_could_not_add_its_users_deletes_nothing(monkeypatch, capsys, signals):
+    use_environment(monkeypatch, STG)
+    db = FakeDatabase(add_error=tool.ToolError("DB 요청 실패: POST profiles 409"))
+    monkeypatch.setattr(tool, "open_database", lambda: db)
+    assert tool.main(["check", "--run", "--health-port", "0"]) == 1
+    out = capsys.readouterr().out
+    assert db.cleaned == 0
+    assert "409" in out and "지우지 않았다" in out and "결과: 실패" in out
+
+
+# --- 중지 신호 ---
+
+
+class LoadApp:
+    """앱 대역. 세 번째 요청에서 실제 중지 신호를 보낸다. where가 callback이면 asyncio 콜백 안에서 온다."""
+
+    def __init__(self, where):
+        self.where, self.calls = where, 0
+
+    async def call(self, _user, _method, _path, **_kwargs):
+        self.calls += 1
+        if self.calls == 3:
+            def send():
+                tool.signal.raise_signal(tool.signal.SIGTERM)
+
+            asyncio.get_running_loop().call_soon(send) if self.where == "callback" else send()
+        return httpx.Response(200, json={"notes": [{"id": 1, "title": "제목"}]})
+
+    async def close(self):
+        pass
+
+
+@pytest.mark.parametrize("where", ["callback", "task"])
+def test_a_stop_signal_during_load_ends_it_and_cleans_up(monkeypatch, capsys, signals, where):
+    use_environment(monkeypatch, STG)
+    db, app = FakeDatabase(), LoadApp(where)
+    monkeypatch.setattr(tool, "open_database", lambda: db)
+    monkeypatch.setattr(tool, "TestApp", lambda *_args: app)
+    started = time.monotonic()
+    code = tool.main(["load", "--run", "--health-port", "0", "--requests", "40", "--seconds", "4", "--mix", "notes=1"])
+    out = capsys.readouterr().out
+    assert code == 1 and db.cleaned == 1
+    assert app.calls < 10 and time.monotonic() - started < 3
+    assert "멈추라는 신호" in out and "결과: 실패" in out
+
+
+def test_a_stop_signal_is_noticed_while_waiting_for_the_next_request(monkeypatch, signals):
+    # 요청 사이 간격이 길어도 SIGKILL(120초) 전에 멈춘다.
+    async def scenario():
+        asyncio.get_running_loop().call_later(0.2, tool.STOPPING.set)
+        return await tool.Load(SlowApp(), [(1, "제목")], [1]).run(["notes"] * 2, 6, 1)
+
+    started = time.monotonic()
+    report = asyncio.run(scenario())
+    assert time.monotonic() - started < 2 and report.sent == 1 and "신호" in report.stopped
+
+
+@pytest.mark.parametrize("command, at, code, cleaned, text", [
+    ("clean", "leftovers", 0, 1, "남은 시험 데이터: 없음"),
+    ("clean", "clean", 0, 1, "남은 시험 데이터: 없음"),
+    ("check", "leftovers", 2, 0, "실행하지 않음"),
+    ("check", "add_users", 1, 1, "결과: 실패"),
+    # 시험이 끝난 뒤의 신호는 결과를 바꾸지 않는다. 정리도 끝까지 한다.
+    ("check", "clean", 0, 1, "결과: 통과"),
+])
+def test_a_stop_signal_at_any_step_still_ends_with_a_result(monkeypatch, capsys, signals, command, at, code, cleaned, text):
+    use_environment(monkeypatch, STG)
+    db = FakeDatabase(at=at)
+
+    async def work(*_args):
+        return not tool.STOPPING.is_set()
+
+    monkeypatch.setattr(tool, "open_database", lambda: db)
+    monkeypatch.setattr(tool, "run_check", work)
+    assert tool.main([command, "--run", *(["--health-port", "0"] if command == "check" else [])]) == code
+    out = capsys.readouterr().out
+    assert db.cleaned == cleaned and text in out
+    assert "신호" in out or code == 0
 
 
 def test_the_health_check_answers_only_its_own_path():

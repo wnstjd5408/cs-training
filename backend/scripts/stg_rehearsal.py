@@ -86,7 +86,7 @@ TRACES = (
 DELETES = (
     ("ai_usage_ledger", {"idempotency_key": _LEDGER_KEYS}),
     ("ai_usage_ledger", {"user_id": _ALL_USERS}),
-    ("profiles", {"user_id": _ALL_USERS}),
+    ("profiles", {"user_id": _ALL_USERS, "display_name": f"eq.{DISPLAY_NAME}"}),
     ("rate_limit_counters", {"key": _COUNTER_KEYS}),
 )
 
@@ -94,6 +94,7 @@ DELETES = (
 
 RACERS = 8  # 한 번에 겨루는 요청 수. PostgREST 연결 풀(10)보다 작아야 모두 DB 안에서 만난다.
 DEFAULT_ROUNDS, MAX_ROUNDS = 30, 100
+HARD_STEP_FACTOR = 3  # 위반이 드물게 드러나는 두 단계(퀴즈 다시 만들기, 같은 키의 대화 턴)는 이 배수만큼 더 되풀이한다
 MAX_REQUESTS, MAX_CONCURRENCY, MAX_SECONDS = 20_000, 20, 3600
 MAX_SERVER_ERRORS = 20  # 5xx가 이만큼 쌓이면 부하를 멈춘다
 MIN_RACED_SHARE = 0.5  # 여덟 요청이 모두 겹친 회차가 이보다 적으면 판정하지 않는다
@@ -120,12 +121,29 @@ class ToolError(Exception):
     """실행하다 실패했다(종료 코드 1). 문구에는 값을 넣지 않는다."""
 
 
-class Interrupted(BaseException):
-    """ECS가 태스크를 멈추려고 보낸 신호. 정리를 하고 끝낸다."""
-
-
-# 신호를 받으면 켠다. 시험 스레드가 다음 회차를 시작하지 않아, 강제 종료(120초) 전에 정리할 시간이 남는다.
+# ECS가 태스크를 멈추려고 신호를 보내면 켠다. 회차와 부하는 이 표시를 보고 새 요청을 시작하지 않는다. 그래서 강제 종료(120초)
+# 전에 정리할 시간이 남는다. 신호 처리기에서 예외를 던지지 않는 이유는 asyncio가 콜백 안의 예외를 삼켜 부하가 계속 돌기 때문이다.
 STOPPING = threading.Event()
+STOP_POLL_SECONDS = 0.2
+
+
+def _on_signal(*_args) -> None:
+    STOPPING.set()
+
+
+async def _wait_until(moment: float) -> None:
+    """time.monotonic()이 moment가 될 때까지 기다린다. 중지 신호가 오면 바로 돌아온다."""
+    while not STOPPING.is_set() and (left := moment - time.monotonic()) > 0:
+        await asyncio.sleep(min(left, STOP_POLL_SECONDS))
+
+
+def _describe_error(error: BaseException) -> str:
+    """오류 글에는 값이 섞일 수 있어 종류와 위치만 적는다."""
+    while isinstance(error, BaseExceptionGroup):
+        error = error.exceptions[0]
+    frames = traceback.extract_tb(error.__traceback__)
+    where = f" ({os.path.basename(frames[-1].filename)}:{frames[-1].lineno})" if frames else ""
+    return f"예상하지 못한 오류 {type(error).__name__}{where}"
 
 
 def _rounds(count: int):
@@ -286,7 +304,8 @@ class Database:
 
     def clean(self) -> dict[str, int]:
         """시험 데이터를 지우고 남은 것을 돌려준다. 끝나 가던 요청이 뒤늦게 쓴 행이 있을 수 있어 몇 번 더 본다."""
-        foreign = self.count("profiles", {"user_id": _ALL_USERS, "display_name": f"neq.{DISPLAY_NAME}"})
+        # neq는 이름이 NULL인 행을 놓친다. isdistinct는 NULL도 다른 이름으로 본다.
+        foreign = self.count("profiles", {"user_id": _ALL_USERS, "display_name": f"isdistinct.{DISPLAY_NAME}"})
         if foreign:
             # 이 도구가 만들지 않은 행이면 지우지 않는다.
             raise ToolError("시험용 ID를 다른 이름의 사용자가 쓰고 있다. 지우지 않았다")
@@ -312,6 +331,8 @@ class Database:
 
 @dataclass
 class Contract:
+    """계약의 한 단계. 겹침이 부족한 단계가 다른 단계에 가려지지 않게 단계마다 하나씩 만들어 따로 판정한다."""
+
     name: str
     rounds: int = 0
     raced: int = 0  # 요청이 모두 겹친 회차
@@ -363,7 +384,7 @@ def _mismatch(what: str, got, expected) -> str | None:
     return f"{what}: {shown}"
 
 
-def check_reservations(db: Database, rounds: int) -> Contract:
+def check_reservations(db: Database, rounds: int) -> list[Contract]:
     """동시에 예약해도 합계가 한도를 넘지 않는다. 한도는 시험 사용자 한 명의 몫으로 건다."""
     result, user = Contract("AI 비용 예약"), USERS[0]
     store = SupabaseLedgerStore(db.client)
@@ -387,15 +408,15 @@ def check_reservations(db: Database, rounds: int) -> Contract:
             store.settle(row["id"], "released")
         expected = Counter(reserved=RESERVE_SLOTS, limit_reached=RACERS - RESERVE_SLOTS)
         result.add(_mismatch("응답", outcomes, expected) or _mismatch("원장 행", len(rows), RESERVE_SLOTS), raced)
-    return result
+    return [result]
 
 
-def check_quiz_claims(db: Database, rounds: int) -> Contract:
-    """같은 날 세트를 하나만 만든다. 처음 만들 때와, 실패한 세트를 다시 만들 때를 모두 본다."""
-    result, user = Contract("퀴즈 세트 선점"), USERS[1]
+def check_quiz_claims(db: Database, rounds: int) -> list[Contract]:
+    """같은 날 세트를 하나만 만든다. 처음 만들 때와, 실패한 세트를 다시 만들 때를 따로 본다."""
+    steps, user = {1: Contract("퀴즈 세트 처음 만들기"), 2: Contract("퀴즈 세트 다시 만들기")}, USERS[1]
     store = SupabaseLedgerStore(db.client)
     expected = Counter(claimed=1, generating=RACERS - 1)
-    for number in _rounds(rounds):
+    for number in _rounds(rounds * HARD_STEP_FACTOR):
         day = date(2000, 1, 1) + timedelta(days=number)  # 실제 세트와 겹치지 않는 옛 날짜
         own = {"user_id": f"eq.{user}", "quiz_date": f"eq.{day}"}
 
@@ -403,16 +424,21 @@ def check_quiz_claims(db: Database, rounds: int) -> Contract:
             return store.claim_quiz_set(user_id=user, quiz_date=str(day), source_date=str(day - timedelta(days=1)),
                                         reserved_usd=STEP_USD, budget=BUDGET).outcome
 
-        for attempt in (1, 2):
+        for attempt, step in steps.items():
+            if attempt == 1 and number >= rounds:
+                # 남은 회차는 다시 만들기만 본다. 겨루지 않고 한 번에 만들어 실패로 바꾼다.
+                claim()
+                db.request("PATCH", "quiz_sets", own, json={"status": "failed", "lease_expires_at": None})
+                continue
             outcomes, raced = race([claim] * RACERS)
-            sets = db.rows("quiz_sets", {**own, "select": "id,attempt"})
+            sets =db.rows("quiz_sets", {**own, "select": "id,attempt"})
             ledger = sum(db.count("ai_usage_ledger", {"idempotency_key": f"eq.{user}:quiz:{row['id']}:{n}:1"})
                          for row in sets for n in range(1, attempt + 1))
-            result.add(_mismatch("응답", outcomes, expected)
-                       or _mismatch("세트의 시도 번호", [row["attempt"] for row in sets], [attempt])
-                       or _mismatch("원장 행", ledger, attempt), raced)
+            step.add(_mismatch("응답", outcomes, expected)
+                     or _mismatch("세트의 시도 번호", [row["attempt"] for row in sets], [attempt])
+                     or _mismatch("원장 행", ledger, attempt), raced)
             db.request("PATCH", "quiz_sets", own, json={"status": "failed", "lease_expires_at": None})
-    return result
+    return list(steps.values())
 
 
 def _claim_payload(user: str, conversation: str, key: str) -> dict:
@@ -421,11 +447,13 @@ def _claim_payload(user: str, conversation: str, key: str) -> dict:
             "p_reply": None, "p_retry_of_turn_id": None}
 
 
-def check_turn_claims(db: Database, rounds: int) -> Contract:
-    """같은 대화에 동시에 보내면 하나만 진행한다. 없는 대화는 MEG02가 본문의 code로 온다."""
-    result, user = Contract("대화 턴 선점"), USERS[2]
-    for _ in _rounds(rounds):
-        for same_key, loser in ((False, "in_progress"), (True, "existing")):
+def check_turn_claims(db: Database, rounds: int) -> list[Contract]:
+    """같은 대화에 동시에 보내면 하나만 진행한다. 없는 대화는 MEG02가 본문의 code로 온다(첫 단계에 함께 적는다)."""
+    different, same, user = Contract("대화 턴 선점(서로 다른 키)"), Contract("대화 턴 선점(같은 키)"), USERS[2]
+    for number in _rounds(rounds * HARD_STEP_FACTOR):
+        for step, same_key, loser in ((different, False, "in_progress"), (same, True, "existing")):
+            if not same_key and number >= rounds:
+                continue
             conversation = db.client.create_agent_conversation({"user_id": user, "origin": "none", "topic_label": ""})["id"]
             keys = [str(uuid.uuid4())] * RACERS if same_key else [str(uuid.uuid4()) for _ in range(RACERS)]
             outcomes, raced = race([
@@ -433,18 +461,18 @@ def check_turn_claims(db: Database, rounds: int) -> Contract:
                 for key in keys
             ])
             turns = db.count("ai_turns", {"user_id": f"eq.{user}", "conversation_id": f"eq.{conversation}"})
-            result.add(_mismatch("응답", outcomes, Counter({"claimed": 1, loser: RACERS - 1}))
-                       or _mismatch("턴 행", turns, 1), raced)
+            step.add(_mismatch("응답", outcomes, Counter({"claimed": 1, loser: RACERS - 1}))
+                     or _mismatch("턴 행", turns, 1), raced)
     payload = _claim_payload(user, str(uuid.uuid4()), str(uuid.uuid4()))
     response = db.http.post(f"{db._settings.url}/rpc/agent_claim_turn", json=payload,
                             headers={"Authorization": f"Bearer {db._settings.jwt}"})
     code = response.json().get("code") if response.status_code == 400 else response.status_code
     if problem := _mismatch("없는 대화의 오류 코드", code, "MEG02"):
-        result.broken.append(problem)
-    return result
+        different.broken.append(problem)
+    return [different, same]
 
 
-def check_rate_limit(db: Database, rounds: int) -> Contract:
+def check_rate_limit(db: Database, rounds: int) -> list[Contract]:
     """동시에 보낸 수와 센 수가 같다."""
     result, store, limit = Contract("속도 제한"), SupabaseCounterStore(db.client), 5
     for _ in _rounds(rounds):
@@ -453,10 +481,10 @@ def check_rate_limit(db: Database, rounds: int) -> Contract:
         hits = sum(row["hits"] for row in db.rows("rate_limit_counters", {"key": f"eq.{key}", "select": "hits"}))
         result.add(_mismatch("응답", outcomes, Counter({"허용": limit, "거절": RACERS - limit}))
                    or _mismatch("센 수", hits, RACERS), raced)
-    return result
+    return [result]
 
 
-async def check_turns_over_http(db: Database, app_: "TestApp", rounds: int = 3) -> Contract:
+async def check_turns_over_http(db: Database, app_: "TestApp", rounds: int = 3) -> list[Contract]:
     """FastAPI의 질문 API로 같은 대화에 동시에 보낸다. 하나만 200이고 나머지는 409다."""
     from app.agent_retrieval import FixedRetriever, get_retriever
 
@@ -464,9 +492,12 @@ async def check_turns_over_http(db: Database, app_: "TestApp", rounds: int = 3) 
     # 이긴 요청이 끝나기 전에 나머지가 모두 도착하도록 검색에서 기다린다. 근거가 없으므로 AI 단계까지 가지 않는다.
     app_.app.dependency_overrides[get_retriever] = lambda: FixedRetriever((), on_retrieve=lambda: time.sleep(2))
     try:
-        for number in range(rounds):
+        for number in _rounds(rounds):
             user = 10 + number
-            conversation = (await app_.call(user, "POST", "/api/ai/conversations", json={"origin": "none"})).json()["conversation_id"]
+            created = await app_.call(user, "POST", "/api/ai/conversations", json={"origin": "none"})
+            if created.status_code != 201:
+                raise ToolError(f"대화를 만들지 못했다({created.status_code}). 503이면 MAINTENANCE_MODE와 CS_AGENT_DISABLED를 본다")
+            conversation = created.json()["conversation_id"]
             started = time.perf_counter()
 
             async def ask() -> tuple[int, float, float]:
@@ -482,7 +513,7 @@ async def check_turns_over_http(db: Database, app_: "TestApp", rounds: int = 3) 
                        or _mismatch("턴 행", turns, 1), raced)
     finally:
         app_.app.dependency_overrides.pop(get_retriever, None)
-    return result
+    return [result]
 
 
 # ---------------------------------------------------------------------------
@@ -633,17 +664,35 @@ def plan_load(requests: int, mix: Mapping[str, int]) -> list[str]:
     return plan
 
 
+def assign_users(plan: Sequence[str]) -> list[int]:
+    """동작마다 사용자(USERS의 순번)를 정한다. 질문은 사용자별 하루 상한이 있어 질문끼리 따로 돌려 가며 고르게 나눈다."""
+    asked, users = 0, []
+    for number, name in enumerate(plan):
+        users.append((asked if name == "ask" else number) % len(USERS))
+        asked += name == "ask"
+    return users
+
+
+def most_questions_per_user(plan: Sequence[str]) -> int:
+    return max(Counter(user for name, user in zip(plan, assign_users(plan), strict=True) if name == "ask").values(), default=0)
+
+
 @dataclass
 class LoadReport:
     statuses: Counter = field(default_factory=Counter)
     times: dict[str, list[float]] = field(default_factory=dict)
     sent: int = 0
     peak: int = 0
+    unfinished: int = 0  # 응답은 200인데 답이 끝나지 않은 질문. 앱은 실패한 질문도 200으로 답한다
     stopped: str | None = None
 
     @property
     def server_errors(self) -> int:
-        return sum(count for status, count in self.statuses.items() if status >= 500)
+        return sum(count for status, count in self.statuses.items() if status >= 500) + self.unfinished
+
+    @property
+    def failed(self) -> int:
+        return sum(count for status, count in self.statuses.items() if status >= 400) + self.unfinished
 
 
 class Load:
@@ -661,8 +710,8 @@ class Load:
         self.report.statuses[response.status_code] += 1
         return response
 
-    async def _act(self, name: str, number: int) -> None:
-        user, term = number % len(USERS), self._terms[number % len(self._terms)]
+    async def _act(self, name: str, number: int, user: int) -> None:
+        term = self._terms[number % len(self._terms)]
         note, title = self._notes[number % len(self._notes)]
         if name == "notes":
             await self._send(name, user, "GET", "/api/notes")
@@ -685,21 +734,27 @@ class Load:
                 return
             conversation = created.json()["conversation_id"]
             # 노트 제목으로 물어 앱이 근거를 찾고 모델(가짜)까지 부르게 한다.
-            await self._send("ask(질문)", user, "POST", f"/api/ai/conversations/{conversation}/turns",
-                             json={"question": {"kind": "free", "text": f"{title[:100]} 설명해 줘"}},
-                             headers={"Idempotency-Key": str(uuid.uuid4()), "Accept": "application/json"})
+            answer = await self._send("ask(질문)", user, "POST", f"/api/ai/conversations/{conversation}/turns",
+                                      json={"question": {"kind": "free", "text": f"{title[:100]} 설명해 줘"}},
+                                      headers={"Idempotency-Key": str(uuid.uuid4()), "Accept": "application/json"})
+            if answer.status_code == 200 and answer.json().get("status") != "completed":
+                self.report.unfinished += 1
             self._talks[user] = conversation
 
     async def run(self, plan: Sequence[str], seconds: float, concurrency: int) -> LoadReport:
-        """plan을 seconds에 고르게 나눠 보낸다. 시간이 끝나면 새 요청을 시작하지 않는다."""
+        """plan을 seconds에 고르게 나눠 보낸다. 시간이 끝나거나 중지 신호가 오면 새 요청을 시작하지 않는다.
+
+        이미 보낸 요청은 끝날 때까지 기다린다. 앱의 작업 스레드는 취소되지 않아, 먼저 정리하면 뒤늦게 쓴 행이 남는다.
+        """
         slots, started = asyncio.Semaphore(concurrency), time.monotonic()
         failures: list[BaseException] = []
+        users = assign_users(plan)
 
         async def one(name: str, number: int) -> None:
             self._active += 1
             self.report.peak = max(self.report.peak, self._active)
             try:
-                await self._act(name, number)
+                await self._act(name, number, users[number])
             except Exception as error:  # noqa: BLE001 - 종류만 남기고 멈춘다
                 failures.append(error)
             finally:
@@ -708,16 +763,18 @@ class Load:
 
         async with asyncio.TaskGroup() as group:
             for number, name in enumerate(plan):
-                await asyncio.sleep(max(0.0, started + seconds * number / len(plan) - time.monotonic()))
+                await _wait_until(started + seconds * number / len(plan))
                 try:
                     await asyncio.wait_for(slots.acquire(), max(0.001, started + seconds - time.monotonic()))
                 except TimeoutError:
                     self.report.stopped = f"시간 상한 {seconds:g}초에 닿았다"
                     break
+                if STOPPING.is_set():
+                    self.report.stopped = "중지 신호를 받았다"
+                    break
                 if failures or self.report.server_errors >= MAX_SERVER_ERRORS:
-                    slots.release()
                     self.report.stopped = (f"요청을 보내지 못했다({type(failures[0]).__name__})" if failures
-                                           else f"서버 오류가 {MAX_SERVER_ERRORS}번 났다")
+                                           else f"서버 오류나 끝나지 않은 답이 {MAX_SERVER_ERRORS}번 나왔다")
                     break
                 group.create_task(one(name, number))
         if failures and not self.report.stopped:
@@ -781,19 +838,26 @@ def open_database() -> Database:
 async def run_check(db: Database, rounds: int) -> bool:
     fake = FakeModel()
     app_ = TestApp(db, fake)
-    contracts = []
+    verdicts = []
+
+    def report(contracts: Sequence[Contract]) -> None:
+        # 뒤의 시험이 실패해도 앞의 결과가 남게 끝나는 대로 출력한다.
+        for item in contracts:
+            verdicts.append(item.verdict)
+            _say(f"[{item.verdict}] {item.name}: {item.rounds}회 중 어긋남 {len(item.broken)}회, 요청 {RACERS}개가 모두 겹침 {item.raced}회")
+            for problem, count in Counter(item.broken).most_common(3):
+                _say(f"    {problem} ({count}회)")
+
     try:
         for check in (check_reservations, check_quiz_claims, check_turn_claims, check_rate_limit):
-            contracts.append(await asyncio.to_thread(check, db, rounds))
-        contracts.append(await check_turns_over_http(db, app_))
+            if not STOPPING.is_set():
+                report(await asyncio.to_thread(check, db, rounds))
+        if not STOPPING.is_set():
+            report(await check_turns_over_http(db, app_))
     finally:
         await app_.close()
-    for item in contracts:
-        _say(f"[{item.verdict}] {item.name}: {item.rounds}회 중 어긋남 {len(item.broken)}회, 요청 {RACERS}개가 모두 겹침 {item.raced}회")
-        for problem, count in Counter(item.broken).most_common(3):
-            _say(f"    {problem} ({count}회)")
     _say("이 시험은 DB 잠금을 쥐지 않고 반복한다. 드물게 일어나는 위반은 놓칠 수 있다.")
-    return all(item.verdict == "통과" for item in contracts)
+    return not STOPPING.is_set() and all(verdict == "통과" for verdict in verdicts)
 
 
 async def run_load(db: Database, plan: Sequence[str], seconds: int, concurrency: int) -> bool:
@@ -821,10 +885,11 @@ async def run_load(db: Database, plan: Sequence[str], seconds: int, concurrency:
     _say(f"가짜 AI 응답: 답변 {fake.answers}회, 임베딩 {fake.embeddings}회")
     if report.stopped:
         _say(f"중간에 멈춤: {report.stopped}")
-    failed = sum(count for status, count in report.statuses.items() if status >= 400)
-    if failed:
-        _say(f"실패한 요청이 {failed}개 있다. 429는 앱의 속도 제한이나 AI 횟수 제한이다")
-    return not failed and not report.stopped
+    if report.unfinished:
+        _say(f"답을 끝내지 못한 질문 {report.unfinished}개. 응답 코드는 200이지만 실패로 센다")
+    if report.failed:
+        _say(f"실패한 요청이 {report.failed}개 있다. 429는 앱의 속도 제한이나 AI 횟수 제한이다")
+    return not report.failed and not report.stopped
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -856,17 +921,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _describe(args: argparse.Namespace, plan: Sequence[str]) -> None:
     if args.command == "check":
-        _say(f"할 일: 계약마다 요청 {RACERS}개를 동시에 보내기를 {args.rounds}번 반복하고, 시험 데이터를 지운다")
+        _say(f"할 일: 계약마다 요청 {RACERS}개를 동시에 보내기를 {args.rounds}번(퀴즈 다시 만들기와 같은 키의 대화 턴은 {args.rounds * HARD_STEP_FACTOR}번) 반복하고, 시험 데이터를 지운다")
     elif args.command == "load":
         _say(f"할 일: 요청 {sum(COSTS[name] for name in plan)}개를 {args.seconds}초에 나눠 최대 {args.concurrency}개씩 보내고, 시험 데이터를 지운다")
         _say("동작: " + ", ".join(f"{name} {count}번" for name, count in Counter(plan).items()))
     else:
         _say("할 일: 시험 사용자와 그 기록, 시험용 속도 제한 기록을 지운다")
-
-
-def _raise_interrupted(*_args) -> None:
-    STOPPING.set()
-    raise Interrupted()
 
 
 def execute(args: argparse.Namespace, plan: Sequence[str]) -> int:
@@ -877,45 +937,48 @@ def execute(args: argparse.Namespace, plan: Sequence[str]) -> int:
         return 0
     if args.command == "clean":
         left = db.clean()
+        if STOPPING.is_set():
+            _say("중지 신호를 받았지만 정리는 끝까지 했다")
         _print_leftovers(left)
         return 1 if left else 0
+    if STOPPING.is_set():
+        raise Refused("시작하기 전에 중지 신호를 받았다")
     if left:
         _print_leftovers(left)
         raise Refused("앞 실행이 남긴 것이 있거나 다른 실행이 돌고 있다. 도는 것이 없으면 clean --run을 먼저 한다")
 
     server, guard = serve_health(args.health_port), AiGuard()
     remove_guard = guard.install()
-    passed = False
+    passed = added = False
     try:
         db.add_users()
+        added = True
         work = run_check(db, args.rounds) if args.command == "check" else run_load(db, plan, args.seconds, args.concurrency)
         passed = asyncio.run(work)
-    except Interrupted:
-        _say("멈추라는 신호를 받았다. 시험 데이터를 지우고 끝낸다")
-    except ToolError as error:
+    except (ToolError, Refused) as error:
         _say(f"실패: {error}")
-    except Refused:
-        raise
-    except Exception as error:  # noqa: BLE001 - 오류 글에 값이 섞일 수 있어 종류와 위치만 남긴다
-        frame = traceback.extract_tb(error.__traceback__)[-1]
-        _say(f"실패: 예상하지 못한 오류 {type(error).__name__} ({os.path.basename(frame.filename)}:{frame.lineno})")
-    finally:
-        # 정리하는 동안 신호가 다시 와도 끊기지 않게 한다.
-        for name in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(name, signal.SIG_IGN)
-        remove_guard()
-        if server:
-            server.shutdown()
-        _say(f"막은 실제 AI 호출: {guard.calls}회")
+    except BaseException as error:  # noqa: BLE001 - 무엇이 나도 정리하고 결과를 남긴다
+        _say(f"실패: {_describe_error(error)}")
+    remove_guard()
+    if server:
+        server.shutdown()
+    if STOPPING.is_set():
+        _say("멈추라는 신호를 받았다. 정리하고 끝낸다")
+    _say(f"막은 실제 AI 호출: {guard.calls}회")
+    if added:
+        # 신호 처리기는 표시만 켜므로 정리하는 동안 신호가 와도 끊기지 않는다.
         try:
             left = db.clean()
             _print_leftovers(left)
-        except ToolError as error:
+        except Exception as error:  # noqa: BLE001
             left = {"확인 못 함": 1}
-            _say(f"시험 데이터를 지우지 못했다: {error}")
+            _say(f"시험 데이터를 지우지 못했다: {error if isinstance(error, ToolError) else _describe_error(error)}")
         if left:
             _say("clean --run으로 다시 지운다")
-    passed = passed and not guard.calls and not left
+    else:
+        # 거의 동시에 시작한 다른 실행의 데이터일 수 있다.
+        _say("시험 사용자를 추가하지 못해 아무것도 지우지 않았다. status로 확인하고, 다른 실행이 없을 때만 clean --run을 한다")
+    passed = passed and added and not guard.calls and not left
     _say("결과: 통과" if passed else "결과: 실패")
     return 0 if passed else 1
 
@@ -926,21 +989,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         if problems := environment_problems(os.environ):
             raise Refused("stg로 확인되지 않는다. " + "; ".join(problems))
         plan = plan_load(args.requests, args.mix) if args.command == "load" else []
-        if plan.count("ask") > len(USERS) * AGENT_DAILY_TURNS:
-            raise Refused(f"질문이 하루 상한({len(USERS) * AGENT_DAILY_TURNS}번)을 넘는다. --requests나 ask 비율을 줄인다")
+        if most_questions_per_user(plan) > AGENT_DAILY_TURNS:
+            raise Refused(f"질문이 사용자별 하루 상한({AGENT_DAILY_TURNS}번)을 넘는다. --requests나 ask 비율을 줄인다")
+        if args.command == "load" and os.environ.get("IMAGE_STORAGE", "").strip() != "s3":
+            # Supabase 이미지 주소는 POST로 서명해 쓰기 검사에 막힌다. 이미지가 있는 노트가 모두 500이 된다.
+            raise Refused("IMAGE_STORAGE가 s3가 아니다. load는 이미지를 S3로 옮긴 stg에서만 한다")
         if args.command != "status":
             _describe(args, plan)
             if not args.run:
                 _say("미리 보기다. 요청을 보내지 않았다. 실행하려면 --run을 더한다")
                 return 0
         for name in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(name, _raise_interrupted)
+            signal.signal(name, _on_signal)
         return execute(args, plan)
     except Refused as error:
         _say(f"실행하지 않음: {error}")
         return 2
     except ToolError as error:
         _say(f"실패: {error}")
+        return 1
+    except Exception as error:  # noqa: BLE001 - traceback에는 값이 섞일 수 있다
+        _say(f"실패: {_describe_error(error)}")
         return 1
 
 
