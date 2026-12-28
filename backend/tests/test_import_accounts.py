@@ -520,6 +520,25 @@ def test_the_mapping_mark_is_written_only_for_a_verified_mapping(world):
     assert world.files.mapping_env.read_bytes() == f"stg {hashlib.sha256(mapping).hexdigest()}\n".encode()
 
 
+def test_a_failed_verify_removes_the_earlier_mark(world):
+    """대응표가 그대로면 해시도 맞으므로, 남은 표지를 load가 받아들인다."""
+    moved(world)
+    for name, spoil, code in (
+        ("mismatch", lambda: world.cognito.users.pop(next(iter(world.cognito.users))), import_accounts.EXIT_DIFFERENT),
+        ("wrong pool", lambda: setattr(world.cognito, "name", "fake-owner-cs-app-prd"), 1),
+    ):
+        users, pool_name = dict(world.cognito.users), world.cognito.name
+        assert world.run("verify", "--mark") == 0, name
+        assert world.files.mapping_env.exists(), name
+        spoil()
+        # --mark가 없으면 파일을 건드리지 않는다.
+        assert world.run("verify") == code, name
+        assert world.files.mapping_env.exists(), name
+        assert world.run("verify", "--mark") == code, name
+        assert not world.files.mapping_env.exists(), name
+        world.cognito.users, world.cognito.name = users, pool_name
+
+
 def test_verify_works_after_the_hash_file_is_deleted(world):
     moved(world)
     world.files.csv.unlink()

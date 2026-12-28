@@ -457,6 +457,9 @@ def make_mapping(pool: Pool, env: str, files: Files) -> int:
 
 
 def verify(pool: Pool, env: str, files: Files, mark: bool = False) -> int:
+    if mark:
+        # 이번 대조가 불일치나 오류로 끝나면 예전 표지도 남지 않아야 한다.
+        files.mapping_env.unlink(missing_ok=True)
     pool.describe(env)
     accounts, blocked = files.read_accounts()
     users = pool.users()
