@@ -30,6 +30,7 @@ AWS 계정의 비용 경보, 감사 로그, 감사 이벤트 알림을 Terraform
 | `app/` | `nrag-aurora` VPC 안의 인터넷 게이트웨이·공개 서브넷 4개·보안 그룹 3개(ALB·앱·DB 작업)와 Aurora 5432 규칙 4개, Route 53 호스팅 영역, ACM 인증서, ALB `<owner>-cs-app`, ECR `<owner>-cs-app-<env>-{backend,frontend}`, ECS 클러스터·서비스, 로그 그룹, 시크릿 `<owner>-cs-app-<env>`, IAM 역할 `<owner>-cs-app-<env>-{execution,task,deploy}` | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-345). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 기반" 절 참고 |
 | `app-images/` | 이미지 버킷 `<owner>-cs-learning-{note,glossary}-images-<env>`(공개 차단·SSE-S3·TLS 강제·버전 관리·14일 보관), `app/` 태스크 역할에 붙이는 이미지 권한 정책 `app-images` | ap-northeast-2(정책은 글로벌) | 새로 만듦(MEG-349). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 이미지 버킷" 절 참고 |
 | `app-auth/` | Cognito 사용자 풀 `<owner>-cs-app-<env>`(Essentials, 자체 가입 끔, 삭제 보호), 앱 클라이언트 `<owner>-cs-app-<env>-backend`(비밀 없음), `app/` 태스크 역할에 붙이는 Cognito 권한 정책 `app-auth`, 계정 가져오기 로그 그룹과 역할 `<owner>-cs-app-<env>-user-import` | ap-northeast-2(역할과 정책은 글로벌) | 새로 만듦(MEG-354, 가져오기는 MEG-361). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 인증 사용자 풀" 절 참고 |
+| `app-postgrest/` | PostgREST 이미지 저장소 ECR `<owner>-cs-app-<env>-postgrest`, `app/` 실행 역할에 붙이는 이미지·DB 비밀번호 읽기 정책 `app-postgrest` | ap-northeast-2(정책은 글로벌) | 새로 만듦(MEG-364). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "PostgREST 컨테이너" 절 참고 |
 
 `imports.tf`의 `import` 블록이 콘솔 리소스를 상태로 가져온다. 가져온 리소스는 `plan`에서 변경·삭제가 0건이어야 한다.
 
@@ -1522,6 +1523,101 @@ group by status;
 - 덤프 파일과 적어 둔 버킷 이름을 지운다. 버전 번호는 비밀이 아니므로 작업 기록에 남겨도 된다.
 - AC별 결과, 걸린 시간, 발견한 문제를 MEG-359 작업 기록에 남긴다.
 
+## PostgREST 컨테이너 (MEG-364)
+
+앱 태스크에 PostgREST 컨테이너를 더해 앱의 DB 요청을 Supabase 대신 Aurora(`cs_<env>`)로 보내는 스위치다. 설계는 MEG-327 "Aurora 이전 설계 보고서 v1" 4.2절이다. **기본은 꺼짐이고, 꺼져 있으면 `infra\app`의 plan은 바뀌지 않는다.** 켠 적은 아직 없다.
+
+**켜기 전에 알아 둘 것**
+
+- **켜면 앱이 다른 DB를 본다.** Aurora에 스키마와 데이터를 옮기고 대조한 뒤, 사람이 승인했을 때만 켠다.
+- **apply만으로는 앱이 바뀌지 않는다.** 다음 배포부터 바뀐다. apply한 뒤에는 어떤 `staging` 병합이든 앱을 Aurora로 넘기므로, 켜는 동안 다른 병합을 멈춘다.
+- **옛 태스크와 새 태스크를 함께 돌리지 않는다.** 배포 중에는 둘이 겹쳐, 옛 태스크는 Supabase에 쓰고 새 태스크는 Aurora에 쓴다. 켜거나 끄기 전에 stg를 0개로 멈춘다.
+
+**구성**
+
+| 항목 | 값 | 이유 |
+|---|---|---|
+| 접속 경로 | 앱 → `127.0.0.1:3000`, 관리 포트 `127.0.0.1:3001` | 같은 태스크의 컨테이너만 닿는다. 포트 등록과 보안 그룹 규칙은 더하지 않는다 |
+| DB 접속 | `cs_authenticator_<env>`, `verify-full` | 비밀번호는 `PGPASSWORD`로 따로 넘겨 특수문자가 있어도 된다 |
+| 시작 순서 | PostgREST가 DB에 붙은 뒤 앱이 시작 | 배포가 30초쯤 길어진다. 켠 환경은 ALB 유예 시간을 60초에서 180초로 늘린다 |
+| 프로세스가 죽을 때 | 태스크 전체를 바꾼다(`essential`) | 앱은 PostgREST 없이는 503만 낸다 |
+| DB가 끊길 때 | 약 5분까지는 태스크를 그대로 두고, DB가 돌아오면 스스로 다시 붙는다 | 30초 간격으로 10번 실패해야 비정상이 된다. **5분을 넘기면 태스크를 바꾼다** |
+| DB 연결 수 | 태스크마다 최대 11개(풀 10, 알림 1) | 배포로 겹치면 환경마다 22개, stg와 prd가 동시에 겹치면 44개 |
+| CPU·메모리 | 그대로(0.5 vCPU, 1GB) | 로컬에서 잰 PostgREST 메모리는 12MB 이하다. Fargate에서는 아직 재지 않았다 |
+
+태스크 안의 통신은 암호화하지 않는다. 그래서 컨테이너에 프록시 환경변수(`HTTP_PROXY` 등)를 넣지 않는다. `app_settings`는 그런 이름을 거부한다.
+
+**켜는 순서 (사람, 승인받은 뒤)**
+
+1. **저장소와 권한을 만든다.** `owner`는 `app/`과 같은 값이다. `app/`과 `nrag-aurora/`를 먼저 적용해 두어야 한다.
+   ```powershell
+   cd infra\app-postgrest
+   Copy-Item terraform.tfvars.example terraform.tfvars   # owner를 채운다
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `Plan: 3 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. 저장소, 수명 주기, 역할 정책).
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   ```
+2. **이미지를 올린다.** 최신 `staging`을 받은 깨끗한 작업 폴더의 루트에서 실행한다. 태그는 커밋 SHA 40자다. 배포 워크플로는 이 이미지를 만들지 않는다.
+   ```powershell
+   git status --short   # 아무것도 나오지 않아야 한다
+   $sha  = git rev-parse HEAD
+   $repo = (terraform -chdir=infra/app-postgrest output -json repository_urls | ConvertFrom-Json).stg
+   aws ecr get-login-password --region ap-northeast-2 | docker login --username AWS --password-stdin $repo.Split('/')[0]
+   docker build --provenance=false --platform linux/amd64 -t "${repo}:$sha" db/postgrest
+   docker push "${repo}:$sha"
+   $sha
+   ```
+3. **시크릿에 값을 넣는다.** 값이 없으면 새 태스크가 시작하지 않는다.
+   - `<owner>-cs-db-authenticator-stg`: `cs_authenticator_stg`의 비밀번호. `{"username":"...","password":"..."}` 형식이고, DB 역할의 비밀번호와 같아야 한다.
+   - 앱 시크릿: 아래 명령이 지금 값에 `PGRST_JWT_SECRET`과 `DB_REST_JWT`를 더한다. 값은 화면에 나오지 않는다. 이미 있는 키는 그대로 남는다.
+   ```powershell
+   $file = "$env:TEMP\cs-app-stg.json"
+   aws secretsmanager get-secret-value --region ap-northeast-2 --secret-id <owner>-cs-app-stg --query SecretString --output text | Set-Content -Encoding utf8 $file
+   python -X utf8 db/postgrest/add_db_jwt.py stg $file
+   aws secretsmanager put-secret-value --region ap-northeast-2 --secret-id <owner>-cs-app-stg --secret-string "file://$file" --query Name
+   Remove-Item $file
+   ```
+   `add_db_jwt.py`가 실패하면 `put-secret-value`를 실행하지 말고 파일을 지운 뒤 멈춘다.
+4. **지금 버전 번호를 적고 stg를 멈춘다.** 번호는 "stg에서 S3를 단독으로 켜 보기" 2단계의 3번 명령으로 확인한다. 그다음 App ops에서 stg를 0개로 만든다([AWS 앱 배포](../docs/app-deploy.md)). Vercel 스테이징도 같은 Supabase DB를 쓰므로 그쪽에서 쓰지 않도록 알린다.
+5. **스위치를 켠다.** `infra\app\terraform.tfvars`에 2단계의 SHA를 넣는다.
+   ```hcl
+   postgrest_image_tags = { stg = "<커밋 SHA 40자>" }
+   ```
+   ```powershell
+   cd infra\app
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `Plan: 1 to add, 1 to change, 1 to destroy.`가 나와야 한다. 태스크 정의 교체 하나와, 서비스의 `health_check_grace_period_seconds` 60 → 180이다. 다른 변경이 있으면 적용하지 않는다. 이미지가 없거나 태그가 틀리면 plan이 멈춘다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   ```
+6. **배포한다.** 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다. 로그에 `database: Aurora through postgrest`가 나와야 한다.
+7. **확인한다.** 로그인, 노트 목록, 용어 검색, 저장이 되는지 본다. 로그 그룹 `/ecs/<owner>-cs-app-stg`의 `postgrest` 스트림에 `Successfully connected`가 있어야 한다. ECS 콘솔에서 태스크의 메모리 사용률도 적어 둔다.
+
+**끄는 순서**
+
+1. App ops에서 stg를 0개로 만든다. 켠 동안 Aurora에 쓴 내용은 Supabase로 돌아가지 않는다. 남길 것이 있는지 먼저 정한다.
+2. `terraform.tfvars`에서 `postgrest_image_tags`를 지우고 plan·apply한다. 켤 때와 같이 `Plan: 1 to add, 1 to change, 1 to destroy.`다(유예 시간 180 → 60).
+3. 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다. 로그에 `database: Supabase`가 나와야 한다.
+
+급하면 App ops 되돌리기에 켜기 전 버전 번호를 넣는다. 번호를 비우면 DB가 바뀌는 버전은 고르지 않는다. 되돌린 뒤에도 2단계를 해야 다음 배포가 다시 Aurora로 넘어가지 않는다.
+
+`app-postgrest/`와 시크릿 값은 지우지 않는다. PostgREST가 있던 버전으로 되돌리거나 그 버전의 태스크를 새로 띄울 때 필요하다.
+
+**값이나 이미지를 바꿀 때**
+
+- **DB 비밀번호:** DB 역할과 시크릿을 함께 바꾸고 바로 `--force-new-deployment`로 태스크를 새로 띄운다("앱 기반" 5단계). PostgREST는 비밀번호가 틀리면 다시 시도하지 않는다.
+- **JWT 값:** 위 3단계를 다시 하고 태스크를 새로 띄운다. 두 값은 짝이라 하나만 바꾸면 모든 DB 요청이 401이 된다.
+- **이미지:** `db/postgrest/Dockerfile`을 고쳐 병합한 뒤 2단계와 5·6단계를 한다. 이때 plan은 `1 to add, 0 to change, 1 to destroy.`다. 저장소에는 최근 이미지 10개만 남는다.
+
+**로컬 검사:** `infra/app-postgrest/`와 `infra/app/`에서 `terraform init -backend=false`, `terraform validate`, `terraform test`(모의 공급자)를 돌린다. 이미지는 저장소 루트에서 `python -X utf8 db/tests/test_postgrest_image.py`로 확인한다(Docker 필요). 둘 다 PR CI에서는 돌지 않는다.
+
 ## 정리(삭제) 방법
 
 수업이 끝나면 이 폴더가 만든 리소스와 상태 버킷을 모두 지운다. 사람이 PowerShell에서 실행한다. `$o`는 owner, `$log`는 로그 버킷 이름, `$state`는 상태 버킷 이름이다.
@@ -1578,6 +1674,14 @@ group by status;
    삭제 보호를 끄는 apply는 반드시 `-target`으로 풀만 고른다. 정책을 이미 뗐거나 `app/`을 먼저 지워 태스크 역할이 없으면, 대상을 고르지 않은 `terraform apply`는 정책을 다시 붙이려다(`1 to add, 1 to change`) `NoSuchEntity`로 실패한다. `-target`을 쓰면 역할이 있든 없든 plan은 `0 to add, 1 to change, 0 to destroy`다(stg만일 때). `-target` 경고(`Resource targeting is in effect`)는 무시해도 된다.
 
    `terraform destroy`의 마지막 줄은 `Destroy complete! Resources: 6 destroyed.`여야 한다(stg만일 때. 풀, 클라이언트, 태스크 역할 정책, 가져오기 로그 그룹·역할·역할 정책). 태스크 역할 정책을 이미 뗐거나 `app/`을 먼저 지웠다면 5개다. 가져오기용 3개를 적용하지 않았다면 각각 3개, 2개다. destroy는 아무것도 새로 만들지 않으므로 역할이 없어도 된다.
+
+   `app-postgrest/`를 적용했다면 이것도 앱 기반보다 먼저 지운다. 이 폴더가 붙인 정책이 남아 있으면 실행 역할이 지워지지 않는다. 콘솔에서 `<owner>-cs-app-<env>-postgrest` 저장소의 이미지를 모두 지운 뒤 실행한다.
+   ```powershell
+   cd app-postgrest
+   terraform destroy
+   cd ..
+   ```
+   마지막 줄이 `Destroy complete! Resources: 3 destroyed.`여야 한다(stg만일 때).
 
    그다음 앱 기반을 지운다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
    ```powershell
