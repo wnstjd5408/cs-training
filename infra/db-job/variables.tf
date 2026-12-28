@@ -59,7 +59,7 @@ variable "dump_environments" {
 # 계정 ID와 사용자 이름이 들어 있어 저장소에 값을 두지 않는다. infra/db-backup의 backup_admin_arns와 넣는 방법이 같다.
 # 버킷 정책의 ArnNotEquals는 *와 ?를 와일드카드로 읽으므로 정확한 ARN만 받는다.
 variable "dump_admin_arns" {
-  description = "덤프를 올리고 지우는 IAM 사용자·역할 ARN. plan과 apply를 하는 본인이 반드시 들어 있어야 한다. 이 밖의 주체는 버킷 정책이 거부한다."
+  description = "덤프를 올리고 지우는 IAM 사용자·역할 ARN. 올리고 지울 본인을 넣는다. 이 밖의 주체가 파일을 다루는 것은 버킷 정책이 거부한다."
   type        = list(string)
   default     = []
 

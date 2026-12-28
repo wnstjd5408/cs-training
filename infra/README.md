@@ -974,17 +974,16 @@ Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮기고 대조한다
 
 데이터를 옮기는 동안에만 만들고, 끝나면 지운다. 환경마다 버킷이 하나이고 파일은 `<env>/` 아래에 둔다.
 
-- **올리기, 지우기, 목록 보기:** `dump_admin_arns`에 든 관리자만 한다. 다른 주체와 TLS가 아닌 요청은 버킷 정책이 거부한다.
+- **올리기, 지우기:** `dump_admin_arns`에 든 관리자만 한다. 다른 주체와 TLS가 아닌 요청은 버킷 정책이 거부한다. 파일 이름, 크기, 시각의 목록은 막지 않으므로 S3 권한이 넓은 계정 안의 다른 사용자가 볼 수 있다.
 - **읽기:** 그 환경의 DB 작업 역할만 한다. 이 역할은 목록을 보거나 쓰거나 지울 수 없다.
 - **받는 파일:** `load`는 `data.dump`, `mapping.csv`, `mapping-env.txt`를, `verify source.txt`는 `source.txt`를 받는다. 이름은 바꿀 수 없다.
 - **자동 삭제:** 1일이 지나면 S3가 지운다. 실제로 지워지기까지 하루 넘게 더 걸릴 수 있으므로 직접 지우는 것을 대신하지 않는다.
 - **남는 위험:** 공용 실습 계정이라 IAM이나 S3 권한이 넓은 다른 관리자는 버킷 정책을 바꾸거나 DB 작업의 태스크 역할을 써서 덤프를 읽을 수 있다. 정책 변경, 역할 변경, 태스크 실행은 CloudTrail에 남지만 **파일을 읽은 기록은 남지 않는다.** 그래서 대조가 끝나면 바로 지운다.
-- **plan과 apply는 `dump_admin_arns`에 든 사람만 한다.** 목록 권한이 없는 사람이 실행하면 Terraform이 버킷을 없는 것으로 본다(AWS 공급자 6.74.0의 코드로 확인). 켠 상태의 plan에는 버킷이 새로 만들 것으로 나오고, 정리하면 **버킷이 지워지지 않은 채 Terraform의 상태에서만 빠진다.**
 
 만들기 (사람이 승인한 뒤, 저장소 루트에서)
 
 1. AWS CLI가 든 이미지를 올린다. MEG-370이 병합된 커밋으로 "이미지 올리기"를 실행하고 `terraform.tfvars`의 `image_tag`를 바꾼다. 이전 이미지는 버킷에서 파일을 받지 못한다.
-2. `infra/db-job/terraform.tfvars`에 아래 두 줄을 더한다. ARN은 apply하는 본인의 것이다. SSO로 로그인했으면 "DB·이미지 백업" 절의 `backup_admin_arns`처럼 경로가 들어간 역할 ARN을 넣는다.
+2. `infra/db-job/terraform.tfvars`에 아래 두 줄을 더한다. ARN은 파일을 올리고 지울 본인의 것이다. SSO로 로그인했으면 "DB·이미지 백업" 절의 `backup_admin_arns`처럼 경로가 들어간 역할 ARN을 넣는다.
    ```hcl
    dump_environments = ["stg"]
    dump_admin_arns   = ["<내 ARN>"]
@@ -1011,7 +1010,7 @@ Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮기고 대조한다
    aws s3api get-bucket-versioning --bucket $b                  # Enabled가 나오지 않는다
    aws s3api get-bucket-lifecycle-configuration --bucket $b     # Days 1, DaysAfterInitiation 1
    aws s3api list-objects-v2 --bucket $b --region ap-northeast-2 --endpoint-url http://s3.ap-northeast-2.amazonaws.com   # AccessDenied여야 한다(TLS가 아닌 요청)
-   aws s3api list-objects-v2 --bucket $b --query "length(Contents || ``[]``)"      # 0. AccessDenied면 dump_admin_arns가 틀렸다("멈췄을 때")
+   aws s3api list-objects-v2 --bucket $b --query "length(Contents || ``[]``)"      # 0
    ```
    DB 작업 역할의 권한도 계산해 본다. 파일마다 `GetObject`, `PutObject`, `DeleteObject` 순서로 나온다. **`allowed`는 첫 파일의 `GetObject` 하나뿐이고 나머지는 모두 `implicitDeny`여야 한다.** 이 명령은 역할의 IAM 정책만 보고 버킷 정책은 보지 않는다.
    ```powershell
@@ -1048,7 +1047,7 @@ aws s3api list-multipart-uploads --bucket $b --query "length(Uploads || ``[]``)"
 
 1. **위 "지우기"를 먼저 실행해 파일이 0개인지 본다.** 정리할 때는 버킷 정책이 버킷보다 먼저 지워진다. 파일이 남아 있으면 버킷이 비워질 때까지 S3 권한이 넓은 계정 안의 다른 사용자가 읽을 수 있고, 도중에 apply가 실패하면 그 상태가 이어진다.
 2. 실행 중인 DB 작업이 없는지 본다.
-3. `terraform.tfvars`에서 `dump_environments`와 `dump_admin_arns`를 지운 뒤 plan과 apply를 다시 한다. `dump_admin_arns`에 들어 있던 사람이 실행한다. 한 환경만 켰다면 `Plan: 1 to add, 0 to change, 10 to destroy.`가 나와야 한다. **삭제 목록에 `aws_s3_bucket.dump`가 없으면 적용하지 않는다.** DB 작업, 로그, 이미지는 남는다.
+3. `terraform.tfvars`에서 `dump_environments`와 `dump_admin_arns`를 지운 뒤 plan과 apply를 다시 한다. 한 환경만 켰다면 `Plan: 1 to add, 0 to change, 10 to destroy.`가 나와야 한다. **삭제 목록에 `aws_s3_bucket.dump`가 없으면 적용하지 않는다.** DB 작업, 로그, 이미지는 남는다.
 4. `aws s3api head-bucket --bucket $b`로 확인한다. `404`면 끝난 것이다. `403`이나 정상 응답이면 버킷이 남아 있다.
 
 파일을 지우는 것을 잊어도 버킷과 함께 지워지게 해 두었다(`force_destroy`). 잊었을 때의 대비일 뿐이므로 1번을 건너뛰지 않는다. `load`나 대조가 끝나기 전에 정리했다면 처음부터 다시 만들고 PC의 원본을 올린다.
@@ -1063,6 +1062,9 @@ $dir = "$PWD\backend\.account-import\$e"
 function Invoke-Source([string] $Command) {
   docker run --rm -e SUPABASE_DB_URL -v "${dir}:/out" -v "$PWD\db:/db:ro" postgres:17 sh -c $Command
   if ($LASTEXITCODE) { throw "실패했다. 다음 단계로 가지 않는다." }
+}
+function Show-LocalHash([string[]] $Names) {   # 지금 PC에 있는 파일의 sha256 앞 12자리
+  foreach ($f in $Names) { "$f $((Get-FileHash "$dir\$f").Hash.Substring(0, 12).ToLower())" }
 }
 ```
 
@@ -1083,7 +1085,7 @@ function Invoke-Source([string] $Command) {
    ```powershell
    Invoke-Source 'pg_dump "$SUPABASE_DB_URL" -Fc --data-only --schema=public --exclude-table-data=public.rate_limit_counters -f /out/data.dump'
    ```
-4. **파일 네 개를 덤프 버킷에 올린다.** 버킷은 위 "덤프 버킷"에서 미리 만든다. 1일이 지나면 지워지므로 6단계까지 같은 날 끝낸다. 넘겼으면 다시 올린다. **덤프나 대응표를 새로 만들었을 때도 네 파일을 모두 다시 올린다.** 화면에 나오는 sha256 앞 12자리를 적어 두고 5·6단계의 로그와 비교한다.
+4. **파일 네 개를 덤프 버킷에 올린다.** 버킷은 위 "덤프 버킷"에서 미리 만든다. 1일이 지나면 지워지므로 6단계까지 같은 날 끝낸다. 넘겼으면 다시 올린다. **덤프나 대응표를 새로 만들었을 때도 네 파일을 모두 다시 올린다.**
    ```powershell
    $b = (terraform -chdir=infra\db-job output -json dump_bucket_names | ConvertFrom-Json).$e
    if (-not $b) { throw "이 환경의 덤프 버킷이 없다." }
@@ -1092,21 +1094,26 @@ function Invoke-Source([string] $Command) {
      if ($LASTEXITCODE) { throw "$f 을 올리지 못했다." }
      $size = aws s3api head-object --bucket $b --key "$e/$f" --query ContentLength --output text
      if ($size -ne (Get-Item "$dir\$f").Length) { throw "$f 의 크기가 다르다." }
-     "$f $((Get-FileHash "$dir\$f").Hash.Substring(0, 12).ToLower())"
    }
    ```
 5. **Aurora의 대화 정리 예약을 끄고, 넣고 옮긴다.** 예약은 매일 03:00 KST에 7일 지난 대화를 지운다. `move`와 `verify` 사이에 돌면 대조가 틀린다. `$common`은 "일회성 DB 작업"의 준비 1단계에서 정한 값이고, `Invoke-DbJob`은 위 "실행"의 함수다. `$common`의 환경이 `$e`와 같은지 먼저 본다.
    ```powershell
    ./infra/nrag-db/apply.ps1 -File ../../db/aurora/purge-off.sql @common    # active가 false인 한 행
    Invoke-DbJob load, data.dump, mapping.csv    # "임시 스키마에 넣었다."
+   Show-LocalHash data.dump, mapping.csv, mapping-env.txt
+   ```
+   **여기서 멈추고 `load` 로그의 `받음:` 세 줄과 `Show-LocalHash`의 값이 같은지 본다.** 다르면 새로 만든 파일을 올리지 않은 것이다. `drop-import`를 실행하고 4단계부터 다시 한다. 버킷의 옛 파일끼리는 서로 맞아 `대조 일치`까지 나오므로, 올릴 때가 아니라 지금 PC에 있는 파일과 비교해야 한다. 같으면 옮긴다.
+   ```powershell
    Invoke-DbJob move                            # 표마다 행 수, 옮기지 않은 표, "이전 완료."
    ```
-   `move`를 실행하기 전에 `load` 로그의 `받음:` 세 줄이 4단계의 값과 같은지 본다. 다르면 버킷에 옛 파일이 있는 것이다. `drop-import`를 실행하고 4단계부터 다시 한다. 옛 파일끼리는 서로 맞아 `대조 일치`까지 나올 수 있다.
 
    `updated 0 rows` 오류면 예약이 아직 없는 것이다. 그대로 진행하고, 6단계 뒤에 `purge-on.sql` 대신 `db/migrations/cluster/02_purge_schedule.sql`로 예약을 만든다.
-6. **대조한다.** `대조 일치`와 종료 코드 0이 나와야 하고, `받음: source.txt`의 값도 4단계와 같아야 한다. 다르면 공개하지 않는다. **맞으면 예약을 다시 켠다.** 켜지 않으면 7일 지난 대화가 계속 쌓인다. 이전을 중단할 때도 켠다.
+6. **대조한다.** `대조 일치`와 종료 코드 0이 나와야 하고, `받음: source.txt`의 값도 지금 PC에 있는 파일의 값과 같아야 한다. 다르면 공개하지 않는다. **맞으면 예약을 다시 켠다.** 켜지 않으면 7일 지난 대화가 계속 쌓인다. 이전을 중단할 때도 켠다.
    ```powershell
    Invoke-DbJob verify, source.txt
+   Show-LocalHash source.txt                    # 로그의 "받음: source.txt"와 같은지 본다
+   ```
+   ```powershell
    ./infra/nrag-db/apply.ps1 -File ../../db/aurora/purge-on.sql @common     # active가 true인 한 행
    ```
    **대조가 맞으면 버킷의 파일을 바로 지운다**("덤프 버킷"의 "지우기"). 다시 옮겨야 하면 PC의 원본을 다시 올린다.
@@ -1124,7 +1131,7 @@ function Invoke-Source([string] $Command) {
 
 | 보이는 것 | 할 일 |
 |---|---|
-| 올리거나 목록을 볼 때 `AccessDenied` | `dump_admin_arns`에 내 ARN이 없거나 틀렸다. 이때는 Terraform도 버킷을 보지 못한다. `aws s3api delete-bucket-policy --bucket $b`로 정책을 지우고, `terraform.tfvars`의 ARN을 고쳐 바로 plan과 apply를 한다. plan은 버킷 정책 하나를 더하는 것(`1 to add`)이어야 한다. 정책이 없는 동안에는 파일을 올리지 않는다 |
+| 파일을 올리거나 지울 때 `AccessDenied` | `dump_admin_arns`에 내 ARN이 없거나 틀렸다. `terraform.tfvars`의 ARN을 고쳐 plan과 apply를 다시 한다. plan은 버킷 정책 하나를 고치는 것(`1 to change`)이어야 한다 |
 | `… 을 버킷에서 받지 못했다` | DB에는 접속하지 않았다. 파일을 올렸는지, 1일이 지나 지워졌는지, `$e`가 맞는지 본다. 파일이 있으면 "덤프 버킷"의 apply가 끝났는지 본다. 파일이 없을 때와 권한이 없을 때를 로그로는 구분할 수 없다 |
 | `버킷에서는 … 만 받는다` | 파일 이름을 바꾸지 않고 `load, data.dump, mapping.csv`와 `verify, source.txt`로 실행한다 |
 | `/work 에 그 파일이 없다` | 버킷을 쓰지 않는 작업 정의이거나 이전 이미지다. "덤프 버킷"의 만들기 1~3단계를 확인한다 |

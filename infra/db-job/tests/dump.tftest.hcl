@@ -126,14 +126,6 @@ run "only_admins_write_and_only_the_own_job_reads" {
           Condition = { ArnNotEquals = { "aws:PrincipalArn" = ["arn:aws:iam::000000000000:user/test-admin"] } }
         },
         {
-          Sid       = "DenyOthersList"
-          Effect    = "Deny"
-          Principal = "*"
-          Action    = ["s3:ListBucket", "s3:ListBucketVersions", "s3:ListBucketMultipartUploads"]
-          Resource  = "arn:aws:s3:::test-owner-cs-db-dump-${e}"
-          Condition = { ArnNotEquals = { "aws:PrincipalArn" = ["arn:aws:iam::000000000000:user/test-admin"] } }
-        },
-        {
           Sid       = "DenyOthersRetentionChange"
           Effect    = "Deny"
           Principal = "*"

@@ -96,8 +96,9 @@ resource "aws_s3_bucket_lifecycle_configuration" "dump" {
 # 버킷 정책. 거부만 있고 허용은 없다. 버킷 정책을 바꾸거나 지우는 것은 일부러 막지 않는다. ARN을 잘못 넣었을 때 루트 계정
 # 없이도 고칠 수 있게 하려는 것이다(infra/db-backup과 같다). 계정 관리자는 이 길로도 우회할 수 있다(파일 머리말).
 #
-# apply하는 사람은 반드시 dump_admin_arns에 있어야 한다. 목록 권한(s3:ListBucket)이 거부되면 버킷 조회가 403이 되는데,
-# AWS 공급자(6.74.0에서 확인)는 이것을 "버킷이 없다"로 읽어 상태에서 뺀다. 그 상태로 정리하면 버킷이 지워지지 않고 남는다.
+# 목록 권한(s3:ListBucket)도 일부러 막지 않는다. 막으면 dump_admin_arns에 없는 사람의 버킷 조회가 403이 되고, AWS 공급자
+# (6.74.0의 소스로 확인)는 이것을 "버킷이 없다"로 읽는다. 그대로 apply하면 버킷은 남고 정책과 자동 삭제만 지워질 수 있다.
+# 그래서 S3 권한이 넓은 계정 안의 다른 사용자는 파일 이름, 크기, 시각을 볼 수 있다. 내용은 아래 문장이 막는다.
 # 로그인하지 않은 요청에는 aws:PrincipalArn이 없어 ArnNotEquals가 참이 되므로 함께 거부된다.
 # ---------------------------------------------------------------------------
 
@@ -132,15 +133,6 @@ resource "aws_s3_bucket_policy" "dump" {
         Principal = "*"
         NotAction = "s3:GetObject"
         Resource  = "${local.dump_arns[each.key]}/*"
-        Condition = { ArnNotEquals = { "aws:PrincipalArn" = var.dump_admin_arns } }
-      },
-      # 파일 이름, 이전 버전, 끊긴 업로드의 목록도 관리자만 본다. DB 작업 역할도 볼 수 없다.
-      {
-        Sid       = "DenyOthersList"
-        Effect    = "Deny"
-        Principal = "*"
-        Action    = ["s3:ListBucket", "s3:ListBucketVersions", "s3:ListBucketMultipartUploads"]
-        Resource  = local.dump_arns[each.key]
         Condition = { ArnNotEquals = { "aws:PrincipalArn" = var.dump_admin_arns } }
       },
       # 복제는 덤프를 다른 버킷으로 빼 가는 길이고, 버전 관리와 Object Lock은 지운 덤프를 남긴다.
