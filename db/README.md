@@ -63,7 +63,7 @@
 
 ## 일회성 DB 작업 (MEG-363)
 
-`Dockerfile`과 `job/db-job.sh`는 `psql` 17과 `migrations/*.sql`을 담은 이미지를 만든다. 기본 명령은 아래 넷이고, Supabase 데이터를 옮기는 명령 셋은 "데이터 이전"에 있다.
+`Dockerfile`과 `job/db-job.sh`는 `psql` 17, `migrations/*.sql`, 덤프를 받는 AWS CLI를 담은 이미지를 만든다. 기본 명령은 아래 넷이고, Supabase 데이터를 옮기는 명령 셋은 "데이터 이전"에 있다.
 
 | 명령 | 하는 일 | DB 역할 |
 |---|---|---|
@@ -125,6 +125,12 @@ Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮긴다. **실행 �
 - 덤프와 `source.txt`에는 따로 표시하지 않는다. `move`는 덤프의 사용자와 대응표의 옛 ID가 양쪽 모두 빠짐없이 같아야 실행되고, `verify`는 옮긴 데이터를 `source.txt`와 비교한다. 그래서 대응표의 환경이 맞으면 두 파일도 같은 환경의 것이어야 통과한다.
 - 막지 못하는 것: 계정 이전의 `export`에 다른 환경의 덤프를 넣은 경우. 그 덤프는 사람이 확인한다("계정 이전").
 
+**`load`와 `verify <파일>`이 파일을 얻는 방법 (MEG-370)**
+
+- `DUMP_BUCKET`이 있으면 필요한 파일만 그 버킷의 `<env>/`에서 `/work`로 받는다. `data.dump`, `mapping.csv`, `mapping-env.txt`, `source.txt`만 받고, 하나라도 받지 못하면 DB에 접속하기 전에 멈춘다. AWS CLI의 오류에는 버킷 이름이 들어갈 수 있어 고정 문구만 남긴다.
+- `DUMP_BUCKET`이 없으면 `/work`에 이미 있는 파일을 쓴다. 로컬 시험이 이 방식이고 이름도 자유다. `restore`는 언제나 `/work`만 본다.
+- AWS CLI의 버전을 올릴 때는 `Dockerfile`의 설명대로 PGP 서명을 확인하고 체크섬을 다시 계산한다.
+
 **`empty-target`이 멈추는 경우**
 
 - 적은 환경이 `DB_ENV`와 다르다. `cs_import`가 없다. `move`가 넣은 기록이 없다.
@@ -148,7 +154,7 @@ Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮긴다. **실행 �
 **시험:** Docker가 필요하고 CI에는 연결하지 않았다. `db/job/`, `db/supabase/`, `db/aurora/`를 고치면 직접 돌린다. 합성 데이터(`tests/move_seed.sql`)만 쓴다.
 
 ```powershell
-python -X utf8 db/tests/test_data_move.py   # 1분쯤, 컨테이너 2개
+python -X utf8 db/tests/test_data_move.py   # 1분쯤, 컨테이너 2개(파일 가져오기 시험은 가짜 S3까지 3개)
 python -X utf8 db/tests/test_freeze.py      # 30초 안쪽, 컨테이너 1개
 ```
 
