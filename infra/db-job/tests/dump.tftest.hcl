@@ -2,6 +2,9 @@
 # All providers are mocked. These tests NEVER call AWS. They check what is declared, not how AWS evaluates the policies;
 # the README "데이터 이전" section lists what a person checks after apply.
 mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "000000000000" }
+  }
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::000000000000:role/mock" }
   }
@@ -123,6 +126,14 @@ run "only_admins_write_and_only_the_own_job_reads" {
           Condition = { ArnNotEquals = { "aws:PrincipalArn" = ["arn:aws:iam::000000000000:user/test-admin"] } }
         },
         {
+          Sid       = "DenyOthersList"
+          Effect    = "Deny"
+          Principal = "*"
+          Action    = ["s3:ListBucket", "s3:ListBucketVersions", "s3:ListBucketMultipartUploads"]
+          Resource  = "arn:aws:s3:::test-owner-cs-db-dump-${e}"
+          Condition = { ArnNotEquals = { "aws:PrincipalArn" = ["arn:aws:iam::000000000000:user/test-admin"] } }
+        },
+        {
           Sid       = "DenyOthersRetentionChange"
           Effect    = "Deny"
           Principal = "*"
@@ -132,7 +143,7 @@ run "only_admins_write_and_only_the_own_job_reads" {
         },
       ]
     ])
-    error_message = "The bucket policy must deny plain HTTP, everyone but the admins and the own job, and every write by non-admins."
+    error_message = "The bucket policy must deny plain HTTP, everyone but the admins and the own job, and every write or listing by non-admins."
   }
 
   assert {
@@ -141,10 +152,18 @@ run "only_admins_write_and_only_the_own_job_reads" {
       jsondecode(aws_iam_role_policy.task[e].policy).Statement == [
         { Sid = "ReadOwnDump", Effect = "Allow", Action = "s3:GetObject", Resource = "arn:aws:s3:::test-owner-cs-db-dump-${e}/${e}/*" }
         ] && jsondecode(aws_iam_role.task[e].assume_role_policy).Statement == [
-        { Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "ecs-tasks.amazonaws.com" } }
+        {
+          Effect    = "Allow"
+          Action    = "sts:AssumeRole"
+          Principal = { Service = "ecs-tasks.amazonaws.com" }
+          Condition = {
+            StringEquals = { "aws:SourceAccount" = "000000000000" }
+            ArnLike      = { "aws:SourceArn" = "arn:aws:ecs:ap-northeast-2:000000000000:*" }
+          }
+        }
       ]
     ])
-    error_message = "The task role reads its own environment's prefix and nothing else, and only ECS tasks may assume it."
+    error_message = "The task role reads its own environment's prefix and nothing else, and only this account's ECS tasks may assume it."
   }
 
   assert {
