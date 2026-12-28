@@ -2,7 +2,7 @@
 
 **위에서 아래로 따라 한다.** 원본 DB `cs_<env>`가 Aurora로 옮겨 간 뒤에 쓰는 절차다. 복원 시험은 [복원 시험](aurora-restore-drill.md)을 따른다.
 
-> **일부만 실제로 해 봤다(MEG-366).** 2026-12-28에 stg에서 [복원 시험](aurora-restore-drill.md)을 했다. 운영에 쓰기 전에 이 절차를 stg로 한 번 연습한다. AI는 실행하지 않는다.
+> **일부만 실제로 해 봤다(MEG-366).** 2026-12-28에 stg에서 [복원 시험](aurora-restore-drill.md)을 했다. 그 시험은 사람의 승인을 받아 AI 세션이 실행했다. 운영에 쓰기 전에 이 절차를 stg로 한 번 연습한다. 실제 손상 때는 사람이 실행한다.
 >
 > - **확인한 것:** 새 클러스터로 복원하기(3단계), DB 하나를 옮기는 작업(5단계의 `Invoke-DbCopy`. 복원한 클러스터 안의 작은 시험 DB로만), 지우기(7단계).
 > - **해 보지 않은 것:** `Stop-App`과 `Start-App`, `Set-PurgeSchedule`, `Sync-RestoredPassword`, 원래 클러스터로 옮기기, `Switch-RestoredDb`. 가짜 응답으로만 확인했다. 실제 데이터 양에서 걸리는 시간도 모른다.

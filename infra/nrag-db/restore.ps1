@@ -428,7 +428,7 @@ function Sync-RestoredPassword {
   }
 }
 
-# 시크릿을 함께 써서 클러스터를 지울 수 없을 때만 쓴다. 클러스터와 데이터는 남고 ACU 요금이 멈춘다.
+# Remove-RestoredCluster가 먼저 부른다. 시크릿을 함께 써서 클러스터를 지울 수 없을 때는 이것만 쓴다. 클러스터와 데이터는 남고 ACU 요금이 멈춘다.
 function Remove-RestoredInstance {
   Assert-Restored
   foreach ($i in Get-RestoredInstance) {
