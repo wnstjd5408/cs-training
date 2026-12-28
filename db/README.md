@@ -104,8 +104,10 @@ Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮긴다. **실행 �
 | `supabase/freeze.sql` | 앱 역할의 쓰기·시퀀스·함수 권한을 거두고 `pg_cron` 예약을 끈다. 읽기는 남긴다 | Supabase, `postgres` 역할 |
 | `supabase/unfreeze.sql` | 위에서 거둔 권한과 끈 예약을 그대로 되살린다 | Supabase, `postgres` 역할 |
 | `job/checksums.sql` | 표마다 행 수와 체크섬을 낸다. 읽기만 한다 | Supabase에서는 사람이 `psql`로, Aurora에서는 `verify`가 |
-| `load <덤프> <대응표>` | `/work`의 덤프와 `mapping.csv`를 임시 스키마 `cs_import`에 넣는다 | 일회성 DB 작업, `cs_owner_<env>` |
+| `aurora/purge-off.sql`, `purge-on.sql` | 옮기고 대조하는 동안 Aurora의 대화 정리 예약을 끄고, 끝나면 켠다 | `infra/nrag-db/apply.ps1`, 마스터 |
+| `load <덤프> <대응표>` | `/work`의 덤프와 `mapping.csv`를 임시 스키마 `cs_import`에 넣는다. 대응표의 환경을 먼저 확인한다 | 일회성 DB 작업, `cs_owner_<env>` |
 | `move [N]` | `cs_import`의 데이터를 새 ID로 바꿔 `public`에 넣고 시퀀스를 맞춘다. 트랜잭션 하나다 | 일회성 DB 작업, `cs_owner_<env>` |
+| `empty-target <env>` | `move`가 넣은 데이터를 비우고 시퀀스를 처음으로 돌린다. **공개하기 전에 다시 옮길 때만, 사람이 승인한 뒤 쓴다** | 일회성 DB 작업, `cs_owner_<env>` |
 | `drop-import` | `cs_import`를 지운다. 다른 명령은 스스로 지우지 않는다 | 일회성 DB 작업, `cs_owner_<env>` |
 
 **`move`가 `public`에 쓰기 전에 멈추는 경우**
@@ -117,6 +119,19 @@ Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮긴다. **실행 �
 - 계정이 지워진 사용자의 옛 ID가 원장 키에 남아 있는데 `N`이 그 수와 다르다(기본 0).
 - `load` 뒤에 표 구조가 바뀌었거나, 넣을 때 값을 바꿀 수 있는 트리거가 있거나, 표끼리 서로 참조해 순서를 정할 수 없다.
 
+**`load`가 DB에 접속하기 전에 환경을 확인하는 방법**
+
+- `import_accounts verify --mark`는 사용자 풀의 이름으로 환경을 확인하고, 대조가 일치할 때만 `mapping-env.txt`에 환경과 `mapping.csv`의 sha256을 적는다. `load`는 이 파일이 없거나, 환경이 `DB_ENV`와 다르거나, 해시가 다르면 멈춘다.
+- 덤프와 `source.txt`에는 따로 표시하지 않는다. `move`는 덤프의 사용자와 대응표의 옛 ID가 양쪽 모두 빠짐없이 같아야 실행되고, `verify`는 옮긴 데이터를 `source.txt`와 비교한다. 그래서 대응표의 환경이 맞으면 두 파일도 같은 환경의 것이어야 통과한다.
+- 막지 못하는 것: 계정 이전의 `export`에 다른 환경의 덤프를 넣은 경우. 그 덤프는 사람이 확인한다("계정 이전").
+
+**`empty-target`이 멈추는 경우**
+
+- 적은 환경이 `DB_ENV`와 다르다. `cs_import`가 없다. `move`가 넣은 기록이 없다.
+- `move`의 트랜잭션보다 나중에 생기거나 고쳐진 행이 하나라도 있다. 로그인하면 `rate_limit_counters`에 행이 생기므로 그 표도 본다.
+- **알 수 없는 것:** 공개한 뒤 읽기만 했거나, 행을 지우기만 했거나, 카운터가 이미 지워진 경우. 이 검사만 믿지 않고 공개한 뒤에는 쓰지 않는다.
+- 마이그레이션 이력(`db_job`), `rate_limit_counters`, `cs_import`의 덤프 사본은 지우지 않는다.
+
 **알아 둘 것**
 
 - **사용자 ID 열은 외래 키로 찾는다.** `profiles.user_id`와, 그 값을 직접 또는 다른 표를 거쳐 참조하는 열이다. 글자 안에 ID가 섞인 열은 `idempotency_key` 하나이고 `move.sql`이 따로 바꾼다.
@@ -124,10 +139,11 @@ Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮긴다. **실행 �
 - **시퀀스**는 가장 큰 번호의 다음과 원본의 다음 번호 중 큰 쪽으로 맞춘다. 원본에서 지운 노트의 번호를 새 노트가 다시 쓰지 않는다.
 - **옮기지 않는 표**는 `rate_limit_counters` 하나다. `move`와 `verify`가 이유와 함께 출력한다.
 - **`cs_import`**는 앱 역할이 볼 수 없다. 대조와 백업에 쓰는 `cs_backup_<env>`만 읽는다. 이 스키마가 있는 동안 전체 덤프를 뜨면 옮긴 데이터가 두 번 들어간다.
-- **체크섬**은 `psql`로만 뽑을 수 있다(`\gexec`). 열 순서, 행 순서, 정렬 규칙, 시간대·날짜·숫자 표시 설정이 달라도 같은 데이터면 같은 값이 나온다. ID는 대응표로 되돌려 계산하므로 `drop-import` 전에만 원본과 비교할 수 있다.
+- **체크섬**은 `psql`로만 뽑을 수 있다(`\gexec`). 열 순서, 행 순서, 정렬 규칙, 시간대·날짜·숫자 표시 설정이 달라도 같은 데이터면 같은 값이 나온다. ID는 대응표로 되돌려 계산하므로 `drop-import` 전에만 원본과 비교할 수 있다. MEG-365 전의 `verify`와는 계산 방식이 달라, 그때 저장한 출력과 비교하지 않고 새로 뽑는다.
+- **`verify`는 시퀀스도 본다.** 다음 번호가 이미 있는 가장 큰 번호 이하이면 실패한다. 원본의 다음 번호와 같은지는 비교하지 않는다.
 - **로그**에는 표·열 이름과 개수만 나온다.
 
-**시험:** Docker가 필요하고 CI에는 연결하지 않았다. `db/job/`이나 `db/supabase/`를 고치면 직접 돌린다. 합성 데이터(`tests/move_seed.sql`)만 쓴다.
+**시험:** Docker가 필요하고 CI에는 연결하지 않았다. `db/job/`, `db/supabase/`, `db/aurora/`를 고치면 직접 돌린다. 합성 데이터(`tests/move_seed.sql`)만 쓴다.
 
 ```powershell
 python -X utf8 db/tests/test_data_move.py   # 1분쯤, 컨테이너 2개

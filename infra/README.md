@@ -940,13 +940,13 @@ Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 
 적용한 마이그레이션을 되돌리는 명령은 없다. 되돌리는 SQL을 새 마이그레이션으로 만든다.
 
-**복원의 한계:** `restore`는 `/work`에 있는 `pg_dump -Fc --data-only --schema=public` 파일을 읽는다. 덤프를 Fargate의 `/work`로 가져오는 방법은 아직 없고, 덤프를 둘 곳과 읽기 권한은 사람이 정한다. 지금은 로컬 시험으로만 확인했다. Supabase 데이터는 `restore`가 아니라 아래 "데이터 이전"으로 옮긴다.
+**복원의 한계:** `restore`는 `/work`에 있는 `pg_dump -Fc --data-only --schema=public` 파일을 읽는다. 덤프를 Fargate의 `/work`로 가져오는 기능은 아직 없다. 전용 비공개 S3 버킷을 쓰기로 했지만(2026-12-28 결정) 버킷 생성은 승인 전이다. 지금은 로컬 시험으로만 확인했다. Supabase 데이터는 `restore`가 아니라 아래 "데이터 이전"으로 옮긴다.
 
 **되돌리기:** 실행 중인 태스크가 없는지 보고 "정리(삭제) 방법" 7단계의 `db-job/` 부분을 따른다. DB에 적용한 내용은 남는다.
 
 ### 데이터 이전 (MEG-365)
 
-> **아직 실제로 실행할 수 없다.** 덤프와 대응표를 Fargate의 `/work`로 옮기는 방법을 사람이 정하지 않았다. 5단계의 `load`와 6단계의 대조가 이것을 기다린다. 지금은 로컬 PostgreSQL 17과 합성 데이터로만 확인했다.
+> **아직 실제로 실행할 수 없다.** 파일은 전용 비공개 S3 버킷에 암호화해 잠깐 두고 Fargate의 `/work`로 가져오기로 했다(2026-12-28 결정). 버킷 생성은 아직 승인 전이고, 버킷·읽기 권한·가져오는 코드는 만들지 않았다. 5단계의 `load`와 6단계의 대조가 이것을 기다린다. 지금은 로컬 PostgreSQL 17과 합성 데이터로만 확인했다.
 
 Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮기고 대조한다. 사람이 승인된 전환일(또는 stg 연습일)에 순서대로 실행한다. 설계는 MEG-327 "Aurora 이전 설계 보고서 v1" 4.6절이고, 명령의 규칙은 [db/README.md](../db/README.md)의 "데이터 이전"에 있다.
 
@@ -955,7 +955,7 @@ Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮기고 대조한다
 1. Vercel 앱이 점검 모드다(MEG-356). 켠 뒤 5분 넘게 지나 진행 중이던 AI 작업이 끝났다.
 2. 이미지 삭제 작업이 남지 않았다. 권한을 거두면 처리 결과를 기록할 수 없다. Supabase에서 `select count(*) from public.storage_delete_jobs where status <> 'done';`이 0이거나, 남은 것을 어떻게 할지 정했다.
 3. Aurora에 `migrate`가 끝났고 `status`의 "남음"이 0개다. `rate_limit_counters`를 뺀 표가 모두 비어 있다.
-4. 계정 이전의 `verify`가 0으로 끝나 `mapping.csv`가 있다("계정 이전"). 그 뒤로 계정을 만들거나 지우지 않았다.
+4. 계정 이전의 `verify --mark`가 0으로 끝나 `mapping.csv`와 `mapping-env.txt`가 있다("계정 이전"). 그 뒤로 계정을 만들거나 지우지 않았고, 전환이 끝날 때까지 하지 않는다.
 
 **파일**
 
@@ -965,7 +965,8 @@ Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮기고 대조한다
 |---|---|---|
 | `data.dump` | `public`의 모든 데이터. 사용자 데이터가 들어 있다 | 대조가 맞고 AWS를 공개한 직후. 연습이나 이전을 중단하면 그날 |
 | `source.txt` | 표 이름, 행 수, 체크섬 | `data.dump`와 같이 |
-| `mapping.csv` | 옛 ID와 새 ID | "계정 이전"의 표를 따른다(되돌리기 기간이 끝난 뒤) |
+| `mapping.csv`, `mapping-env.txt` | 옛 ID와 새 ID, 대응표의 환경과 해시 | "계정 이전"의 표를 따른다(되돌리기 기간이 끝난 뒤) |
+| S3 버킷에 올린 사본 | 위 파일 네 개 | 대조가 맞은 직후. 연습이나 이전을 중단하면 그날 |
 | Aurora의 `cs_import` 스키마 | 덤프와 대응표의 사본 | 공개한 뒤 `drop-import`로 |
 
 **실행 순서**
@@ -985,7 +986,10 @@ function Invoke-Source([string] $Command) {
    ```powershell
    Invoke-Source 'psql "$SUPABASE_DB_URL" -X -qAt -v ON_ERROR_STOP=1 -f /db/supabase/freeze.sql'
    ```
-   잠금을 10초 안에 얻지 못했다는 오류가 나면 아무것도 바뀌지 않은 것이다. 잠시 뒤 다시 실행한다. 이제부터 `postgres` 역할로도 쓰지 않는다(SQL Editor, 노트 가져오기 등). 이 SQL은 그 쓰기를 막지 못한다.
+   잠금을 10초 안에 얻지 못했다는 오류가 나면 아무것도 바뀌지 않은 것이다. 잠시 뒤 다시 실행한다. 이제부터 아래 셋을 하지 않는다. 이 SQL은 이것들을 막지 못한다.
+   - `postgres` 역할로 쓰기(SQL Editor, 노트 가져오기 등)
+   - Supabase 대시보드나 API에서 Auth 계정 지우기. `public`의 그 사용자 행도 함께 지워진다
+   - 되돌리기 기간에 Supabase의 권한 바꾸기. `unfreeze.sql`이 `freeze.sql`을 실행할 때의 쓰기 권한으로 되돌린다
 2. **원본의 체크섬을 뽑는다(읽기 전용).** 표 26줄이 나와야 한다.
    ```powershell
    Invoke-Source 'psql "$SUPABASE_DB_URL" -X -qAt -f /db/job/checksums.sql -o /out/source.txt'
@@ -995,15 +999,18 @@ function Invoke-Source([string] $Command) {
    ```powershell
    Invoke-Source 'pg_dump "$SUPABASE_DB_URL" -Fc --data-only --schema=public --exclude-table-data=public.rate_limit_counters -f /out/data.dump'
    ```
-4. **`data.dump`, `mapping.csv`, `source.txt`를 작업의 `/work`로 옮긴다.** 방법은 아직 정하지 않았다.
-5. **넣고 옮긴다.** `Invoke-DbJob`은 위 "실행"의 함수다.
+4. **`data.dump`, `mapping.csv`, `mapping-env.txt`, `source.txt`를 작업의 `/work`로 옮긴다.** 전용 비공개 S3 버킷을 거친다. 버킷을 만든 뒤 명령을 여기에 적는다.
+5. **Aurora의 대화 정리 예약을 끄고, 넣고 옮긴다.** 예약은 매일 03:00 KST에 7일 지난 대화를 지운다. `move`와 `verify` 사이에 돌면 대조가 틀린다. `$common`은 "일회성 DB 작업"의 준비 1단계에서 정한 값이고, `Invoke-DbJob`은 위 "실행"의 함수다. `$common`의 환경이 `$e`와 같은지 먼저 본다.
    ```powershell
+   ./infra/nrag-db/apply.ps1 -File ../../db/aurora/purge-off.sql @common    # active가 false인 한 행
    Invoke-DbJob load, data.dump, mapping.csv    # "임시 스키마에 넣었다."
    Invoke-DbJob move                            # 표마다 행 수, 옮기지 않은 표, "이전 완료."
    ```
-6. **대조한다.** `대조 일치`와 종료 코드 0이 나와야 한다. 다르면 공개하지 않는다.
+   `updated 0 rows` 오류면 예약이 아직 없는 것이다. 그대로 진행하고, 6단계 뒤에 `purge-on.sql` 대신 `db/migrations/cluster/02_purge_schedule.sql`로 예약을 만든다.
+6. **대조한다.** `대조 일치`와 종료 코드 0이 나와야 한다. 다르면 공개하지 않는다. **맞으면 예약을 다시 켠다.** 켜지 않으면 7일 지난 대화가 계속 쌓인다. 이전을 중단할 때도 켠다.
    ```powershell
    Invoke-DbJob verify, source.txt
+   ./infra/nrag-db/apply.ps1 -File ../../db/aurora/purge-on.sql @common     # active가 true인 한 행
    ```
 7. **사람이 결과를 확인하고 AWS를 공개한다.** 공개한 뒤에는 `verify`가 원본과 달라지는 것이 정상이다.
 8. **임시 스키마와 파일을 지운다.** 6단계가 끝나기 전에는 지우지 않는다. 지우면 ID를 되돌려 비교할 수 없다.
@@ -1018,18 +1025,37 @@ function Invoke-Source([string] $Command) {
 
 | 보이는 것 | 할 일 |
 |---|---|
-| `대응표에 …`(중복, 형식, 머리글) | `mapping.csv`를 손으로 고치지 않는다. "계정 이전"의 `map`과 `verify`를 다시 실행한다 |
+| `대응표에 …`(중복, 형식, 머리글) | `mapping.csv`를 손으로 고치지 않는다. "계정 이전"의 `map`과 `verify --mark`를 다시 실행한다 |
+| `대응표는 … 환경의 것인데 …` | 다른 환경의 파일이다. `$e`, `$dir`, 올린 파일을 확인한다. 표지를 손으로 고치지 않는다 |
+| `환경 표지…가 없다`, `이 대응표의 것이 아니다` | "계정 이전"의 `verify --mark`를 다시 실행하고 `mapping.csv`와 `mapping-env.txt`를 함께 옮긴다 |
 | `덤프에만 있는 …`, `대상에만 있는 …` | 두 DB의 구조가 다르다. 빠진 마이그레이션을 찾아 적용하고 덤프부터 다시 한다 |
 | `임시 스키마 cs_import가 이미 있다` | 먼저 넣은 것이 맞으면 `move`로 간다. 새 덤프나 대응표로 바꾸려면 `drop-import` 뒤 `load`를 다시 한다 |
 | `대응표에 없는 사용자`, `대응표에만 있고 덤프에 없는 사용자` | 대응표와 덤프의 시점이나 환경이 다르다. 계정 이전의 `export`부터 다시 해 대응표를 만들고 `drop-import` → `load` → `move`를 실행한다 |
-| `대상 표가 비어 있지 않다` | 이미 옮겼는지 `verify`로 먼저 확인한다. 다른 행이 있으면 누가 넣었는지 찾는다. 지우는 것은 사람이 승인한다 |
+| `대상 표가 비어 있지 않다` | 이미 옮겼는지 `verify`로 먼저 확인한다. `move`가 넣은 것이면 아래 "다시 옮기기"를 따른다. 다른 행이 있으면 누가 넣었는지 찾는다. 지우는 것은 사람이 승인한다 |
 | `형식이 예상과 다른 값`, `앞부분이 그 행의 사용자와 다른 값` | 앱이 만들지 않은 원장 행이다. Supabase에서 그 행을 읽어 출처를 확인하고 이슈에 개수를 남긴다. 처리 방법은 사람이 정한다 |
 | `계정이 지워진 사용자 N명의 옛 ID` | 계정을 지우면 원장의 `user_id`는 비지만 키에는 옛 ID가 남는다. Supabase에서 아래 SQL로 N을 확인하고, 맞으면 `Invoke-DbJob move, N`으로 실행한다. 그 사람들의 ID는 아무 계정과도 이어지지 않는 임의의 값으로 바뀐다 |
 | `옛 사용자 ID가 든 행 …` | 노트 본문처럼 바꾸는 방법이 정해지지 않은 자리에 ID가 있다. 값을 읽어 보고 원본을 고칠지, 변환을 더할지 사람이 정한다 |
 | `load 뒤에 바뀐 열` | `drop-import` 뒤 덤프부터 다시 한다 |
 | `트리거나 규칙`, `시퀀스`, `서로 참조해` | 새 마이그레이션이 이 도구의 가정을 깼다. PR로 `db/job/move.sql`을 고친다 |
 | `확정됐는지 알 수 없다` | 위 "확정됐을 수 있다고 나올 때" 1단계로 도는 세션이 없는지 본 뒤 `verify`를 실행한다. 트랜잭션이 하나라 일부만 남는 경우는 없다. 행이 모두 0이면 취소된 것이므로 다시 실행하고, 행이 있으면 옮긴 것이므로 6단계로 간다. `load`였다면 다시 실행한다. 이미 들어갔으면 `이미 있다`로 멈춘다 |
-| `대조 값이 다르다` | 공개하지 않는다. `다른 표`를 이슈에 적는다. 1단계 뒤에 원본이 바뀌었는지 보려면 2단계를 다시 실행해 두 `source.txt`를 비교한다 |
+| `대조 값이 다르다` | 공개하지 않는다. `다른 표`를 이슈에 적는다. 1단계 뒤에 원본이 바뀌었는지 보려면 2단계를 다시 실행해 두 `source.txt`를 비교한다. `ai_conversations`, `ai_conversation_selections`, `ai_turns`, `ai_turn_sources`만 다르면 5단계에서 Aurora의 정리 예약을 끄지 않았는지 본다. 원인을 고친 뒤 "다시 옮기기"를 따른다 |
+| `다음 번호가 이미 있는 번호와 겹친다` | 새 행을 넣으면 번호가 겹쳐 실패한다. 공개하지 않는다. 옮긴 뒤 누가 시퀀스를 바꿨는지 확인하고 "다시 옮기기"를 따른다 |
+
+**다시 옮기기 (공개하기 전에만)**
+
+`move`가 확정된 뒤 대조가 틀렸거나, stg에서 다시 연습할 때 쓴다. **옮긴 데이터를 지우므로 사람이 승인한 뒤 실행한다. AWS를 공개한 뒤에는 쓰지 않는다.** 앱이 쓴 데이터까지 지워지고 되돌릴 수 없다.
+
+1. AWS를 공개하지 않았는지 확인한다. 이슈에 승인한 사람과 까닭을 남긴다.
+2. 환경 이름을 직접 적어 실행한다. `move`가 넣은 표를 비우고 시퀀스를 처음으로 돌린다. 마이그레이션 이력은 남는다.
+   ```powershell
+   Invoke-DbJob empty-target, stg
+   ```
+3. 같은 덤프로 다시 하면 5단계의 `move`부터 한다. 덤프나 대응표를 바꾸면 `Invoke-DbJob drop-import`를 실행하고 `load`부터 한다. **순서를 바꾸지 않는다.** `cs_import`를 먼저 지우면 `empty-target`을 쓸 수 없다.
+
+| 보이는 것 | 할 일 |
+|---|---|
+| `move 뒤에 생기거나 고쳐진 행` | 앱이나 사람이 쓴 데이터일 수 있다. 비우지 않는다. 로그인만 해도 `rate_limit_counters`에 나온다. 어떤 행인지 확인하고 처리 방법은 사람이 정한다 |
+| `move가 넣은 기록이 없다`, `cs_import가 없다` | 이 작업이 넣은 데이터인지 알 수 없어 멈춘 것이다. 처리 방법은 사람이 정한다 |
 
 지워진 계정 수를 확인하는 SQL(Supabase, 읽기 전용):
 
@@ -1052,6 +1078,8 @@ where l.user_id is null and not exists (select from public.profiles p where p.us
 4. Vercel 점검 모드를 푼다. Supabase에는 옛 사용자 ID가 그대로 있어 ID를 되돌리지 않는다.
 
 `freeze.sql`은 원래 권한을 Supabase의 `cs_freeze` 스키마에 적어 둔다. 되돌리기 기간(2주)이 끝날 때까지 지우지 않는다. 연습에서는 두 SQL을 모두 실행해 본다.
+
+> **사람 결정 필요: 되돌리기 기간의 대화 보관.** `freeze.sql`이 Supabase의 정리 예약을 끄므로, 되돌리기 기간(2주) 동안 Supabase에 남은 CS Agent 대화는 7일 보관 기준을 넘긴다. 받아들일지, 따로 지울지 아직 정하지 않았다. 코드와 문서로만 확인했다.
 
 ## NRAG 앱·동기화 권한 (MEG-306)
 
@@ -1546,7 +1574,7 @@ terraform destroy "-target=aws_iam_role_policy.auth"   # stg만이면 1 to destr
 | `import.csv`, `import-retry.csv` | 이메일, **비밀번호 해시** | `verify`가 0으로 끝난 직후. 이전을 중단하면 그날 |
 | `*.tmp`(예: `import.csv.tmp`) | 쓰는 도중 스크립트가 죽으면 남는 임시 파일. **비밀번호 해시나 초기 비밀번호가 들어 있을 수 있다** | 스크립트가 중간에 죽은 것을 안 직후. 늦어도 해시 파일을 지울 때 |
 | `initial-passwords.csv` | 새로 준 초기 비밀번호 | 각 사용자에게 전달한 직후 |
-| `accounts.json`, `mapping.csv` | 옛 ID, 이메일, 대응표(해시 없음) | 되돌리기 기간(전환 뒤 2주)이 끝난 뒤. stg 연습이면 연습이 끝난 뒤 |
+| `accounts.json`, `mapping.csv`, `mapping-env.txt` | 옛 ID, 이메일, 대응표와 그 환경 표지(비밀번호 해시 없음) | 되돌리기 기간(전환 뒤 2주)이 끝난 뒤. stg 연습이면 연습이 끝난 뒤 |
 
 **시작 조건**
 
@@ -1626,14 +1654,16 @@ uv run python -m scripts.import_accounts retry @target --apply
 
 ```powershell
 uv run python -m scripts.import_accounts map @target
-uv run python -m scripts.import_accounts verify @target
+uv run python -m scripts.import_accounts verify @target --mark
 ```
+
+`--mark`는 대조가 일치할 때만 `mapping-env.txt`에 환경 이름과 대응표의 해시를 적는다. 데이터 이전의 `load`가 이 파일로 다른 환경의 대응표를 거부한다. `map`을 다시 실행했으면 `verify --mark`도 다시 한다.
 
 `verify`가 0이면 옮길 계정 수, Cognito 계정 수, 대응표 줄 수가 같고 모두 로그인할 수 있는 상태다. 0이 나오면 해시 파일을 지운다.
 
 ```powershell
 Remove-Item "$dir\import.csv", "$dir\import-retry.csv", "$dir\source.sql", "$dir\*.tmp" -ErrorAction SilentlyContinue
-Get-ChildItem $dir -Name     # accounts.json, mapping.csv(와 전달 전의 initial-passwords.csv)만 남아야 한다
+Get-ChildItem $dir -Name     # accounts.json, mapping.csv, mapping-env.txt(와 전달 전의 initial-passwords.csv)만 남아야 한다
 ```
 
 | 출력 | 할 일 |
