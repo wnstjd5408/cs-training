@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useMatch, useNavigate, useParams } from 'react-router'
 import { Button, StateMessage } from '../../components/index.ts'
 import { glossaryTermPath, operatorPaths } from '../../routes/paths.ts'
+import { useMaintenance } from '../../maintenance/useMaintenance.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
 import { listTerms } from './glossaryApi.ts'
 import type { GlossaryTerm } from './glossaryApi.ts'
@@ -14,6 +15,7 @@ type Load = { status: 'loading' } | { status: 'error' } | { status: 'ready'; ter
 export default function GlossaryPage() {
   const navigate = useNavigate()
   const operatorFetch = useOperatorApi()
+  const { handleMaintenance } = useMaintenance()
   const { termId } = useParams()
   const creating = useMatch(operatorPaths.glossaryNew) !== null
   const [load, setLoad] = useState<Load>({ status: 'loading' })
@@ -21,18 +23,20 @@ export default function GlossaryPage() {
   const [attempt, setAttempt] = useState(0)
   // 저장하면 폼을 새로 그려 서버에 저장된 설명·이미지를 다시 읽는다.
   const [formVersion, setFormVersion] = useState(0)
+  // 마지막으로 저장한 용어. 이 용어를 다시 읽는 것은 화면을 처음 여는 조회가 아니다.
+  const [savedId, setSavedId] = useState<number | null>(null)
 
   useEffect(() => {
     let current = true
     // 권한 상실(401·403)이면 operatorFetch가 이미 로그인 상태를 다시 읽는다. 여기서는 일반 실패와 같이 다룬다.
     listTerms(operatorFetch).then(
       (terms) => current && setLoad({ status: 'ready', terms }),
-      () => current && setLoad({ status: 'error' }),
+      (failure) => current && !handleMaintenance(failure) && setLoad({ status: 'error' }),
     )
     return () => {
       current = false
     }
-  }, [attempt, operatorFetch])
+  }, [attempt, operatorFetch, handleMaintenance])
 
   if (load.status === 'loading') {
     return (
@@ -83,6 +87,7 @@ export default function GlossaryPage() {
     const prefix = current ? '' : `‘${saved.label}’ `
     setNotice(imageError ? { text: `${prefix}${imageError}`, failed: true } : { text: `${prefix}사전 설명을 저장했어요.`, failed: false })
     if (!current) return
+    setSavedId(saved.id)
     setFormVersion((version) => version + 1)
     navigate(glossaryTermPath(saved.id))
   }
@@ -134,6 +139,7 @@ export default function GlossaryPage() {
               key={`${selected?.id ?? 'new'}:${formVersion}`}
               term={selected}
               terms={terms}
+              reread={selected !== null && selected.id === savedId}
               onSaved={afterSave}
               onDeleted={afterDelete}
               onCancel={() => navigate(operatorPaths.glossary)}

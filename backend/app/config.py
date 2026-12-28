@@ -96,6 +96,24 @@ def image_storage(environ: Mapping[str, str] | None = None) -> str:
     return value
 
 
+# 전환용 점검 모드(MEG-356). 켜면 /api/health를 뺀 모든 /api 요청이 503 maintenance다(middleware.py).
+MAINTENANCE_MODE = "MAINTENANCE_MODE"
+_MAINTENANCE_ON = ("1", "true", "yes", "on")
+_MAINTENANCE_OFF = ("", "0", "false", "no", "off")
+
+
+def maintenance_mode(environ: Mapping[str, str] | None = None) -> bool:
+    """없거나 비면 꺼짐. 모르는 값은 오류다. 켠 줄 알고 옛 DB에 계속 쓰거나, 끈 줄 알고 계속 막는 일을 막는다."""
+    env = os.environ if environ is None else environ
+    value = env.get(MAINTENANCE_MODE, "").strip().lower()
+    if value in _MAINTENANCE_ON:
+        return True
+    if value in _MAINTENANCE_OFF:
+        return False
+    # 값 자체는 오류 문구에 넣지 않는다.
+    raise ConfigError(f"{MAINTENANCE_MODE} must be 1, true, yes, on, 0, false, no or off")
+
+
 # 인증 공급자(MEG-360). 로컬·Vercel은 비어 있으면 Supabase다. stg·prd는 필수다(REQUIRED_WHEN_DEPLOYED).
 AUTH_PROVIDER = "AUTH_PROVIDER"
 AUTH_PROVIDER_SUPABASE = "supabase"

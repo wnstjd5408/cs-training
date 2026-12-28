@@ -7,6 +7,7 @@ import { isApiError } from '../../api/client.ts'
 import { AiBox, Button, LinkButton, StateMessage, TextField } from '../../components/index.ts'
 import { Badge } from '../../components/Badge.tsx'
 import { operatorPaths } from '../../routes/paths.ts'
+import { useMaintenance } from '../../maintenance/useMaintenance.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
 import { IMAGE_REJECTED_MESSAGE, IMAGE_TYPES, isAllowedImage } from './imageRules.ts'
 import { ImageNotSavedError, getReport, saveDictionaryEntry } from './reportsApi.ts'
@@ -28,6 +29,7 @@ type Load = { key: string; report: Report } | { key: string; state: 'notFound' |
 export default function CorrectReportPage() {
   const { reportId } = useParams()
   const operatorFetch = useOperatorApi()
+  const { handleMaintenance } = useMaintenance()
   const [attempt, setAttempt] = useState(0)
   const [load, setLoad] = useState<Load | null>(null)
 
@@ -39,12 +41,12 @@ export default function CorrectReportPage() {
     const loadKey = `${reportId}:${attempt}`
     getReport(operatorFetch, Number(reportId)).then(
       (report) => live && setLoad({ key: loadKey, report }),
-      (failure) => live && setLoad({ key: loadKey, state: isApiError(failure, 'not_found') ? 'notFound' : 'failed' }),
+      (failure) => live && !handleMaintenance(failure) && setLoad({ key: loadKey, state: isApiError(failure, 'not_found') ? 'notFound' : 'failed' }),
     )
     return () => {
       live = false
     }
-  }, [reportId, attempt, operatorFetch])
+  }, [reportId, attempt, operatorFetch, handleMaintenance])
 
   return (
     <main>

@@ -49,6 +49,8 @@ CATALOG: dict[tuple[str, str | None], tuple[int, str]] = {
     ("internal_error", None): (500, "Internal server error"),
     ("ai_unavailable", None): (502, "AI service did not return a usable response"),
     ("service_unavailable", None): (503, "Service temporarily unavailable; retry later"),
+    # 전환용 점검 모드(MEG-356). service_unavailable과 나눈다. 화면은 그 코드를 'AI 질문만 닫힘'으로도 읽는다.
+    ("maintenance", None): (503, "Service is under maintenance; retry later"),
 }
 
 # fields[].reason별 고정 문구 (1.4.3, 1.4.6)
