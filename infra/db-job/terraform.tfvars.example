@@ -1,0 +1,10 @@
+# terraform.tfvars로 복사해 실제 값을 넣는다. terraform.tfvars는 커밋하지 않는다.
+
+# infra/app/terraform.tfvars의 owner와 같은 값.
+owner = "OWNER"
+
+# 이미지를 만들 커밋. `git rev-parse HEAD`의 40자.
+image_tag = "0000000000000000000000000000000000000000"
+
+# prd는 따로 승인받은 뒤 ["stg", "prd"]로 바꾼다.
+# environments = ["stg"]

@@ -1,7 +1,8 @@
 #Requires -Version 7.3
 <#
 .SYNOPSIS
-  NRAG DB 사용자 하나의 비밀번호를 새로 만들어 DB와 Secrets Manager 시크릿에 함께 넣는다(MEG-306). 사람이 실행한다.
+  DB 사용자 하나의 비밀번호를 새로 만들어 DB와 Secrets Manager 시크릿에 함께 넣는다(MEG-306). 사람이 실행한다.
+  -Kind reader·writer는 노트 검색 DB(nrag_<env>), owner·authenticator·backup은 원본 DB(cs_<env>)의 로그인 역할이다(MEG-363).
 
 .DESCRIPTION
   1. 영문·숫자 40자 비밀번호를 메모리에서 만든다. 파일이나 화면에 쓰지 않는다.
@@ -19,7 +20,7 @@
   ./set-password.ps1 -Kind reader -Environment stg -Owner <owner> -ClusterArn $cluster -MasterSecretArn $master -UserSecretArn $secrets.'reader-stg'
 #>
 param(
-  [Parameter(Mandatory)] [ValidateSet('reader', 'writer')] [string] $Kind,
+  [Parameter(Mandatory)] [ValidateSet('reader', 'writer', 'owner', 'authenticator', 'backup')] [string] $Kind,
   [Parameter(Mandatory)] [ValidateSet('stg', 'prd')] [string] $Environment,
   [Parameter(Mandatory)] [string] $Owner,
   [Parameter(Mandatory)] [ValidatePattern('^arn:aws:rds:')] [string] $ClusterArn,
@@ -30,7 +31,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$user = "nrag_${Kind}_${Environment}"
+# 원본 DB의 역할은 db/migrations/cluster/00_roles.sql, 노트 검색 역할은 01_roles.sql이 만든다.
+$app = $Kind -in 'owner', 'authenticator', 'backup'
+$user = $app ? "cs_${Kind}_${Environment}" : "nrag_${Kind}_${Environment}"
+$database = $app ? "cs_$Environment" : "nrag_$Environment"
+$secretPrefix = $app ? 'cs-db' : 'nrag'
+$rolesFile = $app ? 'db/migrations/cluster/00_roles.sql' : '01_roles.sql'
 
 # PowerShell 7.3+는 .exe에 따옴표를 그대로 넘기지만, pip로 깔린 aws.cmd에는 옛 방식으로 넘겨 시크릿 JSON이 깨진다.
 if ((Get-Command aws -CommandType Application | Select-Object -First 1).Source -notmatch '\.exe$') {
@@ -40,12 +46,12 @@ if ((Get-Command aws -CommandType Application | Select-Object -First 1).Source -
 # 클러스터·마스터 시크릿·사용자 시크릿이 모두 -Owner의 한 세트인지 확인한다. 아무것도 바꾸기 전에 한다.
 . (Join-Path $PSScriptRoot 'nrag-target.ps1')
 Assert-NragTarget -Owner $Owner -ClusterArn $ClusterArn -MasterSecretArn $MasterSecretArn -Region $Region `
-  -UserSecretArn $UserSecretArn -Kind $Kind -Environment $Environment
+  -UserSecretArn $UserSecretArn -SecretPrefix $secretPrefix -Kind $Kind -Environment $Environment
 
 # 사용자가 없으면 ALTER ROLE이 실패하고, PostgreSQL이 실패한 문장을 비밀번호째 오류 로그에 남긴다. 먼저 확인한다.
 $exists = aws rds-data execute-statement --region $Region --resource-arn $ClusterArn --secret-arn $MasterSecretArn `
   --database postgres --sql "SELECT count(*) FROM pg_roles WHERE rolname = '$user'" --output text --query 'records[0][0].longValue'
-if ($LASTEXITCODE -or $exists -ne '1') { throw "0/3 DB 사용자 $user 가 없다(결과: $exists). 01_roles.sql -Environment $Environment 를 먼저 적용한다." }
+if ($LASTEXITCODE -or $exists -ne '1') { throw "0/3 DB 사용자 $user 가 없다(결과: $exists). $rolesFile -Environment $Environment 를 먼저 적용한다." }
 
 $chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 $pw = -join (1..40 | ForEach-Object { $chars[[System.Security.Cryptography.RandomNumberGenerator]::GetInt32($chars.Length)] })
@@ -54,7 +60,7 @@ try {
   # 비밀번호는 영문·숫자뿐이라 SQL 문자열에 그대로 넣어도 따옴표가 깨지지 않는다.
   aws rds-data execute-statement --region $Region --resource-arn $ClusterArn --secret-arn $MasterSecretArn `
     --database postgres --sql "ALTER ROLE $user PASSWORD '$pw'" --output text --query numberOfRecordsUpdated | Out-Null
-  if ($LASTEXITCODE) { throw "1/3 ALTER ROLE $user 실패. 01_roles.sql을 먼저 적용했는지 본다." }
+  if ($LASTEXITCODE) { throw "1/3 ALTER ROLE $user 실패. $rolesFile 을 먼저 적용했는지 본다." }
   "1/3 DB 비밀번호 설정: $user"
 
   $secret = @{ username = $user; password = $pw } | ConvertTo-Json -Compress
@@ -66,6 +72,6 @@ try {
 }
 
 $check = aws rds-data execute-statement --region $Region --resource-arn $ClusterArn --secret-arn $UserSecretArn `
-  --database "nrag_$Environment" --sql 'SELECT current_user' --output text --query 'records[0][0].stringValue'
-if ($LASTEXITCODE -or $check -ne $user) { throw "3/3 접속 확인 실패(결과: $check). 시크릿과 01_roles.sql CONNECT 권한을 본다." }
+  --database $database --sql 'SELECT current_user' --output text --query 'records[0][0].stringValue'
+if ($LASTEXITCODE -or $check -ne $user) { throw "3/3 접속 확인 실패(결과: $check). 시크릿과 $database 의 CONNECT 권한을 본다." }
 "3/3 Data API 접속 확인: $check"
