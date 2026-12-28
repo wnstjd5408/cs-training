@@ -15,6 +15,7 @@ from app.config import (
     allowed_origins,
     auth_provider_name,
     check_required_settings,
+    db_rest_settings,
     deployed_outside_vercel,
     image_storage,
 )
@@ -67,6 +68,7 @@ def install_common_layer(app: FastAPI) -> None:
     check_required_settings()
     check_signing_key()
     image_storage()
+    db_rest_settings()
     if auth_provider_name() == AUTH_PROVIDER_COGNITO:
         # 풀 ID·클라이언트 ID의 모양까지 본다. AWS에는 묻지 않는다.
         CognitoSettings.from_env()
