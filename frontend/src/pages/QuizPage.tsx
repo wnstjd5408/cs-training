@@ -12,6 +12,7 @@ import { classifyQuizError, pollDelayMs, quizRetryAvailableAt, requestQuizToday 
 import type { QuizFailure } from '../quiz/quizToday.ts'
 import { QuizInteraction } from '../quiz/QuizInteraction.tsx'
 import { ReportControl } from '../reports/ReportControl.tsx'
+import { useMaintenance } from '../maintenance/useMaintenance.ts'
 import { userPaths } from '../routes/paths.ts'
 import styles from './QuizPage.module.css'
 
@@ -77,6 +78,7 @@ const LEVEL: Record<string, Difficulty> = { 하: 'low', 중: 'mid', 상: 'high' 
 export default function QuizPage() {
   const auth = useAuth()
   const { handleLoginRequired, openLoginPrompt } = useLoginPrompt()
+  const { handleMaintenance } = useMaintenance()
   // attempt: 사용자가 "다시 확인"·"다시 시도"를 누른 횟수, poll: generating이라 자동으로 다시 부른 횟수
   const [attempt, setAttempt] = useState(0)
   const [poll, setPoll] = useState(0)
@@ -115,6 +117,8 @@ export default function QuizPage() {
       },
       (error: unknown) => {
         if (!alive || String(currentSession()) !== account) return
+        // 만드는 중(generating)에 저절로 다시 부른 것이면 보던 화면을 바꾸지 않고 아래의 오류 안내를 쓴다.
+        if (poll === 0 && handleMaintenance(error)) return
         // HTTP 401 + login_required만 공통 로그인 안내로 처리한다. 다른 오류는 아래의 오류별 안내다.
         if (handleLoginRequired(error, { body: LOGIN_PROMPT_MESSAGES.quizBody })) {
           setResult({ key: attempt, account, view: { kind: 'login' } })
@@ -129,7 +133,7 @@ export default function QuizPage() {
       alive = false
       clearTimeout(timer)
     }
-  }, [canRequest, attempt, poll, handleLoginRequired, account])
+  }, [canRequest, attempt, poll, handleLoginRequired, handleMaintenance, account])
 
   useEffect(() => {
     if (waitingUntil === null) return
@@ -141,6 +145,8 @@ export default function QuizPage() {
   const recheck = () => {
     bodyRef.current?.focus({ preventScroll: true })
     setAttempt((value) => value + 1)
+    // 사용자가 직접 다시 부른 것이라 자동 재조회 횟수를 처음부터 센다.
+    setPoll(0)
   }
   const toNotes = <Link className={styles.link} to={userPaths.noteList}>{MESSAGES.toNotes}</Link>
 

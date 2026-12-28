@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useMatch, useNavigate, useParams } from 'react-router'
 import { Button, StateMessage } from '../../components/index.ts'
 import { glossaryTermPath, operatorPaths } from '../../routes/paths.ts'
+import { useMaintenance } from '../../maintenance/useMaintenance.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
 import { listTerms } from './glossaryApi.ts'
 import type { GlossaryTerm } from './glossaryApi.ts'
@@ -14,6 +15,7 @@ type Load = { status: 'loading' } | { status: 'error' } | { status: 'ready'; ter
 export default function GlossaryPage() {
   const navigate = useNavigate()
   const operatorFetch = useOperatorApi()
+  const { handleMaintenance } = useMaintenance()
   const { termId } = useParams()
   const creating = useMatch(operatorPaths.glossaryNew) !== null
   const [load, setLoad] = useState<Load>({ status: 'loading' })
@@ -27,12 +29,12 @@ export default function GlossaryPage() {
     // 권한 상실(401·403)이면 operatorFetch가 이미 로그인 상태를 다시 읽는다. 여기서는 일반 실패와 같이 다룬다.
     listTerms(operatorFetch).then(
       (terms) => current && setLoad({ status: 'ready', terms }),
-      () => current && setLoad({ status: 'error' }),
+      (failure) => current && !handleMaintenance(failure) && setLoad({ status: 'error' }),
     )
     return () => {
       current = false
     }
-  }, [attempt, operatorFetch])
+  }, [attempt, operatorFetch, handleMaintenance])
 
   if (load.status === 'loading') {
     return (
