@@ -102,9 +102,29 @@
    App ops는 `APP_DEPLOY_PRD_ENABLED`가 켜지기 전에는 prd를 받지 않는다. 없는 Environment를 가리키는 실행이 규칙 없는 Environment를 만들지 않게 하려는 것이다.
 2. 앱 기반에 prd를 더한다(infra/README "prd를 더할 때"). 이때 prd 배포 역할이 생긴다.
 3. stg 표와 같은 이름으로 값을 넣는다. `SITE_BYPASS_TOKEN`은 넣지 않는다. 값은 `prd` 키에서 가져온다. `ALB_DNS_NAME`은 stg와 같다(ALB 공유).
-4. 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 만든다. 이때부터 `main` push가 Release tree check를 통과하면 운영에 배포된다.
+4. 첫 배포 전에 prd의 S3, Cognito, PostgREST를 켠다(infra/README "prd를 더할 때" 8번). 태스크가 뜬 뒤에는 PostgREST를 켜는 배포가 멈춘다.
+5. 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 만든다. 이때부터 `main` push가 Release tree check를 통과하면 운영에 배포된다. **첫 배포가 끝나면 prd는 비밀번호 없이 열린다(D-083).** DNS를 바꾸기 전이라도 ALB 주소와 서비스 주소를 아는 사람은 들어올 수 있다.
+
+1~4번을 해도 태스크는 0개이고 루트 주소는 Vercel을 가리킨다.
 
 운영 배포는 STG 묶음 E2E에서 수락한 것과 같은 트리를 `main`에서 다시 빌드한다(D-084). Release tree check가 트리가 같은지 확인하고, 다르면 배포하지 않는다. 제품 테스트는 같은 트리로 `staging`에서 이미 돌았다.
+
+### 전환 전에 prd 확인하기
+
+DNS를 바꾸지 않고 ALB에 직접 접속한다. TLS 이름과 Host는 서비스 주소로 보낸다. 인증서에 루트 주소가 이미 들어 있어 경고 없이 연결돼야 한다. 배포 워크플로의 smoke도 같은 방식이다.
+
+```powershell
+$h   = "<루트 도메인>"
+$alb = aws elbv2 describe-load-balancers --region ap-northeast-2 --names <owner>-cs-app --query "LoadBalancers[0].DNSName" --output text
+curl.exe -sS -o NUL -w "%{http_code}`n" --connect-to "${h}:443:${alb}:443" "https://$h/health"
+Resolve-DnsName $h -Type A   # 전환 전후를 비교할 때 쓴다. prd를 만들기 전과 같아야 한다
+```
+
+- `200`: prd 태스크가 응답했다.
+- `503`: 규칙은 있고 태스크가 없다. 첫 배포 전에는 이것이 정상이다.
+- `403`: Host에 맞는 규칙이 없다. `infra/app`에 prd를 적용했는지 본다.
+
+브라우저로 볼 때는 그 PC의 `hosts` 파일에 ALB의 IP와 루트 도메인을 잠시 적는다. ALB의 IP는 바뀔 수 있으므로 확인할 때마다 `Resolve-DnsName $alb`로 다시 찾고, 끝나면 그 줄을 지운다. 이때 만든 데이터는 prd에 남는다.
 
 ## 공개 로그에 남기지 않는 것
 
