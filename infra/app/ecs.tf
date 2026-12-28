@@ -57,6 +57,9 @@ locals {
     DB_REST_URL = "http://127.0.0.1:${local.postgrest_port}"
   } }
   postgrest_backend_secret_keys = { for env in local.postgrest_envs : env => ["DB_REST_JWT"] }
+
+  # AUTH_PROVIDER = "cognito"인 환경(MEG-367). 기본은 비어 있다.
+  cognito_envs = toset([for env in var.environments : env if try(var.app_settings[env].AUTH_PROVIDER, "") == "cognito"])
 }
 
 # ---------------------------------------------------------------------------
@@ -168,6 +171,35 @@ data "aws_secretsmanager_secret" "db_authenticator" {
   for_each = local.postgrest_envs
 
   name = "${var.owner}-cs-db-authenticator-${each.key}"
+}
+
+# Cognito(MEG-367): ID만 봐서는 어느 환경의 풀인지 알 수 없다. cognito를 켠 환경에서만 풀과 클라이언트를 찾아
+# 이름이 infra/app-auth/main.tf의 규칙(<owner>-cs-app-<env>, <owner>-cs-app-<env>-backend)과 다르면 plan을 멈춘다.
+data "aws_cognito_user_pool" "app" {
+  for_each = local.cognito_envs
+
+  user_pool_id = var.app_settings[each.key].COGNITO_USER_POOL_ID
+
+  lifecycle {
+    postcondition {
+      condition     = self.name == "${local.name}-${each.key}"
+      error_message = "${each.key}의 COGNITO_USER_POOL_ID가 이 환경의 사용자 풀이 아니다(infra/app-auth의 user_pool_ids 출력에서 ${each.key} 값을 쓴다)."
+    }
+  }
+}
+
+data "aws_cognito_user_pool_client" "app" {
+  for_each = local.cognito_envs
+
+  user_pool_id = var.app_settings[each.key].COGNITO_USER_POOL_ID
+  client_id    = var.app_settings[each.key].COGNITO_CLIENT_ID
+
+  lifecycle {
+    postcondition {
+      condition     = self.name == "${local.name}-${each.key}-backend"
+      error_message = "${each.key}의 COGNITO_CLIENT_ID가 이 환경의 앱 클라이언트가 아니다(infra/app-auth의 client_ids 출력에서 ${each.key} 값을 쓴다)."
+    }
+  }
 }
 
 # ---------------------------------------------------------------------------

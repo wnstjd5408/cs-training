@@ -3,7 +3,7 @@
 # 비밀번호 8자 이상·문자 종류 강제 없음, 재설정은 운영자 직접. 이 폴더는 사람이 로컬에서만 plan·apply한다.
 #
 # 이 폴더를 적용해도 앱은 계속 Supabase Auth를 쓴다. 앱이 Cognito를 부르는 코드는 ④에서 만들고,
-# AUTH_PROVIDER=cognito는 Aurora 전환과 같은 배포에서만 켠다(설계 7절. infra/app/variables.tf가 그때까지 거부한다).
+# AUTH_PROVIDER=cognito는 Aurora 전환과 같은 배포에서만 켠다(설계 7절). infra/app/variables.tf는 그 환경의 PostgREST를 켰을 때만 받는다.
 #
 # infra/app과 폴더를 나눈 까닭: 앱 기반을 지워도 계정은 남긴다. 태스크 역할은 infra/app이 만들고, 여기서는
 # 이름으로 가리켜 정책만 붙인다. 역할을 데이터 소스로 조회하지 않는다. 조회하면 앱 기반을 먼저 지운 뒤에는
