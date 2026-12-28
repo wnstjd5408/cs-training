@@ -91,6 +91,7 @@ def test_the_same_request_reaches_the_database_when_off(network):
         ("DELETE", "/api/me", origin()),  # 잘못된 메서드
         ("GET", "/api/me", {}),  # 로그인하지 않음
         ("GET", "/api/admin/notes", {}),
+        ("GET", "/api/internal/evals/status", {}),  # OpenAPI 목록에 없는 경로
         ("POST", "/api/auth/login", {}),  # Origin 없음
         ("POST", "/api/auth/login", origin("https://evil.example")),
         ("PROPFIND", "/api/notes", {}),
