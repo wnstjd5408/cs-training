@@ -1,8 +1,10 @@
 """공통 계층이 읽는 환경변수. 값은 코드·로그·응답에 남기지 않는다."""
 
+import ipaddress
 import os
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 # 세션 쿠키 두 개(Q-N10, 2026-10-29 사람 결정). 액세스 토큰과, 서명한 만료 시각을 붙인 리프레시 토큰이다.
 SESSION_COOKIE = "cs_session"
@@ -30,7 +32,8 @@ APP_ENVS = (ENV_LOCAL, ENV_STG, ENV_PRD)
 # stg·prd가 시작할 때 있어야 하는 값. 없으면 요청을 받은 뒤에야 500이 나는 것들이다.
 # IMAGE_STORAGE는 다르다. 빠졌을 때 곧 없앨 Supabase를 조용히 쓰지 않게 한다(MEG-350, 2026-12-23 사람 결정).
 # AUTH_PROVIDER도 같은 까닭으로 필수다(MEG-360). cognito면 REQUIRED_WITH_COGNITO도 있어야 한다.
-# DB를 AWS로 옮기면(MEG-327) 그 이슈에서 이 목록을 함께 바꾼다. 그때까지 DB는 cognito에서도 Supabase다.
+# DB_REST_URL·DB_REST_JWT(MEG-364)는 선택 값이라 넣지 않는다. SUPABASE_*는 DB를 옮겨도 되돌리기 기간에는 둔다.
+# Supabase를 완전히 끌 때(MEG-327) 이 목록에서 뺀다.
 REQUIRED_WHEN_DEPLOYED = (
     "ALLOWED_ORIGINS",
     "SUPABASE_URL",
@@ -113,6 +116,65 @@ def auth_provider_name(environ: Mapping[str, str] | None = None) -> str:
         # 값 자체는 오류 문구에 넣지 않는다.
         raise ConfigError(f"AUTH_PROVIDER must be {AUTH_PROVIDER_SUPABASE} or {AUTH_PROVIDER_COGNITO}")
     return value
+
+
+# DB를 부를 PostgREST(MEG-364). 둘 다 비어 있으면 DB는 Supabase다(SUPABASE_URL의 /rest/v1).
+# 둘 다 있으면 DB 요청만 그쪽으로 간다. 인증과 이미지는 AUTH_PROVIDER와 IMAGE_STORAGE를 따른다.
+DB_REST_URL = "DB_REST_URL"
+DB_REST_JWT = "DB_REST_JWT"
+
+_DB_REST_URL_SHAPE = re.compile(r"(https?)://([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?((?:/[A-Za-z0-9._-]+)*)/?")
+_HOST_LABEL = re.compile(r"(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.IGNORECASE)
+_JWT_SHAPE = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
+
+
+@dataclass(frozen=True)
+class DbRestSettings:
+    # 주소와 토큰은 repr에서 뺀다. 로그·오류 추적에 값이 찍히지 않게 한다.
+    url: str = field(repr=False)
+    jwt: str = field(repr=False)
+
+
+def _valid_host(host: str) -> bool:
+    """httpx가 받지 않을 호스트를 시작할 때 거른다. 요청 때 나는 예외에는 주소가 들어간다."""
+    labels = host.split(".")
+    if not all(_HOST_LABEL.fullmatch(label) for label in labels):
+        return False
+    if not labels[-1].isdigit():
+        return True
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def db_rest_settings(environ: Mapping[str, str] | None = None) -> DbRestSettings | None:
+    """DB_REST_URL과 DB_REST_JWT. 둘 다 비면 None, 하나만 있거나 모양이 틀리면 오류다. 오류에는 변수 이름만 쓴다.
+
+    하나만 있을 때 Supabase를 쓰면 옮긴 DB 대신 옛 DB에 조용히 기록하므로 멈춘다.
+    주소는 `/rest/v1` 같은 앞부분까지 적는다. http는 토큰이 평문으로 나가므로 같은 태스크 안의 주소에만 허용한다(local은 예외).
+    """
+    env = os.environ if environ is None else environ
+    url, jwt = env.get(DB_REST_URL, "").strip(), env.get(DB_REST_JWT, "").strip()
+    if not url and not jwt:
+        return None
+    if not url or not jwt:
+        raise ConfigError(f"{DB_REST_URL} and {DB_REST_JWT} must be set together")
+    match = _DB_REST_URL_SHAPE.fullmatch(url)
+    if (
+        not match
+        or not _valid_host(match[2])
+        or not 1 <= int(match[3] or 80) <= 65535
+        or {".", ".."} & set(match[4].split("/"))
+    ):
+        raise ConfigError(f"{DB_REST_URL} is invalid: expected scheme://host[:port][/path]")
+    if match[1] == "http" and match[2] not in _LOOPBACK_HOSTS and app_env(env) != ENV_LOCAL:
+        raise ConfigError(f"{DB_REST_URL} must use https unless it is a loopback address")
+    if not _JWT_SHAPE.fullmatch(jwt):
+        raise ConfigError(f"{DB_REST_JWT} is not a JWT")
+    return DbRestSettings(url=url.rstrip("/"), jwt=jwt)
 
 
 def check_required_settings() -> None:

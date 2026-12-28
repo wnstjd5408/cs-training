@@ -18,6 +18,9 @@ os.environ.pop("IMAGE_STORAGE", None)
 # 인증 공급자(MEG-360)도 같다. Cognito 값이 셸에 있어도 쓰지 않는다.
 for _name in ("AUTH_PROVIDER", "COGNITO_REGION", "COGNITO_USER_POOL_ID", "COGNITO_CLIENT_ID"):
     os.environ.pop(_name, None)
+# DB 주소(MEG-364)도 정하지 않은 상태(Supabase)에서 시작한다.
+for _name in ("DB_REST_URL", "DB_REST_JWT"):
+    os.environ.pop(_name, None)
 
 from app.agent_retrieval import WIKI_ENV  # noqa: E402
 
