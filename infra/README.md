@@ -952,7 +952,7 @@ Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮기고 대조한다
 
 **시작 조건**
 
-1. Vercel 앱이 점검 모드다(MEG-356). 켠 뒤 5분 넘게 지나 진행 중이던 AI 작업이 끝났다.
+1. Vercel 앱이 점검 모드다(MEG-356). [배포 가이드](../docs/deployment-guide.md#전환용-점검-모드-meg-356)의 "적용 확인(점검 모드)"과 "켠 뒤 기다리기"를 마쳤다. 5분은 켠 시각이 아니라 새 배포가 현재 배포가 된 때부터 센다.
 2. 이미지 삭제 작업이 남지 않았다. 권한을 거두면 처리 결과를 기록할 수 없다. Supabase에서 `select count(*) from public.storage_delete_jobs where status <> 'done';`이 0이거나, 남은 것을 어떻게 할지 정했다.
 3. Aurora에 `migrate`가 끝났고 `status`의 "남음"이 0개다. `rate_limit_counters`를 뺀 표가 모두 비어 있다.
 4. 계정 이전의 `verify --mark`가 0으로 끝나 `mapping.csv`와 `mapping-env.txt`가 있다("계정 이전"). 그 뒤로 계정을 만들거나 지우지 않았고, 전환이 끝날 때까지 하지 않는다.

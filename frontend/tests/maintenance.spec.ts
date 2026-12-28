@@ -243,7 +243,124 @@ test('퀴즈 답을 저장하지 못해도 문항과 쓴 답이 남는다', asyn
   await expect(page).toHaveTitle(APP_TITLE)
 })
 
-test('노트를 저장하지 못해도 편집 화면과 입력이 남는다', async ({ page }) => {
+test('퀴즈를 다시 불러오다 점검 응답을 받으면 모든 문항과 쓴 답이 남고, 다른 응답이면 전처럼 바뀐다', async ({ page }) => {
+  const api = await server(page, { role: 'member' })
+  const items = [51, 52].map((id) => ({ id, question: `합성 문항 ${id}`, difficulty: '하', answered: false, can_request_followup: false, followups: [] }))
+  const ready = (route: Route) => route.fulfill({ json: { status: 'ready', quiz_date: '2026-11-03', items } })
+  api.overrides['POST /api/quiz/today'] = ready
+  await page.goto('/quiz')
+  const answers = page.getByLabel('문항에 대한 답')
+  const reload = page.getByRole('button', { name: '퀴즈 다시 불러오기' })
+  const loading = page.getByText('오늘의 퀴즈를 불러오는 중이에요')
+  await answers.nth(0).fill('첫 답')
+  await answers.nth(1).fill('둘째 답')
+  api.overrides['POST /api/quiz/items/51/answer'] = (route) => route.fulfill(failure('maintenance'))
+  await page.getByRole('button', { name: '답 제출', exact: true }).first().click()
+  await expect(reload).toBeVisible()
+
+  // 다시 불러오는 동안은 전처럼 불러오는 중만 보인다. 점검 응답이 오면 문항, 답, 실패 문구, 버튼이 모두 돌아온다. 여러 번 눌러도 같다.
+  for (let round = 0; round < 2; round += 1) {
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    api.overrides['POST /api/quiz/today'] = async (route) => {
+      await held
+      await route.fulfill(failure('maintenance'))
+    }
+    await reload.click()
+    await expect(loading).toBeVisible()
+    await expect(page.getByText('합성 문항 51')).toBeHidden()
+    release()
+    await expect(loading).toHaveCount(0)
+    await expect(answers.nth(0)).toBeVisible()
+    await expect(answers.nth(0)).toHaveValue('첫 답')
+    await expect(answers.nth(1)).toHaveValue('둘째 답')
+    await expect(page.getByRole('alert')).toHaveText('처리 결과를 확인하지 못했어요. 퀴즈를 다시 불러와 확인해 주세요.')
+    await expect(heading(page)).toHaveCount(0)
+  }
+
+  // 점검이 끝난 뒤 다시 불러오면 서버의 문항으로 새로 그린다.
+  api.overrides['POST /api/quiz/today'] = ready
+  await reload.click()
+  await expect(reload).toHaveCount(0)
+  await expect(answers.nth(0)).toHaveValue('')
+
+  // 점검이 아닌 오류는 전처럼 오류 안내로 바뀐다. 문항이 없는 그 상태에서 점검 응답을 받으면 안내가 나온다.
+  await answers.nth(0).fill('다시 쓴 답')
+  await page.getByRole('button', { name: '답 제출', exact: true }).first().click()
+  api.overrides['POST /api/quiz/today'] = (route) => route.fulfill(failure('service_unavailable'))
+  await reload.click()
+  await expect(page.getByRole('alert')).toContainText('퀴즈를 불러오지 못했어요')
+  await expect(answers).toHaveCount(0)
+  api.overrides['POST /api/quiz/today'] = (route) => route.fulfill(failure('maintenance'))
+  await page.getByRole('button', { name: '다시 시도' }).click()
+  await expect(heading(page)).toBeFocused()
+})
+
+for (const stage of ['올리기', '지우기'] as const) {
+  test(`용어 설명만 저장되고 이미지 ${stage}가 점검 응답을 받아도 실패 알림이 남는다`, async ({ page }) => {
+    const api = await server(page, { role: 'operator' })
+    const term = { id: 7, key: 'exampleterm', label: 'ExampleTerm' }
+    const read = (route: Route) => route.fulfill({ json: { term_id: 7, body_markdown: '처음 설명', images: [{ id: 3, url: '/synthetic/3.png', alt: '합성 그림' }] } })
+    api.overrides['GET /api/admin/glossary'] = (route) => route.fulfill({ json: { terms: [term], next_cursor: null } })
+    api.overrides['GET /api/glossary/7'] = read
+    // 설명은 옛 태스크가 저장하고, 그 뒤 요청은 모두 점검 응답을 받는다.
+    api.overrides['POST /api/admin/glossary'] = (route) => {
+      delete api.overrides['GET /api/glossary/7']
+      api.mode = 'maintenance'
+      return route.fulfill({ json: { term } })
+    }
+    await page.goto('/admin/glossary/7')
+    await expect(editor(page, '설명')).toBeVisible()
+    if (stage === '올리기') {
+      await page.locator('input[type="file"]').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('synthetic') })
+    } else {
+      await page.getByRole('button', { name: /이미지 삭제/ }).click()
+    }
+    await page.getByRole('button', { name: '저장', exact: true }).click()
+    const alert = page.getByRole('alert').filter({ hasText: stage === '올리기' ? '이미지를 올리지 못했어요.' : '이미지를 지우지 못했어요.' })
+    await expect(page.getByText('용어를 불러오지 못했어요')).toBeVisible()
+    await expect(alert).toBeVisible()
+    await page.getByRole('button', { name: '다시 시도' }).click()
+    await expect(page.getByText('용어를 불러오지 못했어요')).toBeVisible()
+    await expect(alert).toBeVisible()
+    await expect(heading(page)).toHaveCount(0)
+    api.overrides['GET /api/glossary/7'] = read
+    await page.getByRole('button', { name: '다시 시도' }).click()
+    await expect(editor(page, '설명')).toBeVisible()
+    await expect(alert).toBeVisible()
+  })
+}
+
+test('용어를 저장한 뒤라도 다른 용어를 열다 점검 응답을 받으면 안내가 나온다', async ({ page }) => {
+  const api = await server(page, { role: 'operator' })
+  const terms = [7, 8].map((id) => ({ id, key: `term${id}`, label: `Term${id}` }))
+  api.overrides['GET /api/admin/glossary'] = (route) => route.fulfill({ json: { terms, next_cursor: null } })
+  api.overrides['GET /api/glossary/7'] = (route) => route.fulfill({ json: { term_id: 7, body_markdown: '처음 설명', images: [] } })
+  api.overrides['POST /api/admin/glossary'] = (route) => route.fulfill({ json: { term: terms[0] } })
+  await page.goto('/admin/glossary/7')
+  await expect(editor(page, '설명')).toBeVisible()
+  await page.getByRole('button', { name: '저장', exact: true }).click()
+  await expect(page.getByText('사전 설명을 저장했어요.')).toBeVisible()
+  api.mode = 'maintenance'
+  await page.getByRole('link', { name: 'Term8' }).click()
+  await expect(heading(page)).toBeFocused()
+})
+
+test('이미 연 노트를 다시 불러오다 점검 응답을 받으면 안내로 바꾸지 않는다', async ({ page }) => {
+  const api = await server(page, { role: 'member' })
+  api.overrides['POST /api/ai/explanations'] = (route) => route.fulfill({ status: 409, json: { error: { code: 'conflict', detail: 'stale_revision', message: 'x', request_id: 'r-1' } } })
+  await page.goto('/notes/21')
+  await page.getByText(NOTE_BODY).selectText()
+  await page.getByRole('button', { name: 'AI 설명' }).click()
+  const reload = page.getByRole('button', { name: '노트 다시 불러오기' })
+  await expect(reload).toBeVisible()
+  api.mode = 'maintenance'
+  await reload.click()
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('노트를 불러오지 못했어요')
+  await expect(heading(page)).toHaveCount(0)
+})
+
+test('노트를 저장하지 못해도 편집 화면과 입력이 남는다',async ({ page }) => {
   const api = await server(page, { role: 'operator' })
   await page.goto('/admin/notes/21')
   await expect(editor(page)).toBeVisible()

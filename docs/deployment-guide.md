@@ -118,13 +118,16 @@ DB를 옮기는 날처럼 앱의 모든 쓰기와 DB 호출을 멈춰야 할 때
 3. ECS라면 `infra/app/variables.tf`의 `app_settings` 허용 목록에 `MAINTENANCE_MODE`가 있다. 없으면 plan이 멈춘다.
 4. 이미지 삭제 작업(`storage_delete_jobs`)의 `pending` 건수를 보고 미리 줄여 둔다. 노트 이미지 작업의 자동 재시도는 노트 삭제 요청에 붙어 있어 점검 중에는 돌지 않는다.
 5. 점검 시간이 03:30 KST와 겹치는지 본다. 그때 도는 노트 동기화(`NRAG Sync`)는 노트 API가 503이면 실패한다. 빈 목록으로 보고 색인을 지우지는 않는다. 겹쳤으면 점검이 끝난 뒤 다시 돌린다.
+6. 점검 시간이 03:00 KST와 겹치는지 본다. 그때 도는 대화 정리 예약(`pg_cron`의 `agent-purge-expired`)은 DB 안에서 대화를 지우므로 점검 모드가 막지 못한다. 데이터를 옮기는 날에는 Supabase는 `db/supabase/freeze.sql`, Aurora는 `db/aurora/purge-off.sql`로 끈다. 순서는 [infra/README.md](../infra/README.md)의 "데이터 이전 (MEG-365)"을 따른다.
 
 ### 켜는 순서(점검 시작)
 
 **Vercel**
 
 1. **Settings → Environment Variables**에서 대상 환경에 `MAINTENANCE_MODE`를 `1`로 등록한다. 타입은 Config다. 운영은 **Production**, 스테이징은 **Preview**의 Git Branch `staging`이다.
-2. 그 환경의 새 배포를 만든다. 방법은 아래 "CS Agent 노출 중단"의 켜는 순서 3번과 같다.
+2. 그 환경의 새 배포를 만든다.
+   - Production: 지금 운영 중인 배포와 같은 커밋으로 다시 배포한다.
+   - **staging: `staging`에 새 커밋이 병합돼야 한다.** CD는 같은 커밋의 배포가 이미 있으면 새로 만들지 않고 그 배포를 다시 쓴다(`.github/scripts/staging_cd.py`). 환경변수만 바꾸고 CD를 다시 실행하면 성공으로 끝나도 점검 모드는 켜지지 않는다.
 
 **ECS**
 
@@ -167,7 +170,7 @@ Vercel의 옛 배포는 고유 주소로 계속 열려 있다. 그 주소로 들
 ### 끄는 순서(점검 끝)
 
 1. 사람이 다시 열기로 정한다.
-2. Vercel은 `MAINTENANCE_MODE`를 지우고 새 배포를 만든다. ECS는 `app_settings`에서 그 줄을 지우고 plan, apply, 앱 배포를 차례로 한다.
+2. Vercel은 `MAINTENANCE_MODE`를 지우고 새 배포를 만든다. staging은 켤 때처럼 새 커밋이 필요하다. ECS는 `app_settings`에서 그 줄을 지우고 plan, apply, 앱 배포를 차례로 한다.
 3. "적용 확인(점검 모드)"에서 200이 나오는지 본다. 이어서 로그인과 노트 읽기를 확인한다.
 4. 켜고 끈 시각, 배포 ID나 버전 번호, 확인 결과를 내부 배포 기록에 남긴다.
 

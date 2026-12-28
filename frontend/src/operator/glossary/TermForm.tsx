@@ -80,6 +80,8 @@ type TermFormProps = {
   term: GlossaryTerm | null
   // 이미 등록된 용어. 새 용어의 이름이 겹치는지 보는 데 쓴다.
   terms: GlossaryTerm[]
+  // 저장한 뒤 다시 읽는 폼이면 true. 이때는 점검 응답이어도 화면을 점검 안내로 바꾸지 않는다. 폼 위의 저장 결과(이미지 실패 등)가 사라지기 때문이다(MEG-356).
+  reread: boolean
   // 저장 결과. imageError가 있으면 설명만 저장되고 이미지 단계가 실패한 것이다.
   // current가 false면 응답이 왔을 때 이 폼은 이미 화면에서 사라졌다(다른 용어로 이동). 저장 자체는 서버에서 끝났으니 목록·안내만 갱신하고 화면은 바꾸지 않는다.
   onSaved: (term: GlossaryTerm, imageError: string | null, current: boolean) => void
@@ -94,6 +96,7 @@ export default function TermForm(props: TermFormProps) {
   const operatorFetch = useOperatorApi()
   const { handleMaintenance } = useMaintenance()
   const termId = props.term?.id
+  const { reread } = props
   const [attempt, setAttempt] = useState(0)
   const [loaded, setLoaded] = useState<(Detail & { attempt: number }) | null>(null)
 
@@ -102,12 +105,12 @@ export default function TermForm(props: TermFormProps) {
     let live = true
     readTerm(operatorFetch, termId).then(
       (detail) => live && setLoaded({ termId, detail, attempt }),
-      (failure) => live && !handleMaintenance(failure) && setLoaded({ termId, failed: true, attempt }),
+      (failure) => live && (reread || !handleMaintenance(failure)) && setLoaded({ termId, failed: true, attempt }),
     )
     return () => {
       live = false
     }
-  }, [termId, attempt, operatorFetch, handleMaintenance])
+  }, [termId, attempt, operatorFetch, handleMaintenance, reread])
 
   if (termId === undefined) return <TermFormBody {...props} detail={{ description: '', images: [] }} />
   const current = loaded?.termId === termId && loaded.attempt === attempt ? loaded : null

@@ -23,6 +23,8 @@ export default function GlossaryPage() {
   const [attempt, setAttempt] = useState(0)
   // 저장하면 폼을 새로 그려 서버에 저장된 설명·이미지를 다시 읽는다.
   const [formVersion, setFormVersion] = useState(0)
+  // 마지막으로 저장한 용어. 이 용어를 다시 읽는 것은 화면을 처음 여는 조회가 아니다.
+  const [savedId, setSavedId] = useState<number | null>(null)
 
   useEffect(() => {
     let current = true
@@ -85,6 +87,7 @@ export default function GlossaryPage() {
     const prefix = current ? '' : `‘${saved.label}’ `
     setNotice(imageError ? { text: `${prefix}${imageError}`, failed: true } : { text: `${prefix}사전 설명을 저장했어요.`, failed: false })
     if (!current) return
+    setSavedId(saved.id)
     setFormVersion((version) => version + 1)
     navigate(glossaryTermPath(saved.id))
   }
@@ -136,6 +139,7 @@ export default function GlossaryPage() {
               key={`${selected?.id ?? 'new'}:${formVersion}`}
               term={selected}
               terms={terms}
+              reread={selected !== null && selected.id === savedId}
               onSaved={afterSave}
               onDeleted={afterDelete}
               onCancel={() => navigate(operatorPaths.glossary)}
