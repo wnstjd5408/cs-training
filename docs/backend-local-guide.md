@@ -144,6 +144,14 @@ docker stop sql-test
 
 시험 하나만 돌리려면 해당 파일의 환경변수 하나만 설정하면 됩니다. 예를 들어 AI 원장 시험은 `AI_LEDGER_TEST_CONTAINER`만 설정하고 `tests/integration/test_ai_ledger_sql.py`를 실행합니다.
 
+**PostgREST 시험**: 앱의 DB 메서드 전부를 실제 PostgREST에 붙여 확인합니다(MEG-364). 환경변수나 미리 띄운 컨테이너는 필요 없고 Docker만 켜져 있으면 됩니다. 시험이 `meg364-`로 시작하는 컨테이너 두 개를 만들고 끝나면 지웁니다. 위의 `tests/integration` 전체 실행에도 들어 있습니다.
+
+```powershell
+uv run pytest tests/integration/test_postgrest_client.py -q
+```
+
+`supabase.py`, `ai_ledger.py`, `rate_limit.py`에 DB 메서드를 더하면 이 파일에도 그 메서드를 부르는 시험을 더합니다. 빠뜨리면 마지막 시험이 메서드 이름을 알려 주며 실패합니다. 그래서 `-k`로 일부만 고르면 마지막 시험은 실패하는 것이 정상입니다.
+
 **pg_cron 예약 시험 (로컬 전용)**: 일반 PostgreSQL에는 `pg_cron`이 없어서 CS Agent 대화 정리 예약(`agent-purge-expired`)은 Supabase Postgres 이미지로 따로 확인합니다. 이 시험은 CI가 모으지 않으므로 파일 경로를 직접 넘깁니다. 실행법은 `tests/integration/agent_purge_cron_local.py`(Supabase용)와 `tests/integration/aurora_purge_cron_local.py`(Aurora용) 맨 위 설명에 있습니다.
 
 **방법 2. 직접 설치한 PostgreSQL 17 (psql로 직접 확인)**
