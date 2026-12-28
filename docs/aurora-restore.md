@@ -150,10 +150,26 @@ Assert-NothingLeft
 - **정상:** `클러스터 삭제 완료`, `남은 리소스 없음. 원래 클러스터 설정 그대로`, `모두 끝났다`. 정리 예약과 앱을 다시 켰는지도 함께 본다.
 - **`정리 예약이 꺼짐이다`가 나오면** 리소스는 다 지워졌다. 6단계의 예약 켜기를 하고 `Assert-NothingLeft`를 다시 실행한다. 손상 원인이라 아직 켤 수 없으면 이슈에 남기고, 고친 뒤에 한다.
 - **옮기기 작업이 돌고 있어 지우지 못하면** 오류에 나온 `aws ecs stop-task` 명령으로 멈추고 다시 한다. 그동안에도 요금이 나간다.
+- **`state.xml`이 깨져 불러오기부터 막히면** 아래 "저장 파일이 깨졌을 때"대로 지운다.
 - **`남은 것`이 나오면** 삭제 직후라 목록에 남았을 수 있다. 몇 분 뒤 `Assert-NothingLeft`만 다시 실행한다.
 - 최종 스냅숏은 남기지 않는다. 원래 클러스터의 백업이 그대로 있고, 스냅숏은 지울 때까지 요금이 남는다.
 - `cs_<env>_damaged`는 바로 지우지 않는다. 필요한 행이 없는지 보고 사람이 삭제를 정한다.
 - 손상 원인을 고친다. 고치지 않으면 같은 일이 반복된다.
+
+### 저장 파일이 깨졌을 때
+
+저장 도중 PC가 꺼지면 생길 수 있다. 파일을 지우지 말고 이름을 바꾼 뒤, **같은 환경과 날짜로** 다시 불러와 지운다. 날짜를 바꾸면 다른 클러스터 이름을 찾으므로 지울 수 없다.
+
+```powershell
+Rename-Item "$env:LOCALAPPDATA\cs-restore\<owner>-restore-<yyyymmdd>\state.xml" state-broken.xml
+. ./infra/nrag-db/restore.ps1 -Owner <owner> -Environment <env> -Date <yyyymmdd>
+Remove-RestoredCluster
+Save-SourceState
+Assert-NothingLeft
+```
+
+- 저장한 값이 없어 **시작할 때와 비교하는 검사는 되지 않는다.** 원래 클러스터의 설정은 `infra/nrag-aurora`의 `terraform plan`이 `No changes.`인지로 확인한다.
+- 앱을 멈춘 상태였으면 켜졌는지 직접 본다. 원래 대수는 같은 폴더의 `log.txt`나 `state-broken.xml`에서 찾는다.
 
 ## 다른 상황
 

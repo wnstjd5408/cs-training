@@ -489,6 +489,7 @@ function Assert-NothingLeft {
   if (Get-RestoreState AppCount -Optional) { throw '리소스는 다 지웠지만 앱을 다시 켠 기록이 없다. Start-App을 실행한다.' }
 
   Remove-Item -LiteralPath (Join-Path $stateDir 'state.xml')   # 끝난 일의 값을 다음에 쓰지 않게 한다. log.txt는 남긴다.
+  Set-RestoreState Environment $e   # 이 창에서 같은 날짜로 다시 시작해도 새 창에서 불러올 수 있게 한다.
   Mark '모두 끝났다'
 }
 
