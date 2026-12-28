@@ -7,7 +7,7 @@ import type { Nodes, PhrasingContent, Root, RootContent } from 'mdast'
 import type { NoteReadResponse } from '../api/types.ts'
 import { TermLink } from '../components/TermLink.tsx'
 import type { Tone } from './codeHighlight.ts'
-import { codeLanguage } from './codeLanguage.ts'
+import { CODE_LANGUAGE_LABELS, codeLanguage } from './codeLanguage.ts'
 import type { CodeLanguage } from './codeLanguage.ts'
 import { MermaidBlock } from './MermaidBlock.tsx'
 import styles from './NoteBody.module.css'
@@ -220,7 +220,11 @@ function HighlightedCode({ language, value, pieces, context }: { language: CodeL
   const base = pieces?.[0]?.srcStart ?? 0
   const tones = useMemo(() => ranges?.map((range) => ({ start: base + range.start, end: base + range.end, tone: range.tone })), [ranges, base])
   const content = pieces === null && ranges ? unmappedTones(value, ranges) : segments(value, pieces, context, tones)
-  return <pre data-code-language={language}><code>{content}</code></pre>
+  return (
+    <div className={styles.codeBlock} data-code-label={CODE_LANGUAGE_LABELS[language]}>
+      <pre data-code-language={language}><code>{content}</code></pre>
+    </div>
+  )
 }
 
 // 원문 위치를 모르는 코드에 색 구간만 입힌다. 조각마다 위치를 모른다는 표시를 달아 선택 범위 계산이 지금처럼 거절한다.

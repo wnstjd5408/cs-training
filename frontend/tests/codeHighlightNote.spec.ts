@@ -109,6 +109,33 @@ for (const width of [375, 1366]) {
   })
 }
 
+test('MEG-372 AC-5 지원 언어 블록에만 이름표가 보이고, 코드의 한글은 Pretendard이며 주석을 기울이지 않는다', async ({ page }) => {
+  const root = await open(page, 1366)
+  await expect(root.locator('[data-code-label]')).toHaveCount(3)
+  expect(await root.locator('[data-code-label]').evaluateAll((items) => items.map((item) => getComputedStyle(item, '::before').content))).toEqual(['"Python"', '"Bash"', '"SQL"'])
+  const comment = root.getByText('# 이름으로 주소를 찾는다')
+  await expect(comment).toHaveCSS('font-style', 'normal')
+  // 실제로 그린 글꼴을 브라우저에 묻는다
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('DOM.enable')
+  await cdp.send('CSS.enable')
+  await page.evaluate(() => document.fonts.ready)
+  const { root: doc } = await cdp.send('DOM.getDocument', { depth: 0 })
+  const { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId: doc.nodeId, selector: '[data-note-body] pre[data-code-language="python"] span[class]' })
+  const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId: nodeIds[5] }) // 주석 조각
+  expect(fonts.some((font) => /Pretendard/.test(font.familyName) && font.isCustomFont)).toBe(true)
+  expect(fonts.filter((font) => font.isCustomFont).reduce((sum, font) => sum + font.glyphCount, 0)).toBe(10) // 한글 10자만
+})
+
+test('MEG-372 AC-2 사전 용어가 없는 노트는 1200px 이상에서도 여백과 안내가 없고 본문이 화면 가운데다', async ({ page }) => {
+  await open(page, 1366)
+  await expect(page.getByText('밑줄 친 용어를 누르면 여기에 설명이 나와요.')).toHaveCount(0)
+  const rect = (await page.locator('article').boundingBox())!
+  const client = await page.evaluate(() => document.documentElement.clientWidth)
+  expect(Math.round(rect.width)).toBe(640)
+  expect(Math.abs(rect.x - (client - rect.width) / 2)).toBeLessThanOrEqual(1)
+})
+
 test('AC-5 밝은·어두운 테마에서 강조 색이 코드 상자 바탕 대비 4.5:1 이상이다', async ({ page }, testInfo) => {
   await open(page, 1366)
   const light = await contrasts(page)

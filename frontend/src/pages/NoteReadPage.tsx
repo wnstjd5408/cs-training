@@ -46,6 +46,7 @@ const MESSAGES = {
   failed: '노트를 불러오지 못했어요',
   rateLimited: '요청이 많아요. 잠시 뒤에 다시 시도해 주세요.',
   retry: '다시 시도',
+  termHint: '밑줄 친 용어를 누르면 여기에 설명이 나와요.',
 }
 
 type Result = { key: string; data: NoteReadResponse } | { key: string; error: 'not_found' | 'failed' | 'rate_limited' }
@@ -381,14 +382,18 @@ function NoteRead({ noteId }: { noteId: string }) {
       root.style.scrollbarGutter = previous.gutter
     }
   }, [agentFullscreen])
-  const pageClass = cx(styles.page, panelReserved && styles.panelOpen, agentShown === 'floating' && styles.floatingOpen)
+  // 사전 용어가 있는 노트는 넓은 화면(1200px 이상, CSS)에서 용어 패널 자리를 늘 비워 둔다(MEG-372).
+  const hasTerms = (note?.glossary_spans.length ?? 0) > 0
+  const pageClass = cx(styles.page, panelReserved && styles.panelOpen, agentShown === 'floating' && styles.floatingOpen, hasTerms && styles.reserved)
+  // 빈 자리의 안내. 그 자리에 다른 패널이나 떠 있는 창이 열리면 숨긴다.
+  const showTermHint = wide && hasTerms && !panelReserved && agentShown === null && !agentLost
   // 패널 보기면 비울 폭을 패널 폭에 맞춘다(F6-21b). 용어·로그인 패널과 다른 보기는 CSS의 기본 480px를 쓴다.
   const pageStyle = agentShown === 'panel' ? { '--agent-panel-width': `${agentWidth}px` } as CSSProperties : undefined
 
   return <div className={pageClass} style={pageStyle}>
     <AppHeader title="CS 학습 노트" backTo={userPaths.noteList} backLabel="목록" wide stickyOnWide actions={
       auth.status === 'loading' ? null
-        : auth.role === 'visitor' ? <LinkButton to={userPaths.login}>로그인</LinkButton> : <AccountMenu />
+        : auth.role === 'visitor' ? <LinkButton to={userPaths.login} className={styles.login}>로그인</LinkButton> : <AccountMenu />
     } />
     <main className={styles.main} aria-busy={valid && !current} inert={agentShown === 'fullscreen'}>
       {!valid || (current && 'error' in current && current.error === 'not_found')
@@ -416,6 +421,7 @@ function NoteRead({ noteId }: { noteId: string }) {
                   onClick={askAi}>{agentClosed ? 'AI 설명' : AGENT_MESSAGES.title}</SelectionAction>
               : null}
           </article>
+          {showTermHint ? <p className={styles.termHint}>{MESSAGES.termHint}</p> : null}
         </>}
     </main>
     {/* 노출 중단 플래그를 켠 빌드에서는 패널을 그리지 않는다(닫힌 dialog의 제목 'AI에게 질문'도 문서에 남기지 않는다). */}

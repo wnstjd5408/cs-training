@@ -6,14 +6,35 @@
 .pending { margin: 0; color: var(--ink-muted); font-size: 14px; line-height: 22px; }
 .article { position: relative; }
 .article:focus { outline: none; }
+.termHint { display: none; }
 
-/* PC 폭(1024px 이상): 헤더는 화면 전체 폭이고 본문 열은 최대 720px로 가운데에 둔다 */
+/* PC 폭(1024px 이상): 헤더는 화면 전체 폭이고 본문 열은 최대 640px로 가운데에 둔다(MEG-372) */
 @media (min-width: 1024px) {
-  .page { --gutter: calc(var(--space-6) + var(--space-4)); max-width: none; }
+  .page { --gutter: calc(var(--space-6) + var(--space-4)); position: relative; max-width: none; }
   .main { padding: var(--space-6) var(--gutter) var(--space-8); }
-  .article { max-width: 720px; margin-inline: auto; }
+  .article { max-width: 640px; margin-inline: auto; }
   /* 패널이 열려 있으면 오른쪽 480px를 비운다. 본문 열은 남은 영역의 가운데에 놓이고, 공간이 모자라면 줄어든다 */
   .panelOpen .main { margin-right: var(--agent-panel-width, 480px); }
   /* 떠 있는 창(F6-3f, 폭 420px + 오른쪽 24px)이 열려 있으면 그만큼 비워 본문이 창에 가리지 않게 한다 */
   .floatingOpen .main { margin-right: calc(420px + var(--space-6)); }
+  .login { border-color: var(--line-strong); }
+}
+
+/* 사전 용어가 있는 노트는 오른쪽 480px를 늘 비워, 용어를 열고 닫아도 본문이 움직이지 않는다(MEG-372).
+   'AI에게 질문' 패널을 480px보다 넓힐 때만 그만큼 더 비운다. 1200px보다 좁으면 본문이 너무 좁아져 비우지 않는다. */
+@media (min-width: 1200px) {
+  .reserved .main { margin-right: max(480px, var(--agent-panel-width, 480px)); }
+  .termHint {
+    display: block;
+    position: absolute;
+    top: calc(var(--app-header-height) + var(--space-8));
+    right: 0;
+    box-sizing: border-box;
+    width: 480px;
+    margin: 0;
+    padding: 0 var(--space-6);
+    color: var(--ink-muted);
+    font-size: 14px;
+    line-height: 22px;
+  }
 }

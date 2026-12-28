@@ -2618,7 +2618,7 @@ test.describe('PC 폭 패널(실제 fetch 경로)', () => {
     const article = await page.locator('article').boundingBox()
     const sheet = await firstPanel(page).boundingBox()
     expect((article?.x ?? 0) + (article?.width ?? 0)).toBeLessThanOrEqual(sheet?.x ?? 0)
-    expect(Math.round(article?.width ?? 0)).toBeLessThan(720)
+    expect(Math.round(article?.width ?? 0)).toBeLessThan(640)
     expect(Math.round(article?.width ?? 0)).toBeGreaterThan(300)
   })
 })

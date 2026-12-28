@@ -83,8 +83,9 @@ async function expectWidth(page: Page, panel: Locator, width: number) {
   await expect(handle(page)).toHaveAttribute('aria-valuenow', String(width))
   await expect(handle(page)).toHaveAttribute('aria-valuetext', `${width}픽셀`)
   expect(await widthOf(panel)).toBe(width)
-  // 노트 본문은 패널 폭만큼 비운다(가리지 않음, F6-21b)
-  expect(await noteMargin(page)).toBe(width)
+  // 노트 본문은 패널 폭만큼 비운다(가리지 않음, F6-21b). 사전 용어가 있는 노트는 1200px 이상에서 480px보다 좁혀도 480px를 비워 둔다(MEG-372).
+  const reserved = await page.evaluate(() => window.matchMedia('(min-width: 1200px)').matches)
+  expect(await noteMargin(page)).toBe(reserved ? Math.max(480, width) : width)
 }
 
 async function shot(page: Page, testInfo: TestInfo, name: string) {
@@ -173,7 +174,7 @@ test('AC-5 떠 있는 창·전체 화면·모바일은 폭이 그대로이고 �
   // 닫았다 열면 기본 폭(기억하지 않음, 사람 결정)
   await panel.getByRole('button', { name: '닫기' }).click()
   await expect(panel).toBeHidden()
-  expect(await noteMargin(page)).toBe(0)
+  expect(await noteMargin(page)).toBe(480) // 닫아도 용어 설명 자리는 비워 둔다(MEG-372)
   panel = await openPanel(page)
   await expectWidth(page, panel, 480)
 
