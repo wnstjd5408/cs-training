@@ -14,6 +14,8 @@ create table cs_import._id_map (
 );
 create table cs_import._dump_columns (table_name text, column_name text, primary key (table_name, column_name));
 create table cs_import._dump_sequences (sequence_name text primary key, last_value bigint not null, is_called boolean not null);
+-- move가 확정한 트랜잭션. empty-target이 그 뒤에 쓴 행을 가려낸다.
+create table cs_import._move (xid xid not null);
 
 -- 옮길 표
 create view cs_import._tables as

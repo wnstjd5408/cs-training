@@ -192,6 +192,22 @@ class FreezeTest(unittest.TestCase):
         writer.wait(timeout=30)
         writer.stdout.close()
 
+    def test_aurora_purge_schedule_is_paused_and_resumed(self):
+        """Aurora에서 마스터로 실행하는 db/aurora/purge-off.sql과 purge-on.sql. 여기서는 pg_cron 표를 고칠 수 있는 슈퍼유저로 본다."""
+        user = "supabase_admin" if REAL else "postgres"
+        off, on = ((DB / "aurora" / f"purge-{name}.sql").read_text(encoding="utf-8") for name in ("off", "on"))
+        name = "agent-purge-expired-stg"
+        self.assertIn("updated 0 rows", psql(off.replace("{{env}}", "stg"), user=user, check=False).stderr.decode())
+        sql(f"select cron.schedule('{name}', '0 18 * * *', 'select 1');" if REAL else f"insert into cron.job (jobname) values ('{name}');")
+        others = "select jobname, active from cron.job where jobname <> 'agent-purge-expired-stg' order by jobid;"
+        before = sql(others)
+        try:
+            for script, active in ((off, "f"), (off, "f"), (on, "t"), (on, "t")):
+                self.assertEqual(sql(script.replace("{{env}}", "stg"), user=user), f"{name}|{active}")
+                self.assertEqual(sql(others), before)
+        finally:
+            sql(f"delete from cron.job where jobname = '{name}';", user=user)
+
     def test_unsupported_grants_and_failures_change_nothing(self):
         cases = {
             "column-level write grants": ("grant update (title) on public.notes to anon;", "revoke update (title) on public.notes from anon;"),

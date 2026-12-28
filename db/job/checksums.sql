@@ -5,7 +5,12 @@
 --
 -- psql 변수 id_map이 있으면(Aurora에서 데이터를 옮긴 뒤) 사용자 ID를 cs_import._id_map으로 옛 ID로 되돌려 계산하고,
 -- 옛 ID가 남은 열이 있으면 "check|old_id_left|표.열|행 수"를 낸다.
+-- psql 변수 check_sequences가 있으면(Aurora) 다음 번호가 이미 쓴 번호 이하인 시퀀스를 "check|sequence_behind|표.열|1"로 낸다.
 \set ON_ERROR_STOP on
+\if :{?check_sequences}
+\else
+\set check_sequences ''
+\endif
 \if :{?id_map}
 \else
 \set id_map ''
@@ -50,4 +55,14 @@ select format('select ''check|old_id_left|%s.%s|'' || n from (select cs_import._
 from pg_class c join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
 where :'id_map' <> '' and c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
 order by c.relname collate "C", a.attnum \gexec
+
+select format('select ''check|sequence_behind|%1$s.%2$s|1'' from public.%3$I where last_value + is_called::integer <= (select max(%2$I) from public.%1$I)',
+              k.relname, a.attname, c.relname)
+from pg_class c
+join pg_depend d on d.classid = 'pg_class'::regclass and d.objid = c.oid and d.refclassid = 'pg_class'::regclass
+ and d.refobjsubid > 0 and d.deptype in ('a', 'i')
+join pg_class k on k.oid = d.refobjid
+join pg_attribute a on a.attrelid = d.refobjid and a.attnum = d.refobjsubid
+where :'check_sequences' <> '' and c.relnamespace = 'public'::regnamespace and c.relkind = 'S'
+order by k.relname collate "C" \gexec
 commit;

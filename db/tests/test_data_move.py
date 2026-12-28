@@ -1,4 +1,4 @@
-"""Supabase → Aurora 데이터 이전(load·move·verify·drop-import) 시험 (MEG-365 AC-1~4). AC-5는 test_freeze.py다.
+"""Supabase → Aurora 데이터 이전(load·move·verify·empty-target·drop-import) 시험 (MEG-365 AC-1~4). AC-5는 test_freeze.py다.
 
 실행(저장소 루트): python -X utf8 db/tests/test_data_move.py (하나만: … -v MoveTest.<시험 이름>)
 필요한 것: Docker, 첫 빌드 때 인터넷(RDS 인증서 묶음). 원격 DB나 AWS는 부르지 않는다. 합성 데이터(move_seed.sql)만 쓴다.
@@ -8,8 +8,11 @@
 일부 표의 열 순서를 일부러 대상과 다르게 둔다. 시험마다 준비해 둔 DB를 복제해 쓴다.
 """
 
+import hashlib
 import os
 import re
+import subprocess
+import time
 import unittest
 from pathlib import Path
 
@@ -24,7 +27,14 @@ DELETED = "dddddddd-aaaa-4aaa-8aaa-dddddddddddd"  # 계정이 지워져 대응�
 MAPPING = "old_id,new_id\n" + "".join(f"{old},{new}\n" for old, new in NEW.items())
 SEED = (DB / "tests" / "move_seed.sql").read_text(encoding="utf-8")
 CHECKSUMS = (DB / "job" / "checksums.sql").read_bytes()
-FILES = {"/work/mapping.csv": MAPPING}
+
+
+def mark(mapping, env="stg"):
+    """import_accounts verify --mark가 쓰는 환경 표지(backend/tests/test_import_accounts.py가 형식을 확인한다)"""
+    return f"{env} {hashlib.sha256(mapping.encode()).hexdigest()}\n"
+
+
+FILES = {"/work/mapping.csv": MAPPING, "/work/mapping-env.txt": mark(MAPPING)}
 
 # Supabase가 새 객체에 자동으로 주는 권한까지 흉내 낸다(로컬 Supabase 이미지의 pg_default_acl).
 SOURCE_SETUP = """
@@ -115,7 +125,7 @@ class MoveTest(base.JobCase):
 
     @staticmethod
     def clone(name, template, after=""):
-        owner = "cs_owner_stg" if template in ("cs_stg", "target", "loaded") else "postgres"
+        owner = "cs_owner_stg" if template in ("cs_stg", "target", "loaded", "moved") else "postgres"
         sql("postgres", f"drop database if exists {name} with (force);\ncreate database {name} template {template} owner {owner};\n{after}")
 
     @classmethod
@@ -132,7 +142,8 @@ class MoveTest(base.JobCase):
         return code, output
 
     def load(self, dump=None, mapping=MAPPING):
-        return self.job("load", "d.dump", "mapping.csv", files={"/work/d.dump": self.dump if dump is None else dump, "/work/mapping.csv": mapping})
+        return self.job("load", "d.dump", "mapping.csv", files={
+            "/work/d.dump": self.dump if dump is None else dump, "/work/mapping.csv": mapping, "/work/mapping-env.txt": mark(mapping)})
 
     def verify(self, **kwargs):
         return self.job("verify", "source.txt", files={"/work/source.txt": self.checksums, **kwargs})
@@ -236,6 +247,14 @@ class MoveTest(base.JobCase):
             code, output = self.verify()
             self.assertEqual(code, 1, output)
             self.assertIn("notes.memo - 옛 사용자 ID가 남은 행 1개", output)
+        with self.subTest("a sequence is behind"):
+            self.use("moved")
+            sql("cs_stg", "alter sequence public.notes_id_seq restart with 3; alter sequence public.subjects_id_seq restart with 3;")
+            for command in (("verify",), ("verify", "source.txt")):
+                output = self.fails(*command, files={"/work/source.txt": self.checksums})
+                self.assertIn("notes.id - 다음 번호가 이미 있는 번호와 겹친다", output)
+                self.assertEqual(output.count("문제: "), 1, output)  # subjects는 2번까지 있어 3이 맞다
+                self.assertNotIn("대조 일치", output)
         with self.subTest("windows line endings"):
             self.use("moved")
             self.assertEqual(self.verify(**{"/work/source.txt": self.checksums.replace("\n", "\r\n")})[0], 0)
@@ -284,6 +303,95 @@ class MoveTest(base.JobCase):
                 self.assertIn(message.strip(), output)
                 self.assertIn("아무것도 넣지 않았다", output)
         self.assertEqual(sql("cs_stg", "select to_regnamespace('cs_import') is null;"), "t")
+
+    def test_files_of_another_environment_are_refused_before_connecting(self):
+        files = {**FILES, "/work/d.dump": self.dump}
+        other = MAPPING.replace(NEW[C], DELETED)
+        cases = {
+            "대응표는 stg 환경의 것인데 이 작업은 prd": (files, {"DB_ENV": "prd"}),
+            "대응표는 prd 환경의 것인데 이 작업은 stg": ({**files, "/work/mapping-env.txt": mark(MAPPING, "prd")}, {}),
+            "이 대응표의 것이 아니다": ({**files, "/work/mapping.csv": other}, {}),
+            "환경 표지(mapping-env.txt)가 없다": ({name: body for name, body in files.items() if not name.endswith("-env.txt")}, {}),
+            "환경 표지의 형식이 다르다": ({**files, "/work/mapping-env.txt": "stg\n"}, {}),
+        }
+        for message, (given, env) in cases.items():
+            with self.subTest(message):
+                # 닿지 않는 주소를 주어도 같은 이유로 멈춘다. 접속하기 전에 본다는 뜻이다.
+                output = self.fails("load", "d.dump", "mapping.csv", files=given, env={**env, "DB_HOST": "missing.meg363.test"})
+                self.assertIn(message, output)
+                self.assertIn("아무것도 넣지 않았다", output)
+                self.assertNotIn("원인:", output)
+
+    # --- 다시 옮기기 ---
+
+    def test_empty_target_allows_a_second_move(self):
+        self.clone("changed", "source")
+        sql("changed", f"insert into auth.users values ('{DELETED}'); insert into public.profiles (user_id, role) values ('{DELETED}', 'member');"
+                       "insert into public.ai_usage_ledger (user_id, kind, idempotency_key, reserved_usd, kst_date) values "
+                       f"('{DELETED}', 'quiz', '{DELETED}:quiz:9:1:1', 1, '2026-10-13'); delete from auth.users where id = '{DELETED}';")
+        checksums = {"/work/source.txt": source_checksums("changed")}
+        self.assertEqual(self.load(pg_dump("changed"))[0], 0)
+        history = "select * from db_job.schema_migrations;"
+        before = sql("cs_stg", history)
+        self.assertTrue(before)
+        self.assertIn("move가 넣은 기록이 없다", self.fails("empty-target", "stg"))
+        self.ok("move", "1")
+        # 만료 대화 정리가 돌아 행이 지워진 것은 막지 않는다. 이 경우 대조가 틀려 다시 옮겨야 한다.
+        sql("cs_stg", "update cs_import.ai_conversations set last_active_at = last_active_at; delete from public.ai_conversations;")
+        code, output = self.verify(**checksums)
+        self.assertEqual(code, 1, output)
+        moved = rows("cs_stg")
+
+        for argument in ("prd", "STG", "", "cs_stg"):
+            with self.subTest(argument):
+                self.assertIn("다르다. 아무것도 지우지 않았다", self.fails("empty-target", argument))
+        self.assertIn("다르다", self.fails("empty-target", "stg", env={"DB_ENV": "prd"}))
+        self.assertIn("사용법", self.fails("empty-target"))
+        self.assertEqual(rows("cs_stg"), moved)
+
+        output = self.ok("empty-target", "stg")
+        self.assertIn("공개한 뒤에는 쓰지 않는다", output)
+        self.assertRegex(output, r"(?m)^notes\|3$")
+        self.assert_public_untouched()
+        self.assertEqual(sql("cs_stg", history), before)
+        self.assertIn("move가 넣은 기록이 없다", self.fails("empty-target", "stg"))
+
+        # 사람이 확인한 지워진 계정 수도 처음과 같이 다시 받는다.
+        self.assertIn("계정이 지워진 사용자 1명", self.fails("move"))
+        self.ok("move", "1")
+        code, output = self.verify(**checksums)
+        self.assertEqual(code, 0, output)
+
+        self.ok("drop-import")
+        moved = rows("cs_stg")
+        self.assertIn("임시 스키마 cs_import가 없다", self.fails("empty-target", "stg"))
+        self.assertEqual(rows("cs_stg"), moved)
+
+    def test_empty_target_keeps_data_written_after_the_move(self):
+        self.use("loaded")
+        self.ok("move")
+        self.clone("moved", "cs_stg")
+        cases = {
+            "notes - move 뒤에 생기거나 고쳐진 행 1개": "set role cs_api_stg; insert into public.notes (title) values ('새 노트');",
+            "reports - move 뒤에 생기거나 고쳐진 행 1개": "update public.reports set body = body where id = 1;",
+            # 로그인하면 옮기지 않는 표에만 행이 생긴다.
+            "rate_limit_counters - move 뒤에 생기거나 고쳐진 행 1개": "set role cs_api_stg; select public.rate_limit_hit('k', 5, 60);",
+        }
+        for message, change in cases.items():
+            with self.subTest(message):
+                self.use("moved")
+                sql("cs_stg", change)
+                before, numbers = rows("cs_stg"), sequences("cs_stg")
+                output = self.fails("empty-target", "stg")
+                self.assertIn(message, output)
+                self.assertIn("모두 취소됐다. public의 데이터는 그대로다", output)
+                self.assertEqual((rows("cs_stg"), sequences("cs_stg")), (before, numbers))
+        # 옮기기 전부터 있던 카운터는 막지 않는다. 카운터 표는 비우지 않는다.
+        self.use("loaded")
+        sql("cs_stg", "select public.rate_limit_hit('k', 5, 60);")
+        self.ok("move")
+        self.ok("empty-target", "stg")
+        self.assertEqual({name: len(lines) for name, lines in rows("cs_stg").items() if lines}, {"rate_limit_counters": 1})
 
     # --- 덤프와 대상의 구조 ---
 
@@ -337,6 +445,8 @@ class MoveTest(base.JobCase):
             "notes.stamp - 넣을 때 값을 바꿀 수 있는 트리거": "create trigger stamp before insert on public.notes for each row execute function public.set_updated_at();",
             "notes.memo - load 뒤에 바뀐 열": "alter table public.notes drop memo;",
             "notes.extra - load 뒤에 바뀐 열": "alter table public.notes add extra text;",
+            "notes.study_minutes - load 뒤에 바뀐 열": "alter table public.notes alter study_minutes type bigint;",
+            "ai_usage_ledger.reserved_usd - load 뒤에 바뀐 열": "alter table public.ai_usage_ledger alter reserved_usd type numeric(20, 3);",
             "notes_id_seq - 표의 열에 딸리지": "alter sequence public.notes_id_seq increment by 2;",
             "quiz_sets - 서로 참조해": "alter table public.quiz_sets add foreign key (id) references public.quiz_items (id);",
         }
@@ -350,6 +460,39 @@ class MoveTest(base.JobCase):
                 self.assertEqual(output.count("문제: "), 6 if "quiz_sets" in message else 1, output)  # 그 표를 참조하는 표도 나온다
                 self.assertIn("모두 취소됐다", output)
                 self.assertEqual((rows("cs_stg"), sequences("cs_stg")), (before, numbers))
+
+    def test_move_waits_for_a_running_write(self):
+        """옮기기 직전에 시작한 다른 쓰기가 확정되기를 기다렸다가 비어 있지 않은 것을 본다."""
+        self.use("loaded")
+        writer = subprocess.Popen(["docker", "exec", "-i", SERVER, "psql", "-X", "-qAt", "-U", "postgres", "-d", "cs_stg"],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # 옮길 행과 번호나 이름이 겹치지 않아, 잠금이 없으면 이 행이 섞인 채로 이전이 끝난다.
+        writer.stdin.write(b"begin; insert into public.storage_delete_jobs (id, bucket, object_path) overriding system value values (900, 'x', 'y');"
+                           b" select pg_sleep(4); commit;\n")
+        writer.stdin.close()
+        for _ in range(100):
+            if sql("cs_stg", "select count(*) from pg_stat_activity where wait_event = 'PgSleep';") == "1":
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("the writer did not start")
+        output = self.fails("move")
+        self.assertIn("storage_delete_jobs - 대상 표가 비어 있지 않다. 행 1개", output)
+        self.assertEqual(writer.stdout.read().strip(), b"")
+        writer.wait(timeout=30)
+        writer.stdout.close()
+        self.assertEqual({name: len(lines) for name, lines in rows("cs_stg").items() if lines}, {"storage_delete_jobs": 1})
+
+    def test_an_old_id_left_after_writing_is_rolled_back(self):
+        """변환이 빠진 move.sql을 넣어, 옮긴 뒤의 확인만으로도 멈추는지 본다."""
+        self.use("loaded")
+        source = (DB / "job" / "move.sql").read_text(encoding="utf-8")
+        broken = source.replace("when u.column_name is not null then", "when false then")
+        self.assertNotEqual(broken, source)
+        output = self.fails("move", files={f"{JOB}/move.sql": broken})
+        self.assertIn("profiles.user_id - 옛 사용자 ID가 남은 행 3개", output)
+        self.assertIn("모두 취소됐다", output)
+        self.assert_public_untouched()
 
     def test_failure_while_writing_leaves_nothing(self):
         """마지막 표에서 실패해도 앞서 넣은 표와 시퀀스가 모두 원래대로다."""

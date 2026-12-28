@@ -5,6 +5,7 @@
 -- - 끄는 것: 켜져 있는 pg_cron 예약. 지우지 않고 active만 바꾼다.
 -- - 원래 권한과 예약은 cs_freeze 스키마에 적어 둔다. unfreeze.sql이 이것을 보고 그대로 되살린다. 손으로 지우지 않는다.
 -- - 막지 못하는 것: postgres와 슈퍼유저의 쓰기(SQL Editor 등), auth·storage 스키마.
+--   Auth 계정을 지우면 외래 키(on delete cascade)로 public의 그 사용자 행도 지워진다. 실행한 뒤에는 계정을 지우지 않는다.
 --
 -- DO 블록 하나라 중간에 실패하면 모두 취소된다. 오류에는 객체 이름만 나온다.
 

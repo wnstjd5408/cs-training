@@ -27,7 +27,7 @@ begin
 
   -- load 뒤에 public의 구조가 바뀌었는가
   insert into problem
-    select 'column_changed', coalesce(s.name, t.name), 1
+    select distinct 'column_changed', coalesce(s.name, t.name), 1
       from (select c.relname || '.' || a.attname as name, a.atttypid, a.atttypmod
               from pg_catalog.pg_attribute a join pg_catalog.pg_class c on c.oid = a.attrelid
              where c.relnamespace = 'cs_import'::regnamespace and c.relkind = 'r' and c.relname !~ '^_'
@@ -174,4 +174,5 @@ select 'check|' || code || '|' || name || '|' || n from problem order by code, n
 do $$ begin
   if exists (select from pg_temp.problem) then raise exception using errcode = 'DBJ03'; end if;
 end $$;
+insert into cs_import._move values (pg_current_xact_id()::xid);
 select 'moved|' || table_name || '|' || n from moved order by table_name collate "C";

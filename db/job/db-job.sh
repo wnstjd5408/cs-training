@@ -9,7 +9,9 @@
 #
 # Supabase 데이터를 사용자 ID를 바꿔 옮기는 명령(MEG-365). load → move → verify <파일> → (공개 뒤) drop-import 순서다.
 #   load <덤프> <대응표>   /work의 덤프와 mapping.csv를 임시 스키마 cs_import에 넣는다. public은 바꾸지 않는다.
+#                          대응표 옆의 mapping-env.txt(import_accounts verify --mark가 만든다)로 환경을 확인한다.
 #   move [N]               cs_import의 데이터를 새 ID로 바꿔 public에 옮긴다. N은 확인한 "지워진 계정" 수다(기본 0).
+#   empty-target <환경>    move가 넣은 데이터를 비워 다시 옮길 수 있게 한다. 사람이 승인한 뒤, 공개하기 전에만 쓴다.
 #   drop-import            cs_import를 지운다. 다른 명령은 이 스키마를 스스로 지우지 않는다.
 #
 # 로그 규칙: psql·pg_restore의 출력은 그대로 내보내지 않는다. 오류 원문에는 접속 주소나 행 내용(DETAIL, COPY CONTEXT)이
@@ -350,12 +352,12 @@ checksum_lines() {
 }
 
 verify() {
-  local imported skip="" options=()
+  local imported skip="" options=(-v check_sequences=yes)
   [ $# -eq 0 ] || work_file "$1"
   imported=$(db -At -c "select to_regclass('cs_import._id_map') is not null") || { explain; die "대조 값을 구하지 못했다."; }
   if [ "$imported" = t ]; then
     skip=$NOT_MOVED
-    options=(-v id_map=yes)
+    options+=(-v id_map=yes)
   fi
   db -At "${options[@]}" -f "$HERE/checksums.sql" >"$tmp/out" || { explain; die "대조 값을 구하지 못했다."; }
   checksum_lines "$tmp/out" "$skip" >"$tmp/verify" || die "대조할 표가 없다."
@@ -365,8 +367,8 @@ verify() {
   if [ "$imported" = t ]; then
     say "사용자 ID는 대응표로 되돌려 계산했다."
     list_not_moved
-    ! report_problems || die "옮긴 표에 옛 사용자 ID가 남아 있다."
   fi
+  ! report_problems || die "표의 내용이나 다음 번호에 위 문제가 있다."
   if [ $# -gt 0 ]; then
     checksum_lines "$WORK/$1" "$skip" >"$tmp/expected" || die "비교할 파일에 대조 값이 없다."
     if ! diff "$tmp/expected" "$tmp/verify" >"$tmp/diff"; then
@@ -380,7 +382,7 @@ verify() {
 }
 
 # ---------------------------------------------------------------------------
-# 데이터 이전(MEG-365). SQL은 같은 폴더의 load.sql, load-check.sql, move.sql, checksums.sql에 있다.
+# 데이터 이전(MEG-365). SQL은 같은 폴더의 load.sql, load-check.sql, move.sql, empty-target.sql, checksums.sql에 있다.
 # ---------------------------------------------------------------------------
 
 list_not_moved() {
@@ -410,6 +412,9 @@ report_problems() {
       deleted_account) text="계정이 지워진 사용자 ${count}명의 옛 ID. 넘긴 수와 다르다" ;;
       old_id_found) text="옛 사용자 ID가 든 행 ${count}개. 바꾸는 방법이 정해지지 않은 자리다" ;;
       old_id_left) text="옛 사용자 ID가 남은 행 ${count}개" ;;
+      sequence_behind) text="다음 번호가 이미 있는 번호와 겹친다" ;;
+      no_move) text="move가 넣은 기록이 없다. 이 작업이 넣은 데이터가 아니면 비우지 않는다" ;;
+      new_row) text="move 뒤에 생기거나 고쳐진 행 ${count}개. 앱이나 사람이 쓴 데이터일 수 있다" ;;
       sequence_unsupported) text="표의 열에 딸리지 않았거나 1씩 오르지 않는 시퀀스" ;;
       fk_cycle) text="서로 참조해 넣는 순서를 정할 수 없는 표" ;;
       *) text="$code ${count}개" ;;
@@ -429,10 +434,23 @@ stop_failed_transaction() {
   die "확정됐는지 알 수 없다. 다시 실행하지 말고 infra/README.md \"데이터 이전\"의 \"멈췄을 때\"를 따른다."
 }
 
+# 대응표가 이 환경의 것인지 표지로 본다. 표지는 import_accounts가 사용자 풀의 이름으로 환경을 확인하고 만든다.
+# 해시가 들어 있어 다른 대응표에 붙일 수 없다. 덤프의 사용자는 move가 대응표와 양방향으로 맞춰 보고, 원본의 대조 값은
+# verify가 덤프에서 옮긴 데이터와 비교하므로, 대응표의 환경을 확인하면 세 파일이 함께 묶인다.
+check_mapping_env() {
+  local mark="${1%.csv}-env.txt" env sha
+  [ -f "$WORK/$mark" ] || die "대응표의 환경 표지(mapping-env.txt)가 없다. import_accounts verify --mark로 만든다. 아무것도 넣지 않았다."
+  [[ "$(cat -- "$WORK/$mark")" =~ ^(stg|prd)\ ([0-9a-f]{64})$ ]] || die "환경 표지의 형식이 다르다. 아무것도 넣지 않았다."
+  env=${BASH_REMATCH[1]} sha=${BASH_REMATCH[2]}
+  [ "$env" = "$DB_ENV" ] || die "대응표는 $env 환경의 것인데 이 작업은 $DB_ENV 환경이다. 아무것도 넣지 않았다."
+  [ "$(hash_of "$WORK/$1")" = "$sha" ] || die "환경 표지가 이 대응표의 것이 아니다. import_accounts verify --mark를 다시 실행한다. 아무것도 넣지 않았다."
+}
+
 load() {
   local reason
   work_file "$1"
   work_file "$2"
+  check_mapping_env "$2"
   # DB에 접속하기 전에 덤프를 끝까지 풀고 두 파일을 검사한다.
   pg_restore --data-only --no-owner --no-privileges -f "$tmp/dump.sql" -- "$WORK/$1" >/dev/null 2>"$tmp/err" ||
     die "덤프를 읽지 못했다. pg_dump -Fc로 만든 온전한 파일인지 본다."
@@ -462,6 +480,18 @@ move() {
   say "이전 완료. verify로 원본과 대조한다. 임시 스키마 cs_import는 남아 있다."
 }
 
+empty_target() {
+  local exists
+  say "옮긴 데이터를 비우는 명령이다. AWS를 공개한 뒤에는 쓰지 않는다. 지운 데이터는 되돌릴 수 없다."
+  [ "$1" = "$DB_ENV" ] || die "적은 환경이 이 작업의 환경($DB_ENV)과 다르다. 아무것도 지우지 않았다."
+  exists=$(db -At -c "select to_regclass('cs_import._move') is not null") || { explain; die "임시 스키마를 확인하지 못했다."; }
+  [ "$exists" = t ] || die "임시 스키마 cs_import가 없다. 이전을 끝내고 정리한 DB일 수 있어 비우지 않는다."
+  run_transaction -f "$HERE/empty-target.sql" || stop_failed_transaction "public의 데이터는 그대로다."
+  say "비운 표|행 수"
+  sed -nE 's/^emptied\|([a-z0-9_]+\|[0-9]+)$/\1/p' "$tmp/out"
+  say "옮긴 표를 비우고 시퀀스를 처음으로 돌렸다. 임시 스키마와 마이그레이션 이력은 그대로다."
+}
+
 drop_import() {
   run_transaction -c "drop schema if exists cs_import cascade" ||
     stop_failed_transaction "임시 스키마는 그대로 있다."
@@ -471,9 +501,9 @@ drop_import() {
 command=${1:-}
 [ $# -eq 0 ] || shift
 case "$command:$#" in
-  status:0 | migrate:0 | restore:1 | load:2 | move:0 | move:1 | drop-import:0) role=owner ;;
+  status:0 | migrate:0 | restore:1 | load:2 | move:0 | move:1 | empty-target:1 | drop-import:0) role=owner ;;
   verify:0 | verify:1) role=backup ;;
-  *) die "사용법: status | migrate | restore <파일> | verify [파일] | load <덤프> <대응표> | move [지워진 계정 수] | drop-import" ;;
+  *) die "사용법: status | migrate | restore <파일> | verify [파일] | load <덤프> <대응표> | move [지워진 계정 수] | empty-target <환경> | drop-import" ;;
 esac
 setup_connection
 say "작업: $command, 환경: $DB_ENV"
