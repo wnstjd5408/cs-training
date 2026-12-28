@@ -940,9 +940,118 @@ Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
 
 적용한 마이그레이션을 되돌리는 명령은 없다. 되돌리는 SQL을 새 마이그레이션으로 만든다.
 
-**복원의 한계:** `restore`는 `/work`에 있는 `pg_dump -Fc --data-only --schema=public` 파일을 읽는다. 덤프를 Fargate의 `/work`로 가져오는 방법은 아직 없다. 덤프를 둘 곳과 읽기 권한은 데이터 이전 이슈(Aurora 이전 6번)에서 정한다. 지금은 로컬 시험으로만 확인했다.
+**복원의 한계:** `restore`는 `/work`에 있는 `pg_dump -Fc --data-only --schema=public` 파일을 읽는다. 덤프를 Fargate의 `/work`로 가져오는 방법은 아직 없고, 덤프를 둘 곳과 읽기 권한은 사람이 정한다. 지금은 로컬 시험으로만 확인했다. Supabase 데이터는 `restore`가 아니라 아래 "데이터 이전"으로 옮긴다.
 
 **되돌리기:** 실행 중인 태스크가 없는지 보고 "정리(삭제) 방법" 7단계의 `db-job/` 부분을 따른다. DB에 적용한 내용은 남는다.
+
+### 데이터 이전 (MEG-365)
+
+> **아직 실제로 실행할 수 없다.** 덤프와 대응표를 Fargate의 `/work`로 옮기는 방법을 사람이 정하지 않았다. 5단계의 `load`와 6단계의 대조가 이것을 기다린다. 지금은 로컬 PostgreSQL 17과 합성 데이터로만 확인했다.
+
+Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮기고 대조한다. 사람이 승인된 전환일(또는 stg 연습일)에 순서대로 실행한다. 설계는 MEG-327 "Aurora 이전 설계 보고서 v1" 4.6절이고, 명령의 규칙은 [db/README.md](../db/README.md)의 "데이터 이전"에 있다.
+
+**시작 조건**
+
+1. Vercel 앱이 점검 모드다(MEG-356). 켠 뒤 5분 넘게 지나 진행 중이던 AI 작업이 끝났다.
+2. 이미지 삭제 작업이 남지 않았다. 권한을 거두면 처리 결과를 기록할 수 없다. Supabase에서 `select count(*) from public.storage_delete_jobs where status <> 'done';`이 0이거나, 남은 것을 어떻게 할지 정했다.
+3. Aurora에 `migrate`가 끝났고 `status`의 "남음"이 0개다. `rate_limit_counters`를 뺀 표가 모두 비어 있다.
+4. 계정 이전의 `verify`가 0으로 끝나 `mapping.csv`가 있다("계정 이전"). 그 뒤로 계정을 만들거나 지우지 않았다.
+
+**파일**
+
+"계정 이전"에서 권한을 본인만으로 줄인 폴더 `backend/.account-import/<env>/`에 둔다. 저장소, 이슈, PR, 채팅에 올리지 않는다.
+
+| 파일 | 내용 | 지우는 때 |
+|---|---|---|
+| `data.dump` | `public`의 모든 데이터. 사용자 데이터가 들어 있다 | 대조가 맞고 AWS를 공개한 직후. 연습이나 이전을 중단하면 그날 |
+| `source.txt` | 표 이름, 행 수, 체크섬 | `data.dump`와 같이 |
+| `mapping.csv` | 옛 ID와 새 ID | "계정 이전"의 표를 따른다(되돌리기 기간이 끝난 뒤) |
+| Aurora의 `cs_import` 스키마 | 덤프와 대응표의 사본 | 공개한 뒤 `drop-import`로 |
+
+**실행 순서**
+
+저장소 루트의 PowerShell 7.3 이상에서 실행한다. `$env:SUPABASE_DB_URL`은 옮길 환경의 `postgres` 역할 연결 문자열이다. **어느 환경의 것인지 스크립트는 알 수 없으므로 직접 확인한다.**
+
+```powershell
+$o = "<owner>"; $e = "stg"
+$dir = "$PWD\backend\.account-import\$e"
+function Invoke-Source([string] $Command) {
+  docker run --rm -e SUPABASE_DB_URL -v "${dir}:/out" -v "$PWD\db:/db:ro" postgres:17 sh -c $Command
+  if ($LASTEXITCODE) { throw "실패했다. 다음 단계로 가지 않는다." }
+}
+```
+
+1. **Supabase의 쓰기를 막는다.** 결과는 `거둔 권한 수|끈 예약 수`다. 예약 수가 1 이상이어야 한다. 0이면 대화 정리 예약을 찾지 못한 것이므로 멈추고 확인한다.
+   ```powershell
+   Invoke-Source 'psql "$SUPABASE_DB_URL" -X -qAt -v ON_ERROR_STOP=1 -f /db/supabase/freeze.sql'
+   ```
+   잠금을 10초 안에 얻지 못했다는 오류가 나면 아무것도 바뀌지 않은 것이다. 잠시 뒤 다시 실행한다. 이제부터 `postgres` 역할로도 쓰지 않는다(SQL Editor, 노트 가져오기 등). 이 SQL은 그 쓰기를 막지 못한다.
+2. **원본의 체크섬을 뽑는다(읽기 전용).** 표 26줄이 나와야 한다.
+   ```powershell
+   Invoke-Source 'psql "$SUPABASE_DB_URL" -X -qAt -f /db/job/checksums.sql -o /out/source.txt'
+   (Get-Content "$dir\source.txt").Count
+   ```
+3. **데이터를 덤프한다.** 옛 비밀번호 해시가 든 `auth`는 넣지 않는다. 다른 스키마가 섞인 덤프는 `load`가 거부한다.
+   ```powershell
+   Invoke-Source 'pg_dump "$SUPABASE_DB_URL" -Fc --data-only --schema=public --exclude-table-data=public.rate_limit_counters -f /out/data.dump'
+   ```
+4. **`data.dump`, `mapping.csv`, `source.txt`를 작업의 `/work`로 옮긴다.** 방법은 아직 정하지 않았다.
+5. **넣고 옮긴다.** `Invoke-DbJob`은 위 "실행"의 함수다.
+   ```powershell
+   Invoke-DbJob load, data.dump, mapping.csv    # "임시 스키마에 넣었다."
+   Invoke-DbJob move                            # 표마다 행 수, 옮기지 않은 표, "이전 완료."
+   ```
+6. **대조한다.** `대조 일치`와 종료 코드 0이 나와야 한다. 다르면 공개하지 않는다.
+   ```powershell
+   Invoke-DbJob verify, source.txt
+   ```
+7. **사람이 결과를 확인하고 AWS를 공개한다.** 공개한 뒤에는 `verify`가 원본과 달라지는 것이 정상이다.
+8. **임시 스키마와 파일을 지운다.** 6단계가 끝나기 전에는 지우지 않는다. 지우면 ID를 되돌려 비교할 수 없다.
+   ```powershell
+   Invoke-DbJob drop-import
+   Remove-Item "$dir\data.dump", "$dir\source.txt"
+   ```
+
+**멈췄을 때**
+
+`모두 취소됐다`가 나오면 `public`은 그대로다. 문제에는 표·열 이름과 개수만 나온다.
+
+| 보이는 것 | 할 일 |
+|---|---|
+| `대응표에 …`(중복, 형식, 머리글) | `mapping.csv`를 손으로 고치지 않는다. "계정 이전"의 `map`과 `verify`를 다시 실행한다 |
+| `덤프에만 있는 …`, `대상에만 있는 …` | 두 DB의 구조가 다르다. 빠진 마이그레이션을 찾아 적용하고 덤프부터 다시 한다 |
+| `임시 스키마 cs_import가 이미 있다` | 먼저 넣은 것이 맞으면 `move`로 간다. 새 덤프나 대응표로 바꾸려면 `drop-import` 뒤 `load`를 다시 한다 |
+| `대응표에 없는 사용자`, `대응표에만 있고 덤프에 없는 사용자` | 대응표와 덤프의 시점이나 환경이 다르다. 계정 이전의 `export`부터 다시 해 대응표를 만들고 `drop-import` → `load` → `move`를 실행한다 |
+| `대상 표가 비어 있지 않다` | 이미 옮겼는지 `verify`로 먼저 확인한다. 다른 행이 있으면 누가 넣었는지 찾는다. 지우는 것은 사람이 승인한다 |
+| `형식이 예상과 다른 값`, `앞부분이 그 행의 사용자와 다른 값` | 앱이 만들지 않은 원장 행이다. Supabase에서 그 행을 읽어 출처를 확인하고 이슈에 개수를 남긴다. 처리 방법은 사람이 정한다 |
+| `계정이 지워진 사용자 N명의 옛 ID` | 계정을 지우면 원장의 `user_id`는 비지만 키에는 옛 ID가 남는다. Supabase에서 아래 SQL로 N을 확인하고, 맞으면 `Invoke-DbJob move, N`으로 실행한다. 그 사람들의 ID는 아무 계정과도 이어지지 않는 임의의 값으로 바뀐다 |
+| `옛 사용자 ID가 든 행 …` | 노트 본문처럼 바꾸는 방법이 정해지지 않은 자리에 ID가 있다. 값을 읽어 보고 원본을 고칠지, 변환을 더할지 사람이 정한다 |
+| `load 뒤에 바뀐 열` | `drop-import` 뒤 덤프부터 다시 한다 |
+| `트리거나 규칙`, `시퀀스`, `서로 참조해` | 새 마이그레이션이 이 도구의 가정을 깼다. PR로 `db/job/move.sql`을 고친다 |
+| `확정됐는지 알 수 없다` | 위 "확정됐을 수 있다고 나올 때" 1단계로 도는 세션이 없는지 본 뒤 `verify`를 실행한다. 트랜잭션이 하나라 일부만 남는 경우는 없다. 행이 모두 0이면 취소된 것이므로 다시 실행하고, 행이 있으면 옮긴 것이므로 6단계로 간다. `load`였다면 다시 실행한다. 이미 들어갔으면 `이미 있다`로 멈춘다 |
+| `대조 값이 다르다` | 공개하지 않는다. `다른 표`를 이슈에 적는다. 1단계 뒤에 원본이 바뀌었는지 보려면 2단계를 다시 실행해 두 `source.txt`를 비교한다 |
+
+지워진 계정 수를 확인하는 SQL(Supabase, 읽기 전용):
+
+```sql
+select count(distinct left(l.idempotency_key, 36)) from public.ai_usage_ledger l
+where l.user_id is null and not exists (select from public.profiles p where p.user_id::text = left(l.idempotency_key, 36));
+```
+
+**되돌리기 (Supabase로 돌아가기)**
+
+1. AWS 앱을 점검 모드로 바꿔 쓰기를 막는다. 전환 뒤 AWS에 쌓인 기록은 Supabase로 돌아가지 않는다.
+2. Supabase의 권한과 예약을 되살린다. `t`가 나와야 한다. 오류가 나면 모두 취소되고 적어 둔 권한이 남으므로 원인을 고쳐 다시 실행한다.
+   ```powershell
+   Invoke-Source 'psql "$SUPABASE_DB_URL" -X -qAt -v ON_ERROR_STOP=1 -f /db/supabase/unfreeze.sql'
+   ```
+3. 예약이 켜졌는지 본다. `agent-purge-expired`가 `t`여야 한다.
+   ```powershell
+   Invoke-Source 'psql "$SUPABASE_DB_URL" -X -qAt -c "select jobname, active from cron.job"'
+   ```
+4. Vercel 점검 모드를 푼다. Supabase에는 옛 사용자 ID가 그대로 있어 ID를 되돌리지 않는다.
+
+`freeze.sql`은 원래 권한을 Supabase의 `cs_freeze` 스키마에 적어 둔다. 되돌리기 기간(2주)이 끝날 때까지 지우지 않는다. 연습에서는 두 SQL을 모두 실행해 본다.
 
 ## NRAG 앱·동기화 권한 (MEG-306)
 

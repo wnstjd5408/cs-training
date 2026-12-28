@@ -63,14 +63,14 @@
 
 ## 일회성 DB 작업 (MEG-363)
 
-`Dockerfile`과 `job/db-job.sh`는 `psql` 17과 `migrations/*.sql`을 담은 이미지를 만든다. 명령은 넷이다.
+`Dockerfile`과 `job/db-job.sh`는 `psql` 17과 `migrations/*.sql`을 담은 이미지를 만든다. 기본 명령은 아래 넷이고, Supabase 데이터를 옮기는 명령 셋은 "데이터 이전"에 있다.
 
 | 명령 | 하는 일 | DB 역할 |
 |---|---|---|
 | `status`(기본) | 적용한 파일과 남은 파일을 보여 준다. 바꾸지 않는다 | `cs_owner_<env>` |
 | `migrate` | 남은 파일을 이름순으로 적용한다 | `cs_owner_<env>` |
-| `restore <파일>` | `/work`의 덤프를 비어 있는 표에 넣는다 | `cs_owner_<env>` |
-| `verify [파일]` | 표마다 행 수와 체크섬을 낸다. `/work`의 예전 출력과 비교할 수 있다 | `cs_backup_<env>` |
+| `restore <파일>` | `/work`의 덤프를 비어 있는 표에 넣는다. 사용자 ID를 바꾸지 않으므로 Aurora에서 받은 덤프를 되돌릴 때만 쓴다 | `cs_owner_<env>` |
+| `verify [파일]` | 표마다 행 수와 체크섬을 낸다. `/work`의 예전 출력이나 원본의 `checksums.sql` 출력과 비교할 수 있다 | `cs_backup_<env>` |
 
 **`migrate`의 규칙**
 
@@ -92,6 +92,49 @@
 ```powershell
 python -X utf8 db/tests/test_db_job.py
 ```
+
+시험은 세 묶음으로 나눠 컨테이너를 6개까지 띄운다. 메모리가 부족하면 `$env:DB_JOB_TEST_GROUPS = "1"`로 두 개만 띄운다.
+
+## 데이터 이전 (MEG-365)
+
+Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮긴다. **실행 순서와 멈췄을 때 할 일은 [infra/README.md](../infra/README.md)의 "데이터 이전"에 있다.** 여기에는 규칙만 적는다.
+
+| 파일이나 명령 | 하는 일 | 실행하는 곳 |
+|---|---|---|
+| `supabase/freeze.sql` | 앱 역할의 쓰기·시퀀스·함수 권한을 거두고 `pg_cron` 예약을 끈다. 읽기는 남긴다 | Supabase, `postgres` 역할 |
+| `supabase/unfreeze.sql` | 위에서 거둔 권한과 끈 예약을 그대로 되살린다 | Supabase, `postgres` 역할 |
+| `job/checksums.sql` | 표마다 행 수와 체크섬을 낸다. 읽기만 한다 | Supabase에서는 사람이 `psql`로, Aurora에서는 `verify`가 |
+| `load <덤프> <대응표>` | `/work`의 덤프와 `mapping.csv`를 임시 스키마 `cs_import`에 넣는다 | 일회성 DB 작업, `cs_owner_<env>` |
+| `move [N]` | `cs_import`의 데이터를 새 ID로 바꿔 `public`에 넣고 시퀀스를 맞춘다. 트랜잭션 하나다 | 일회성 DB 작업, `cs_owner_<env>` |
+| `drop-import` | `cs_import`를 지운다. 다른 명령은 스스로 지우지 않는다 | 일회성 DB 작업, `cs_owner_<env>` |
+
+**`move`가 `public`에 쓰기 전에 멈추는 경우**
+
+- 대응표에 없는 사용자가 있거나, 대응표에만 있는 사용자가 있다. 대응표의 중복과 형식 오류는 그 전에 `load`가 거부한다.
+- 대상 표에 이미 행이 있다.
+- `ai_usage_ledger.idempotency_key`의 형식이 `backend/app/ai_ledger.py`의 다섯 형식과 다르거나, 앞부분이 그 행의 사용자와 다르다.
+- 사용자 ID 열이 아닌 곳에 옛 ID가 있다. 모든 열을 글자로 바꿔 찾으며, 대문자로 적거나 하이픈을 뺀 것도 찾는다.
+- 계정이 지워진 사용자의 옛 ID가 원장 키에 남아 있는데 `N`이 그 수와 다르다(기본 0).
+- `load` 뒤에 표 구조가 바뀌었거나, 넣을 때 값을 바꿀 수 있는 트리거가 있거나, 표끼리 서로 참조해 순서를 정할 수 없다.
+
+**알아 둘 것**
+
+- **사용자 ID 열은 외래 키로 찾는다.** `profiles.user_id`와, 그 값을 직접 또는 다른 표를 거쳐 참조하는 열이다. 글자 안에 ID가 섞인 열은 `idempotency_key` 하나이고 `move.sql`이 따로 바꾼다.
+- **열을 추가하면** `backend/tests/integration/test_data_move_columns_sql.py`가 CI에서 실패한다. 그 열에 사용자 ID가 들어갈 수 있는지 확인하고 목록에 더한다.
+- **시퀀스**는 가장 큰 번호의 다음과 원본의 다음 번호 중 큰 쪽으로 맞춘다. 원본에서 지운 노트의 번호를 새 노트가 다시 쓰지 않는다.
+- **옮기지 않는 표**는 `rate_limit_counters` 하나다. `move`와 `verify`가 이유와 함께 출력한다.
+- **`cs_import`**는 앱 역할이 볼 수 없다. 대조와 백업에 쓰는 `cs_backup_<env>`만 읽는다. 이 스키마가 있는 동안 전체 덤프를 뜨면 옮긴 데이터가 두 번 들어간다.
+- **체크섬**은 `psql`로만 뽑을 수 있다(`\gexec`). 열 순서, 행 순서, 정렬 규칙, 시간대·날짜·숫자 표시 설정이 달라도 같은 데이터면 같은 값이 나온다. ID는 대응표로 되돌려 계산하므로 `drop-import` 전에만 원본과 비교할 수 있다.
+- **로그**에는 표·열 이름과 개수만 나온다.
+
+**시험:** Docker가 필요하고 CI에는 연결하지 않았다. `db/job/`이나 `db/supabase/`를 고치면 직접 돌린다. 합성 데이터(`tests/move_seed.sql`)만 쓴다.
+
+```powershell
+python -X utf8 db/tests/test_data_move.py   # 1분쯤, 컨테이너 2개
+python -X utf8 db/tests/test_freeze.py      # 30초 안쪽, 컨테이너 1개
+```
+
+`test_freeze.py`는 `pg_cron`을 흉내 낸다. 실제 `pg_cron`과 Supabase의 기본 권한으로 확인하려면 파일 머리말대로 로컬 Supabase 이미지를 지정한다.
 
 ## 역할
 
