@@ -533,7 +533,7 @@ aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster -
 
 ### 재는 순서
 
-1. 9단계 다음 날 00:00 KST부터 7일을 꽉 채워 잰다. 이 기간에는 앱 DB를 Aurora에 둔 채로 둔다. ACU에 영향을 주는 다른 작업(복원 시험, 다시 옮기기)을 하지 않는다.
+1. 9단계 다음 날 00:00 KST부터 7일을 꽉 채워 잰다. 이 기간에는 앱 DB를 Aurora에 둔 채로 둔다. ACU에 영향을 주는 다른 작업(복원 시험, 다시 옮기기)을 하지 않는다. 10단계의 동시성 시험과 태스크 교체 시험은 측정을 시작하기 전에 끝낸다. 측정 기간에 했다면 시각을 적어 두고, 부하 없는 평균을 계산할 때 그 시간을 뺀다.
 2. 부하 양을 정한다. Vercel 운영 로그에서 **가장 바쁜 1시간**의 요청 수를 경로별로 센다. 로그 보관 기간이 짧을 수 있으므로 연습 전에 미리 센다. 도구의 기본 비율은 실제 사용량이 아니라 임시값이므로 그대로 쓰지 않는다.
 3. 측정 기간에 같은 비율의 요청을 1시간 동안 보낸다(사람 승인 뒤, 도구 창). prd를 쓰지 않는 시간에 하고, 배포나 다른 도구 실행과 겹치지 않게 한다. AI 응답은 도구가 가짜로 바꾼다.
    ```powershell
@@ -619,15 +619,15 @@ $idleAvg = ($idle | Measure-Object Average -Average).Average
 
 | 멈춘 곳 | 할 일과 순서 | 13-3의 plan |
 |---|---|---|
-| 1단계에서 첫 번째 PR을 병합하기 전 | Vercel 변수와 `app_settings`의 `MAINTENANCE_MODE`를 지우고 적용한다. 점검 모드가 배포되지 않았으므로 PR은 병합하지 않는다 | `1 to add, 0 to change, 1 to destroy` |
+| 1단계에서 첫 번째 PR을 병합하기 전 | Vercel 변수와 `app_settings`의 `MAINTENANCE_MODE`를 지우고 적용한다. 점검 모드가 배포되지 않았으므로 PR은 병합하지 않는다 | 1단계 2번을 적용했으면 `1 to add, 0 to change, 1 to destroy`. 적용하기 전이면 변경 없음 |
 | 1~3단계(첫 번째 PR 병합 뒤) | ① 13-3에서 `MAINTENANCE_MODE`만 지운다 ② 13-4 ③ 13-5 ④ 13-6 ⑤ 13-7 | `1 to add, 0 to change, 1 to destroy` |
 | 4~7단계 | ① **13-2** ② 6단계에서 정리 예약을 껐으면 `purge-on.sql` ③ 13-3에서 `MAINTENANCE_MODE`만 지운다 ④ 13-4 ⑤ 13-5 ⑥ 13-6 ⑦ 13-7 | `1 to add, 0 to change, 1 to destroy`. PostgREST를 켠 적이 없어 유예 시간은 바뀌지 않는다 |
-| 8단계, 또는 9단계 2번의 배포 전 | ① App ops로 stg를 0개로 만들고 모두 `STOPPED`인지 본다 ② **13-2** ③ 13-3 ④ 13-4 ⑤ 13-5 ⑥ 13-6 ⑦ 13-7 | 8단계의 apply를 했으면 `1 to add, 1 to change, 1 to destroy`(유예 시간 180 → 60). 하지 않았으면 `1 to add, 0 to change, 1 to destroy` |
-| 9단계 2번의 배포 뒤 | 13단계를 처음부터 차례로 한다. AWS에 쓴 기록은 버린다 | `1 to add, 1 to change, 1 to destroy` |
+| 8단계, 또는 9단계 2번의 재실행을 시작하기 전 | ① App ops로 stg를 0개로 만들고 모두 `STOPPED`인지 본다 ② **13-2** ③ 13-3 ④ 13-4 ⑤ 13-5 ⑥ 13-6 ⑦ 13-7 | 8단계의 apply를 했으면 `1 to add, 1 to change, 1 to destroy`(유예 시간 180 → 60). 하지 않았으면 `1 to add, 0 to change, 1 to destroy` |
+| 9단계 2번의 재실행을 시작한 뒤(배포가 실패했어도) | 13단계를 처음부터 차례로 한다. AWS에 쓴 기록은 버린다 | `1 to add, 1 to change, 1 to destroy` |
 
-- **`Invoke-StgRehearsal status`는 9단계 2번의 배포 뒤에 멈췄을 때만 한다.** 앱이 Supabase를 쓰는 동안에는 도구가 종료 코드 2로 거부한다. 8단계에서는 시험 데이터를 만들지 않는다.
+- **`Invoke-StgRehearsal status`는 9단계 2번의 재실행을 시작한 뒤에 멈췄을 때만 한다.** 앱이 Supabase를 쓰는 동안에는 도구가 종료 코드 2로 거부한다. 8단계에서는 시험 데이터를 만들지 않는다.
 - **그날 지울 것:** 해시 파일(3단계), PC의 `data.dump`와 `source.txt`(4단계), `images-data.sql`과 비밀키(5단계), 버킷의 덤프(7단계의 명령). 덤프 버킷은 9단계 6번으로 정리한다.
-- **Aurora에 옮긴 데이터:** 공개하기 전에 멈췄으면 사람이 승인한 뒤 `Invoke-DbJob empty-target, stg`, `Invoke-DbJob drop-import` 순서로 비울 수 있다. 공개한 뒤에는 `empty-target`을 쓰지 않는다.
+- **Aurora에 옮긴 데이터:** 공개하기 전에 멈췄으면 사람이 승인한 뒤 `Invoke-DbJob empty-target, stg`, `Invoke-DbJob drop-import` 순서로 비울 수 있다. `load`만 하고 `move`를 하지 않았으면 `empty-target`이 `move가 넣은 기록이 없다`로 멈추므로 `drop-import`만 한다. 공개한 뒤에는 `empty-target`을 쓰지 않는다.
 - **다시 연습하려면** "[처음부터 다시 연습하기](#처음부터-다시-연습하기)"로 간다. 가져온 계정은 어느 단계에서 멈췄든 풀에 남는다.
 
 ## 13. Supabase로 되돌린다 (AC-6)
@@ -686,35 +686,46 @@ $idleAvg = ($idle | Measure-Object Average -Average).Average
 2. AWS stg에 남길 기록이 없다고 사람이 확인했다.
 3. "공통 준비"의 변수와 함수를 새로 넣었다. `$e`와 `$common`의 환경이 모두 `stg`다.
 
+**A와 B의 블록은 `. {`부터 `}`까지 통째로 붙여 넣는다.** 한 줄씩 넣으면 확인에 실패해도 다음 줄이 실행될 수 있다.
+
 **공개하기 전에 멈췄으면** A 대신 `empty-target`과 `drop-import`로 비울 수 있다("중간에 멈췄을 때"). B와 C는 똑같이 한다.
 
 ### A. `cs_stg`를 지우고 다시 만든다
 
 1. 지워질 것을 확인한다(읽기만 한다).
    ```powershell
-   # [새 명령, 미검증]
-   if ($e -cne 'stg' -or $common.Environment -cne 'stg') { throw "stg에서만 한다." }
-   Invoke-DbJob verify     # 지워질 표와 행 수
-   $sql = "SELECT (SELECT count(*) FROM pg_stat_activity WHERE datname = 'cs_stg'), (SELECT count(*) FROM cron.job WHERE jobname = 'agent-purge-expired-stg' AND database = 'cs_stg')"
-   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql $sql --query "records[0][].longValue" --output text     # 접속 0, 예약 1
+   . {
+     # [새 명령, 미검증]
+     if ($e -cne 'stg' -or $common.Environment -cne 'stg') { throw "stg에서만 한다." }
+     Invoke-DbJob verify     # 지워질 표와 행 수
+     $sql = "SELECT (SELECT count(*) FROM pg_stat_activity WHERE datname = 'cs_stg'), (SELECT count(*) FROM cron.job WHERE jobname = 'agent-purge-expired-stg' AND database = 'cs_stg')"
+     aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql $sql --query "records[0][].longValue" --output text     # 접속 0, 예약 1
+   }
    ```
    접속 수가 0이 아니면 기다렸다가 다시 본다. 앞에서 `cs_stg`를 조회한 Data API의 접속이 잠시 남을 수 있다. 계속 남으면 앱이나 DB 작업이 쓰고 있는 것이므로 지우지 않는다.
 2. **행 수를 사람이 보고 승인한 뒤** 지운다. 접속을 강제로 끊는 `WITH (FORCE)`는 쓰지 않는다. 누가 쓰고 있으면 실패하는 편이 안전하다.
    ```powershell
-   # [새 명령, 미검증] 되돌릴 수 없다
-   if ($e -cne 'stg') { throw "stg에서만 한다." }
-   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql "DROP DATABASE cs_stg"
-   if ($LASTEXITCODE) { throw "지우지 못했다. 다음으로 가지 않는다." }
+   . {
+     # [새 명령, 미검증] 되돌릴 수 없다
+     if ($e -cne 'stg') { throw "stg에서만 한다." }
+     . .\infra\nrag-db\nrag-target.ps1
+     Assert-NragTarget -Owner $o -ClusterArn $cluster -MasterSecretArn $master -Region ap-northeast-2     # 우리 클러스터가 아니면 멈춘다
+     aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql "DROP DATABASE cs_stg"
+     if ($LASTEXITCODE) { throw "지우지 못했다. 다음으로 가지 않는다." }
+   }
    ```
 3. 빈 DB와 스키마를 만든다. **`00_roles.sql`은 실행하지 않는다.** 역할과 비밀번호는 클러스터에 있어 DB를 지워도 남고, 다시 실행하면 이미 있는 역할이라 오류로 멈춘다.
    ```powershell
-   # [새 명령, 미검증] 파일과 함수는 기존 것이다. DB를 지운 뒤 실행한 적은 없다
-   ./infra/nrag-db/apply.ps1 -File ../../db/migrations/cluster/01_database.sql @common     # 세 문장 모두 OK
-   Invoke-DbJob migrate    # "완료: 이력 N개"
-   Invoke-DbJob status     # "남음" 0개
-   Invoke-DbJob verify     # 표 26개가 모두 0행
-   ./infra/nrag-db/apply.ps1 -File ../../db/migrations/cluster/02_purge_schedule.sql @common     # database가 cs_stg, active가 true인 한 행
-   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql "SELECT has_database_privilege('public', 'cs_stg', 'CONNECT')" --query "records[0][0].booleanValue"     # false
+   . {
+     # [새 명령, 미검증] 파일과 함수는 기존 것이다. DB를 지운 뒤 실행한 적은 없다
+     if ($e -cne 'stg' -or $common.Environment -cne 'stg') { throw "stg에서만 한다." }
+     ./infra/nrag-db/apply.ps1 -File ../../db/migrations/cluster/01_database.sql @common     # 세 문장 모두 OK
+     Invoke-DbJob migrate    # "완료: 이력 N개"
+     Invoke-DbJob status     # "남음" 0개
+     Invoke-DbJob verify     # 표 26개가 모두 0행
+     ./infra/nrag-db/apply.ps1 -File ../../db/migrations/cluster/02_purge_schedule.sql @common     # database가 cs_stg, active가 true인 한 행
+     aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql "SELECT has_database_privilege('public', 'cs_stg', 'CONNECT')" --query "records[0][0].booleanValue"     # false
+   }
    ```
 
 - **멈출 조건:** 위 결과 가운데 하나라도 다르다. 오류별로 할 일은 [infra/README.md](../infra/README.md) "일회성 DB 작업"에 있다. 예약의 `active`가 `false`면 `purge-on.sql`로 켠다.
@@ -726,37 +737,44 @@ $idleAvg = ($idle | Measure-Object Average -Average).Average
 
 1. 지워질 계정을 확인한다(읽기만 한다). 개수만 나온다.
    ```powershell
-   # [새 명령, 미검증]
-   if ($e -cne 'stg') { throw "stg에서만 한다." }
-   $pool = (terraform -chdir=infra\app-auth output -json user_pool_ids | ConvertFrom-Json).stg
-   $name = aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query UserPool.Name --output text
-   if ($LASTEXITCODE -or $name -cne "$o-cs-app-stg") { throw "stg 사용자 풀이 아니다." }
-   $users = @(aws cognito-idp list-users --region ap-northeast-2 --user-pool-id $pool --query "Users[].Username" --output json | ConvertFrom-Json)
-   if ($LASTEXITCODE) { throw "계정을 읽지 못했다." }
-   if (-not (Test-Path "$dir\accounts.json")) { throw "accounts.json이 없어 옮긴 계정인지 가릴 수 없다." }
-   $known = @((Get-Content "$dir\accounts.json" -Raw -Encoding utf8 | ConvertFrom-Json).accounts.id)
-   "계정 $($users.Count)개, 그중 옮긴 목록에 없는 계정 $(@($users | Where-Object { $_ -notin $known }).Count)개"
+   . {
+     # [새 명령, 미검증]
+     if ($e -cne 'stg') { throw "stg에서만 한다." }
+     $pool = (terraform -chdir=infra\app-auth output -json user_pool_ids | ConvertFrom-Json).stg
+     $name = aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query UserPool.Name --output text
+     if ($LASTEXITCODE -or $name -cne "$o-cs-app-stg") { throw "stg 사용자 풀이 아니다." }
+     $users = @(aws cognito-idp list-users --region ap-northeast-2 --user-pool-id $pool --query "Users[].Username" --output json | ConvertFrom-Json)
+     if ($LASTEXITCODE) { throw "계정을 읽지 못했다." }
+     if (-not (Test-Path "$dir\accounts.json")) { throw "accounts.json이 없어 옮긴 계정인지 가릴 수 없다." }
+     $known = @((Get-Content "$dir\accounts.json" -Raw -Encoding utf8 | ConvertFrom-Json).accounts.id)
+     "계정 $($users.Count)개, 그중 옮긴 목록에 없는 계정 $(@($users | Where-Object { $_ -notin $known }).Count)개"
+   }
    ```
    목록에 없는 계정은 연습 중에 운영자 화면에서 만든 것일 수 있다. 무엇인지 확인하기 전에는 지우지 않는다. `accounts.json`이 없으면 전부 지워도 되는지 사람이 풀을 직접 보고 정한다.
 2. **개수를 사람이 보고 승인한 뒤** 같은 창에서 지운다.
    ```powershell
-   # [새 명령, 미검증] 되돌릴 수 없다. 1번에서 읽은 계정만 지운다
-   if ($e -cne 'stg' -or $name -cne "$o-cs-app-stg") { throw "stg에서만 한다." }
-   foreach ($u in $users) {
-     aws cognito-idp admin-delete-user --region ap-northeast-2 --user-pool-id $pool --username $u
-     if ($LASTEXITCODE) { throw "계정 하나를 지우지 못했다. 1번부터 다시 한다." }
+   . {
+     # [새 명령, 미검증] 되돌릴 수 없다. 1번에서 읽은 계정만 지운다
+     if ($e -cne 'stg' -or $name -cne "$o-cs-app-stg") { throw "stg에서만 한다." }
+     foreach ($u in $users) {
+       aws cognito-idp admin-delete-user --region ap-northeast-2 --user-pool-id $pool --username $u
+       if ($LASTEXITCODE) { throw "계정 하나를 지우지 못했다. 1번부터 다시 한다." }
+     }
+     aws cognito-idp list-users --region ap-northeast-2 --user-pool-id $pool --query "length(Users)" --output json     # 0
    }
-   aws cognito-idp list-users --region ap-northeast-2 --user-pool-id $pool --query "length(Users)" --output json     # 0
    ```
    목록에는 늦게 반영될 수 있다. 0이 아니면 몇 분 뒤 다시 센다.
 3. 낡은 파일을 지운다. 계정을 다시 가져오면 새 ID가 달라지므로 옛 대응표를 쓸 수 없다.
    ```powershell
-   Remove-Item "$dir\accounts.json", "$dir\mapping.csv", "$dir\mapping-env.txt", "$dir\initial-passwords.csv", "$dir\data.dump", "$dir\source.txt" -ErrorAction SilentlyContinue
+   . {
+     if ($e -cne 'stg' -or $dir -notlike '*\.account-import\stg') { throw "stg에서만 한다." }
+     Remove-Item "$dir\accounts.json", "$dir\mapping.csv", "$dir\mapping-env.txt", "$dir\initial-passwords.csv", "$dir\data.dump", "$dir\source.txt" -ErrorAction SilentlyContinue
+   }
    ```
 
 ### C. S3에만 남은 이미지를 정리한다
 
-5단계의 준비와 `verify`를 노트와 사전에 각각 다시 실행한다. "S3에만 n개"가 있으면 [infra/README.md](../infra/README.md) "이미지 S3 이전·대조"의 "어느 파일이 다른지 찾기"로 경로를 찾고, 이미지 관리자가 승인받은 뒤 S3에서 지운다. 경로는 이슈나 채팅에 옮기지 않는다. 지운 파일은 14일 동안 이전 버전으로 남는다.
+5단계의 준비와 `verify`를 노트와 사전에 각각 다시 실행한다. "S3에만 n개"가 있으면 [infra/README.md](../infra/README.md) "이미지 S3 이전·대조"의 "어느 파일이 다른지 찾기"로 경로를 찾고, 이미지 관리자가 승인받은 뒤 S3에서 지운다. **지우기 전에 버킷 이름이 stg 것인지 본다.** `(terraform -chdir=infra\app-images output -json bucket_names | ConvertFrom-Json).stg`에 나온 두 이름 가운데 하나여야 한다. 경로는 이슈나 채팅에 옮기지 않는다. 지운 파일은 14일 동안 이전 버전으로 남는다.
 
 ### 다시 시작하기 전에
 
