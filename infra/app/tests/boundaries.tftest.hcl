@@ -319,7 +319,7 @@ run "stg_only_by_default" {
 
   assert {
     condition     = keys(aws_route53_record.app) == ["stg"]
-    error_message = "Only the stg host points at the ALB; the root stays on Vercel until cutover."
+    error_message = "With only stg, no record may be created for the root address."
   }
 
   assert {
@@ -528,8 +528,8 @@ run "deploy_roles_are_isolated" {
   }
 
   assert {
-    condition     = keys(aws_route53_record.app) == ["stg"]
-    error_message = "Adding prd must not move the root domain off Vercel (cutover is issue 9)."
+    condition     = keys(aws_route53_record.app) == ["prd", "stg"]
+    error_message = "Each environment host must point at the ALB (root = prd since MEG-369)."
   }
 
   assert {
