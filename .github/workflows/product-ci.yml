@@ -232,7 +232,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30 # 시험은 13~15분이다. 브라우저 설치가 드물게 8분까지 걸려 여유를 둔다(MEG-373).
     defaults:
       run:
         working-directory: frontend
