@@ -1,0 +1,51 @@
+[
+  {
+    "kind": "rls",
+    "name": "*",
+    "old": "on",
+    "new": "off",
+    "reason": "Aurora에서는 RLS 대신 역할 권한으로 막는다. 정책 없는 RLS를 그대로 옮기면 소유자가 아닌 앱 역할이 오류 없이 0행을 받는다(MEG-327 설계 3.2절)."
+  },
+  {
+    "kind": "constraint",
+    "name": "profiles.profiles_user_id_fkey",
+    "old": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE",
+    "new": null,
+    "reason": "Aurora에는 auth.users가 없다. 계정은 Cognito에 있고 계정과 profiles를 함께 지우는 일은 앱이 맡는다(MEG-303 보고서 7절)."
+  },
+  {
+    "kind": "grant",
+    "name": "table * to backup",
+    "old": null,
+    "new": "SELECT",
+    "reason": "읽기 전용 백업 역할(cs_backup)은 Aurora에만 있다."
+  },
+  {
+    "kind": "grant",
+    "name": "sequence * to backup",
+    "old": null,
+    "new": "SELECT",
+    "reason": "읽기 전용 백업 역할(cs_backup)은 Aurora에만 있다. 덤프가 시퀀스의 현재 값을 읽는다."
+  },
+  {
+    "kind": "grant",
+    "name": "schema public to backup",
+    "old": null,
+    "new": "USAGE",
+    "reason": "백업 역할이 public 스키마의 표를 읽으려면 필요하다."
+  },
+  {
+    "kind": "grant",
+    "name": "default table in public to backup",
+    "old": null,
+    "new": "SELECT",
+    "reason": "나중에 추가한 표도 백업 역할이 읽게 한다."
+  },
+  {
+    "kind": "grant",
+    "name": "default sequence in public to backup",
+    "old": null,
+    "new": "SELECT",
+    "reason": "나중에 추가한 시퀀스도 백업 역할이 읽게 한다."
+  }
+]

@@ -28,6 +28,9 @@ _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 # https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation
 # x-vercel-set-bypass-cookie는 보내지 않는다(브라우저용이고, 쿠키를 심으려고 리다이렉트로 답한다).
 BYPASS_HEADER = "x-vercel-protection-bypass"
+# AWS 스테이징 nginx의 우회 헤더(MEG-344). 같은 값을 두 헤더로 보내 Vercel과 AWS 어느 쪽이든 통과한다.
+# 값은 NRAG_NOTES_API_URL이 가리키는 쪽의 것이어야 한다. 전환할 때 GitHub 비밀값을 바꾼다.
+NGINX_BYPASS_HEADER = "x-staging-access"
 _BYPASS_TOKEN = re.compile(r"[A-Za-z0-9_-]{16,128}")
 # 보호에 막힌 응답의 표시: SSO 논스 쿠키, 또는 vercel.com 로그인으로 보내는 리다이렉트.
 _VERCEL_SSO_COOKIE = "_vercel_sso_nonce"
@@ -119,7 +122,7 @@ class NotesApi:
         token = checked_bypass_token(bypass_token)
         if token and self._base.startswith("http://"):
             raise SyncError("notes_bypass_token_needs_https")
-        self._headers = {BYPASS_HEADER: token} if token else {}
+        self._headers = {BYPASS_HEADER: token, NGINX_BYPASS_HEADER: token} if token else {}
         self.bypass = bool(token)
         # 리다이렉트를 따라가지 않는다. 배포 보호가 로그인 화면으로 보내면 노트가 아닌 응답을 받게 된다.
         self._client = client or httpx.Client(

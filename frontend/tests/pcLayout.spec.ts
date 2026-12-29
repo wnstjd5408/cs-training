@@ -19,14 +19,13 @@ async function box(locator: Locator) {
 test.describe('1280px(PC)', () => {
   test.use({ viewport: PC })
 
-  test('AC-1 노트 읽기: 본문 열이 최대 720px로 화면 가운데에 놓인다', async ({ page }) => {
+  test('AC-1 노트 읽기: 본문 열이 최대 640px로 용어 설명 자리(오른쪽 480px)를 뺀 영역의 가운데에 놓인다(MEG-372)', async ({ page }) => {
     await page.goto('/notes/11')
     const article = page.locator('article')
     await expect(article).toBeVisible()
     const rect = await box(article)
-    expect(Math.round(rect.width)).toBeLessThanOrEqual(720)
-    expect(Math.round(rect.width)).toBeGreaterThanOrEqual(690) // 스크롤바가 있어도 거의 720px
-    expect(Math.abs(rect.x - ((await clientWidth(page)) - rect.width) / 2)).toBeLessThanOrEqual(2) // 가운데(1280px 화면에서 x 280~1000)
+    expect(Math.round(rect.width)).toBe(640)
+    expect(Math.abs(rect.x - ((await clientWidth(page)) - 480 - rect.width) / 2)).toBeLessThanOrEqual(2) // 1280px 화면에서 x 80~720
   })
 
   test('노트 읽기 헤더는 화면 전체 폭이고 왼쪽에 앱 이름과 "목록"을 함께 둔다', async ({ page }) => {
@@ -69,15 +68,14 @@ test.describe('1023px(모바일 경계)와 1024px(PC 시작)', () => {
     expect(Math.round(article.width)).toBeLessThanOrEqual(560 - 32) // 기존 560px 열에서 좌우 여백 16px씩
   })
 
-  test('1024px부터 PC 배치다(헤더에 앱 이름과 "목록", 본문 열 720px)', async ({ page }) => {
+  test('1024px부터 PC 배치다(헤더에 앱 이름과 "목록", 본문 열 640px)', async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 800 })
     await page.goto('/notes/11')
     await expect(page.locator('article')).toBeVisible()
     await expect(appName(page)).toBeVisible()
     await expect(backLink(page)).toBeVisible()
     const article = await box(page.locator('article'))
-    expect(Math.round(article.width)).toBeLessThanOrEqual(720)
-    expect(Math.round(article.width)).toBeGreaterThan(560)
+    expect(Math.round(article.width)).toBe(640)
   })
 })
 

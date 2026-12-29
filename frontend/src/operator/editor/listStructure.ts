@@ -101,6 +101,9 @@ export function scanLists(lines: readonly string[], edited?: Edited): ListScan {
   let open: ListItem[] = []
   let raw: RawBlock | null = null
   let paragraphOpen = false
+  // 바로 앞 글이 들여 쓴 코드 블록인지(빈 줄을 건너도 이어진다). 학습자 화면(micromark)은 그 뒤의 새 목록도 문단 뒤처럼 읽어
+  // 1이 아닌 번호로 시작하면 글자로 본다.
+  let afterIndentedCode = false
 
   lines.forEach((line, index) => {
     items[index] = null
@@ -110,6 +113,8 @@ export function scanLists(lines: readonly string[], edited?: Edited): ListScan {
       paragraphOpen = false
       return
     }
+    const codeBefore = afterIndentedCode
+    afterIndentedCode = false
     const column = columnOf(leadingOf(line))
     if (raw) {
       if (column >= (raw.container?.content ?? 0)) {
@@ -127,7 +132,7 @@ export function scanLists(lines: readonly string[], edited?: Edited): ListScan {
     const indentedCode = column - (parent?.content ?? 0) >= 4
 
     const prev = closed[0] ?? null
-    const afterParagraph = prev === null && paragraphOpen
+    const afterParagraph = prev === null && (paragraphOpen || codeBefore)
     const origin = edited ? edited.originOf(index) : index
     // 문단에 바로 이어진 `2024. 출시`는 목록이 아니라 글자다(CommonMark). 명령이 넣거나 옮긴 항목이면 항목으로 보고 뒤에서 1로 고친다.
     const isText = (found: Marker) =>
@@ -164,6 +169,7 @@ export function scanLists(lines: readonly string[], edited?: Edited): ListScan {
     open = kept
     // 여는 줄에서 바로 끝나는 HTML 주석(<!-- 글 -->)은 열어 두지 않는다.
     raw = opened?.ends(line.replace(FENCE_OPEN, '')) ? null : opened
+    afterIndentedCode = indentedCode && !paragraphOpen
     paragraphOpen = !breaks && (paragraphOpen || !indentedCode)
   })
   return { items, owners, runs }

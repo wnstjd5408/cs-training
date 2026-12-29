@@ -350,6 +350,84 @@ test('MEG-341 `1` + 띄어쓰기는 번호 목록이 되고 Ctrl+Z 한 번에 `1
   expect(await docOf(body(page))).toBe('1 ')
 })
 
+test('MEG-343 하위 번호는 편집기와 학습자 화면에서 1. → a. → i.로 보이고 원문은 숫자 그대로다', async ({ page }) => {
+  await openNewNote(page)
+  await page.getByRole('button', { name: '학습자 화면으로 보기' }).first().click()
+  const learner = page.getByRole('region', { name: '학습자 화면' })
+  const numbers = page.locator('.cm-lp-host .cm-lp-num')
+  // 6단계 번호, 3에서 시작하는 하위 목록, 문단에 바로 붙어 글자로 읽히는 `2.`, 글머리 안의 번호(글머리는 세지 않음), `1)` 형식
+  const doc = [
+    '1. 가', '   1. 나', '   1. 다', '      1. 라', '      2. 마', '         1. 바', '            1. 사',
+    '2. 아', '', '   3. 자', '   4. 차', '5. 글', '   2. 문단에 붙음',
+    '- 카', '  1. 타', '     1. 파', '     2. 하',
+    '1) 괄', '   1) 호',
+  ].join('\n')
+  await setDoc(body(page), doc)
+  // AC-1 원문 숫자는 그대로, 하위 단계만 글자로 보인다. 원문이 1. 1.이어도 차례로 센다(a. b.)
+  await expect(numbers).toHaveText(['a.', 'b.', 'i.', 'ii.', 'a.', 'c.', 'd.', 'a.', 'b.', 'a.'])
+  expect(await docOf(body(page))).toBe(doc)
+  // AC-4 1단계와 4단계 번호는 원문 그대로, 글머리는 지금 모양 그대로다
+  await expect(lines(page).nth(0)).toHaveText('1. 가')
+  await expect(lines(page).nth(5)).toHaveText('         1. 바')
+  // 학습자 화면이 문단 글자로 읽는 번호는 편집기도 숫자 그대로다
+  await expect(lines(page).nth(12)).toHaveText('   2. 문단에 붙음')
+  await expect(page.locator('.cm-lp-host .cm-lp-bullet')).toHaveCount(1)
+  // 결정 ③ 커서가 하위 번호 줄에 있어도 글자 그대로다
+  await caretAt(body(page), doc.indexOf('다') + 1)
+  await expect(lines(page).nth(2)).toHaveText('   b. 다')
+  // 결정 ③ 숨긴 숫자 사이(`1`과 `.`)로 커서가 들어가지 않는다. 글 앞에서 ←를 두 번 누르면 기호를 한 번에 건너 줄 앞 공백으로 간다
+  const dataLine = doc.indexOf('   1. 다')
+  await caretAt(body(page), dataLine + '   1. '.length)
+  await page.keyboard.press('ArrowLeft')
+  expect(await caretOf(body(page))).toBe(dataLine + '   1.'.length)
+  await page.keyboard.press('ArrowLeft')
+  expect(await caretOf(body(page))).toBe(dataLine + '   '.length)
+  await page.keyboard.press('ArrowRight')
+  expect(await caretOf(body(page))).toBe(dataLine + '   1.'.length)
+  // 기호 바로 뒤에서 Backspace는 숫자 하나가 아니라 기호를 통째로 지운다
+  await page.keyboard.press('Backspace')
+  expect((await docOf(body(page))).split('\n')[2]).toBe('    다')
+  await setDoc(body(page), doc)
+  // AC-2 학습자 화면의 번호 모양이 같다(항목 글자와 번호 모양을 짝지어 본다)
+  const learnerMarks = () => learner.locator('[data-note-body]').evaluate((root) => [...root.querySelectorAll('ol > li')].map((li) => {
+    const list = li.parentElement as HTMLOListElement
+    const ordinal = list.start + [...list.children].indexOf(li)
+    return `${li.querySelector(':scope > p')?.textContent?.replace(/\s+/g, ' ')} ${getComputedStyle(li).listStyleType} ${ordinal}`
+  }))
+  await expect.poll(learnerMarks).toEqual([
+    '가 decimal 1', '나 lower-alpha 1', '다 lower-alpha 2', '라 lower-roman 1', '마 lower-roman 2', '바 decimal 1', '사 lower-alpha 1',
+    '아 decimal 2', '자 lower-alpha 3', '차 lower-alpha 4', '글 2. 문단에 붙음 decimal 3',
+    '타 decimal 1', '파 lower-alpha 1', '하 lower-alpha 2',
+    '괄 decimal 1', '호 lower-alpha 1',
+  ])
+  // 인용 안 목록도 같은 모양이다. 인용 바깥 번호 목록의 단계도 센다
+  await setDoc(body(page), '> 1. 가\n>    1. 나\n>       1. 다\n\n1. 라\n   > 1. 마')
+  await expect(numbers).toHaveText(['a.', 'i.', 'a.'])
+  await expect.poll(() => learner.locator('[data-note-body] blockquote li').evaluateAll((items) => items.map((li) => getComputedStyle(li).listStyleType)))
+    .toEqual(['decimal', 'lower-alpha', 'lower-roman', 'lower-alpha'])
+  // AC-3 Enter·Tab·Shift+Tab·종류 바꾸기 뒤에도 단계에 맞게 바뀐다
+  await setDoc(body(page), '1. 가\n   1. 나\n   2. 다')
+  await caretAt(body(page), '1. 가\n   1. 나'.length)
+  await page.keyboard.press('Enter')
+  await typeText(page, '새')
+  expect(await docOf(body(page))).toBe('1. 가\n   1. 나\n   2. 새\n   3. 다')
+  await expect(numbers).toHaveText(['a.', 'b.', 'c.'])
+  await page.keyboard.press('Tab')
+  expect(await docOf(body(page))).toBe('1. 가\n   1. 나\n      1. 새\n   2. 다')
+  await expect(numbers).toHaveText(['a.', 'i.', 'b.'])
+  await page.keyboard.press('Shift+Tab')
+  await expect(numbers).toHaveText(['a.', 'b.', 'c.'])
+  const bullets = '- 가\n  - 나\n  - 다'
+  await setDoc(body(page), bullets)
+  await expect(numbers).toHaveCount(0)
+  await selectText(body(page), bullets)
+  await selectionMenu(page).getByRole('button', { name: /^글머리 목록/ }).click()
+  await selectionMenu(page).getByRole('menuitemradio', { name: /^번호 목록/ }).click()
+  expect(await docOf(body(page))).toBe('1. 가\n   1. 나\n   2. 다')
+  await expect(numbers).toHaveText(['a.', 'b.'])
+  await expect(learner.locator('ol ol > li').first()).toHaveCSS('list-style-type', 'lower-alpha')
+})
+
 test('AC-4 점검 10 메뉴·단축키·기호 치기로 바꾼 서식을 Ctrl+Z로 하나씩 되돌린다', async ({ page }) => {
   await openNewNote(page)
   await body(page).click()

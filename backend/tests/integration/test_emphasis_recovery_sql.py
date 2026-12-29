@@ -1,11 +1,10 @@
 """Real migrations in an explicitly selected network-isolated disposable DB."""
 import json
 import os
-from pathlib import Path
-import subprocess
-from uuid import uuid4
 
 import pytest
+
+import schema_support
 from scripts.emphasis_recovery import digest, sql_package, sql_text
 
 CONTAINER = os.environ.get("EMPHASIS_TEST_CONTAINER")
@@ -13,32 +12,15 @@ pytestmark = pytest.mark.skipif(not CONTAINER, reason="isolated local PostgreSQL
 
 
 def sql(db, query, fails=False):
-    result = subprocess.run(["docker", "exec", "-i", CONTAINER, "psql", "-U", "postgres", "-d", db,
-                             "-v", "ON_ERROR_STOP=1", "-qAt"], input=query, text=True, encoding="utf-8",
-                            capture_output=True, timeout=60)
+    result = schema_support.send(CONTAINER, db, query)
     assert (result.returncode != 0) if fails else (result.returncode == 0), result.stderr
     return result.stderr if fails else result.stdout.strip()
 
 
 @pytest.fixture(scope="module")
 def database():
-    state = subprocess.run(["docker", "inspect", CONTAINER, "--format", "{{json .HostConfig.NetworkMode}}"], capture_output=True, text=True, check=True)
-    assert json.loads(state.stdout) == "none"
-    name = "meg197_" + uuid4().hex
-    sql("postgres", """do $$ begin
-      if not exists(select from pg_roles where rolname='anon') then create role anon; end if;
-      if not exists(select from pg_roles where rolname='authenticated') then create role authenticated; end if;
-      if not exists(select from pg_roles where rolname='service_role') then create role service_role bypassrls; end if;
-    end $$;""")
-    sql("postgres", f"create database {name};")
-    try:
-        sql(name, "create schema auth; create table auth.users(id uuid primary key); grant usage on schema public to service_role;")
-        root = Path(__file__).resolve().parents[3]
-        for path in sorted((root / "supabase/migrations").glob("*.sql")):
-            sql(name, path.read_text(encoding="utf-8"))
+    with schema_support.seeded_database(CONTAINER, "meg197") as name:
         yield name
-    finally:
-        sql("postgres", f"drop database {name} with (force);")
 
 
 def note(db):

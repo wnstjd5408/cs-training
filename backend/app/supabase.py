@@ -1,11 +1,14 @@
 """Supabase 호출 최소 래퍼. FastAPI만 secret key로 부른다(D-007).
 
-이 파일이 하는 일: 로그인·세션 갱신·로그아웃·세션 토큰 확인(Auth), profiles·과목·노트·사전 용어 조회와 열람 기록(REST),
-노트 이미지 서명 URL 발급과 사전 이미지 공개 주소(Storage), SQL 함수 호출(RPC), CS Agent 대화·턴 읽기와 쓰기(REST).
+이 파일이 하는 일: profiles·과목·노트·사전 용어 조회와 열람 기록(REST), SQL 함수 호출(RPC), CS Agent 대화·턴 읽기와
+쓰기(REST). 이미지 파일은 image_storage.py에 맡기고(Supabase Storage 또는 S3), 여기서는 버킷 이름·경로 검사와 삭제 작업
+기록만 한다. 로그인·세션 갱신·로그아웃·세션 토큰 확인·계정 생성과 삭제(Auth)는 auth_provider.py에 맡기고(MEG-357),
+여기서는 연결과 공통 오류 처리(_request)만 빌려준다.
+
+DB 요청(_db_request)은 DB_REST_URL·DB_REST_JWT가 있으면 그 PostgREST로, 없으면 Supabase로 간다(MEG-364, config.py).
+Auth와 이미지는 이 설정을 따르지 않고 AUTH_PROVIDER와 IMAGE_STORAGE를 따른다.
 """
 
-import hashlib
-import hmac
 import logging
 import os
 import re
@@ -15,14 +18,34 @@ from email.utils import parsedate_to_datetime
 from math import ceil
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote
 
 import httpx
+
+from app.auth_provider import (  # noqa: F401 — 옮기기 전 경로(app.supabase)에서 가져오는 코드가 계속 동작하게 다시 내보낸다
+    AccountInputRejected,
+    AuthCreationUncertain,
+    AuthRateLimited,
+    AuthSession,
+    EmailExists,
+    SessionTokens,
+    SupabaseAuthProvider,
+)
+from app.backend_errors import StorageConfigError, StorageUnavailable, SupabaseConfigError, SupabaseUnavailable
+from app.config import IMAGE_STORAGE_S3, DbRestSettings, db_rest_settings, image_storage
+from app.image_storage import (
+    DELETE_REJECTED,
+    DELETE_UNAVAILABLE,
+    SIGNED_URL_SECONDS,
+    ImageStorage,
+    S3ImageStorage,
+    SupabaseImageStorage,
+)
 
 _TIMEOUT = httpx.Timeout(5.0, connect=3.0)
 logger = logging.getLogger("app.supabase")
 
 # E05가 사전 용어를 읽는 한 번의 크기. PostgREST 최대 행(supabase/config.toml max_rows = 1000)과 같아야 한다.
+# 직접 띄운 PostgREST(DB_REST_URL)는 db-max-rows를 1000으로 둔다.
 # 서버 최대 행이 이보다 작으면 한 쪽이 덜 차서 읽기가 일찍 끝나 용어가 빠진다(MEG-141).
 GLOSSARY_PAGE_SIZE = 1000
 # 끝나지 않는 반복을 막는 안전장치. 50쪽 = 5만 용어는 이 학습 도구의 사전 규모(수백~수천)보다 10배 이상 큰 값이며,
@@ -35,12 +58,6 @@ GLOSSARY_MAX_PAGES = 50
 WIKI_PAGE_SIZE = 100
 WIKI_MAX_PAGES = 20
 
-# Supabase 액세스 토큰(JWT) 모양: base64url 세 구간을 점으로 이은 것. 이 밖의 쿠키 값은 Auth를 부르기 전에
-# 무효로 본다. 비ASCII 값은 HTTP 헤더로 만들 수 없어 예외가 되고, 쓰레기 값마다 Auth 왕복이 생기는 것도 막는다.
-# 길이 4096은 브라우저 쿠키 크기 한계(약 4KB)와 맞춘 값이다.
-_TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
-_MAX_TOKEN_LENGTH = 4096
-
 # 재시도하면 풀릴 수 있는 응답. 그 밖의 4xx는 키·권한·주소 설정 오류로 본다.
 _TRANSIENT_STATUSES = frozenset({408, 425, 429})
 
@@ -48,74 +65,11 @@ _TRANSIENT_STATUSES = frozenset({408, 425, 429})
 _BUCKET_SHAPE = re.compile(r"(?!\.{1,2}$)[A-Za-z0-9._-]+")
 
 
-class SupabaseUnavailable(Exception):
-    """연결 실패, 시간 초과, 5xx. main.py의 처리기가 503으로 바꾼다."""
-
-
-class SupabaseConfigError(Exception):
-    """환경변수가 없거나 키 권한이 거부됐다. main.py의 처리기가 500으로 바꾼다."""
-
-
-class AuthCreationUncertain(SupabaseUnavailable):
-    """Auth 생성 결과를 확인하지 못했다. 이 요청이 정한 ID만 복구 대상으로 쓴다."""
-
-    def __init__(self, user_id: str):
-        self.user_id = user_id
-        super().__init__("auth creation outcome unknown")
-
-
-class AuthRateLimited(Exception):
-    def __init__(self, retry_after: str | None):
-        # 초 형식과 HTTP-date 모두 허용한다. 누락·비정상 값은 60초 안내로 대체한다.
-        seconds = 60
-        if retry_after:
-            try:
-                seconds = int(retry_after)
-            except ValueError:
-                try:
-                    deadline = parsedate_to_datetime(retry_after)
-                    seconds = ceil((deadline - datetime.now(timezone.utc)).total_seconds())
-                except (ValueError, TypeError, OverflowError):
-                    pass
-        self.retry_after_seconds = max(1, min(seconds, 2147483647))
-        super().__init__("auth rate limited")
-
-
-class EmailExists(Exception):
-    """Auth가 같은 이메일의 기존 계정을 확인했다."""
-
-
-class AccountInputRejected(Exception):
-    """Auth의 입력 거절. 외부 오류 원문 대신 필드 이름만 보관한다."""
-
-    def __init__(self, field: str):
-        self.field = field
-        super().__init__(field)
-
-
 @dataclass(frozen=True)
 class Profile:
     role: str
     is_active: bool
     display_name: str | None = None
-
-
-@dataclass(frozen=True)
-class AuthSession:
-    """Auth가 발급한 세션. 토큰은 쿠키에만 담고 응답 본문·로그에는 남기지 않는다."""
-
-    access_token: str
-    refresh_token: str
-    user_id: str
-    # 액세스 토큰이 유효한 초
-    expires_in: int
-
-
-# 사용자 쪽 거절(비밀번호 틀림·무효 토큰·끊긴 세션)이 올 수 있는 상태. 404는 넣지 않는다(주소 설정 오류).
-_AUTH_REJECTED = frozenset({400, 401, 403, 422})
-# 거절 상태로 오지만 사용자 잘못이 아니라 프로젝트 설정 문제인 Auth 오류 코드.
-# 예: 이메일 로그인이 꺼져 있으면 422 email_provider_disabled가 온다(supabase/config.toml [auth.email]).
-_AUTH_CONFIG_ERRORS = frozenset({"email_provider_disabled", "provider_disabled"})
 
 
 def _error_field(response: httpx.Response, key: str) -> str | None:
@@ -127,25 +81,20 @@ def _error_field(response: httpx.Response, key: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _auth_error_code(response: httpx.Response) -> str | None:
-    """Auth 오류 본문의 error_code. 메시지 원문은 쓰지 않는다."""
-    return _error_field(response, "error_code")
-
-
-def _is_user_rejection(response: httpx.Response, operation: str, extra: frozenset[int] = frozenset()) -> bool:
-    """Auth가 이 사용자·토큰을 거절했으면 True, 거절이 아니면 False다. 설정 오류면 예외를 낸다.
-
-    Auth 서버의 거절에는 늘 error_code가 있다(invalid_credentials, bad_jwt, session_not_found,
-    refresh_token_not_found 등, 2026-10-29 로컬 Auth로 확인). 게이트웨이가 API 키를 거절하면
-    error_code 없이 401 {"message": "Invalid API key"}가 온다(staging으로 확인). 이것을 사용자 거절로
-    보면 키가 틀렸을 때 모든 로그인이 "비밀번호 틀림"이 되고 모든 세션 쿠키가 지워지므로 설정 오류로 낸다.
-    """
-    if response.status_code not in _AUTH_REJECTED and response.status_code not in extra:
-        return False
-    code = _auth_error_code(response)
-    if code is None or code in _AUTH_CONFIG_ERRORS:
-        raise SupabaseConfigError(f"auth {operation} status {response.status_code} error_code {code or '-'}")
-    return True
+def _retry_after_seconds(retry_after: str | None) -> int:
+    """Auth 429 응답의 Retry-After 헤더를 초로 바꾼다."""
+    # 초 형식과 HTTP-date 모두 허용한다. 누락·비정상 값은 60초 안내로 대체한다.
+    seconds = 60
+    if retry_after:
+        try:
+            seconds = int(retry_after)
+        except ValueError:
+            try:
+                deadline = parsedate_to_datetime(retry_after)
+                seconds = ceil((deadline - datetime.now(timezone.utc)).total_seconds())
+            except (ValueError, TypeError, OverflowError):
+                pass
+    return max(1, min(seconds, 2147483647))
 
 
 class SupabaseClient:
@@ -156,12 +105,19 @@ class SupabaseClient:
         http: httpx.Client | None = None,
         note_image_bucket: str | None = None,
         glossary_image_bucket: str | None = None,
+        images: ImageStorage | None = None,
+        db: DbRestSettings | None = None,
     ):
         self._url = url.rstrip("/")
         self._secret_key = secret_key
+        # db가 없으면 DB도 Supabase다. 직접 띄운 PostgREST에는 /rest/v1 경로가 없다(MEG-364).
+        self._db = db
+        self._db_url = f"{self._url}/rest/v1" if db is None else db.url
         self._http = http or httpx.Client(timeout=_TIMEOUT)
         self._note_image_bucket = note_image_bucket
         self._glossary_image_bucket = glossary_image_bucket
+        self._images = images or SupabaseImageStorage(self._url, self._request, self._headers)
+        self._auth = SupabaseAuthProvider(self._request, self._headers)
 
     @classmethod
     def from_env(cls) -> "SupabaseClient":
@@ -176,147 +132,83 @@ class SupabaseClient:
             key,
             note_image_bucket=os.environ.get("NOTE_IMAGE_BUCKET", "").strip() or None,
             glossary_image_bucket=os.environ.get("GLOSSARY_IMAGE_BUCKET", "").strip() or None,
+            images=S3ImageStorage() if image_storage() == IMAGE_STORAGE_S3 else None,
+            db=db_rest_settings(),
         )
 
     def _headers(self, bearer: str | None = None) -> dict[str, str]:
+        """Supabase(Auth·이미지)로 보내는 헤더. DB 요청에는 _db_headers를 쓴다."""
         return {"apikey": self._secret_key, "Authorization": f"Bearer {bearer or self._secret_key}"}
 
+    def _db_headers(self) -> dict[str, str]:
+        """DB 요청의 헤더. DB 주소를 따로 정했으면 그쪽 JWT만 보내고 Supabase 키는 보내지 않는다."""
+        if self._db is None:
+            return self._headers()
+        return {"Authorization": f"Bearer {self._db.jwt}"}
+
     def _request(self, method: str, path: str, *, preserve_rate_limit: bool = False, **kwargs: Any) -> httpx.Response:
+        """Supabase(Auth·이미지) 요청. path는 SUPABASE_URL 뒤에 붙는다."""
+        return self._send(method, f"{self._url}{path}", preserve_rate_limit=preserve_rate_limit, **kwargs)
+
+    def _db_request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        """DB(PostgREST) 요청. path는 `/표` 또는 `/rpc/함수`다."""
+        return self._send(method, f"{self._db_url}{path}", **kwargs)
+
+    def _send(self, method: str, url: str, *, preserve_rate_limit: bool = False, **kwargs: Any) -> httpx.Response:
         try:
-            response = self._http.request(method, f"{self._url}{path}", **kwargs)
+            response = self._http.request(method, url, **kwargs)
         except httpx.HTTPError as exc:
             raise SupabaseUnavailable(type(exc).__name__) from None
         if preserve_rate_limit and response.status_code == 429:
-            raise AuthRateLimited(response.headers.get("Retry-After"))
+            raise AuthRateLimited(_retry_after_seconds(response.headers.get("Retry-After")))
         if response.status_code >= 500 or response.status_code in _TRANSIENT_STATUSES:
             raise SupabaseUnavailable(f"status {response.status_code}")
         return response
 
+    @property
+    def auth(self) -> SupabaseAuthProvider:
+        """이 클라이언트의 연결과 secret key로 Supabase Auth를 부르는 인증 공급자(auth_provider.py)."""
+        return self._auth
+
+    # 아래 Auth 메서드는 옮기기 전 이름을 남긴 것이다. 앱은 인증 공급자(app.auth.get_auth_provider)로 부르고,
+    # 이 이름은 시험과 로컬 점검 도구만 쓴다. Supabase Auth 구현을 지울 때 함께 지운다.
     def get_auth_user_id(self, access_token: str) -> str | None:
-        """토큰이 살아 있는 세션이면 사용자 id를, 아니면 None을 돌려준다.
-
-        Auth 서버가 세션 유무까지 확인하므로 로그아웃·회수로 끊은 세션이 바로 거부된다.
-        """
-        if len(access_token) > _MAX_TOKEN_LENGTH or not _TOKEN_SHAPE.fullmatch(access_token):
-            return None
-        response = self._request("GET", "/auth/v1/user", headers=self._headers(access_token))
-        if _is_user_rejection(response, "user"):
-            return None
-        if response.status_code != 200:
-            raise SupabaseUnavailable(f"status {response.status_code}")
-        try:
-            return str(uuid.UUID(str(response.json().get("id"))))
-        except (ValueError, AttributeError):
-            return None
-
-    def _token_grant(self, grant_type: str, body: dict[str, str], forwarded_for: str | None) -> AuthSession | None:
-        headers = self._headers()
-        if forwarded_for:
-            # Auth의 IP별 제한이 서버 IP 하나에 몰리지 않게 사용자 IP를 넘긴다. secret key로 부를 때만 쓰이고,
-            # 프로젝트 설정(Authentication > Rate Limits > IP Address Forwarding)을 켜야 반영된다.
-            headers["Sb-Forwarded-For"] = forwarded_for
-        response = self._request("POST", "/auth/v1/token", params={"grant_type": grant_type}, json=body, headers=headers)
-        if _is_user_rejection(response, f"token {grant_type}"):
-            return None
-        if response.status_code != 200:
-            # 5xx·일시 상태는 _request가 이미 SupabaseUnavailable로 바꿨다. 남은 4xx는 키·주소 설정 오류다.
-            raise SupabaseConfigError(f"auth token {grant_type} status {response.status_code}")
-        try:
-            data = response.json()
-            return AuthSession(
-                access_token=str(data["access_token"]),
-                refresh_token=str(data["refresh_token"]),
-                user_id=str(uuid.UUID(str(data["user"]["id"]))),
-                expires_in=int(data["expires_in"]),
-            )
-        except (ValueError, KeyError, TypeError):
-            # 200인데 세션 모양이 아니면 Auth 쪽 이상이다. 본문 원문은 남기지 않는다.
-            raise SupabaseUnavailable("malformed auth response") from None
+        return self._auth.get_auth_user_id(access_token)
 
     def sign_in_with_password(
         self, email: str, password: str, forwarded_for: str | None = None
     ) -> AuthSession | None:
-        """맞으면 새 세션, 계정 없음·비밀번호 틀림이면 None이다. 둘을 구분하지 않는다."""
-        return self._token_grant("password", {"email": email, "password": password}, forwarded_for)
+        return self._auth.sign_in_with_password(email, password, forwarded_for)
 
     def refresh_session(self, refresh_token: str, forwarded_for: str | None = None) -> AuthSession | None:
-        """리프레시 토큰으로 새 세션을 받는다. 만료·폐기된 토큰이면 None이다.
-
-        Auth는 리프레시 토큰을 한 번 쓰면 새 토큰으로 바꾼다. 새 토큰을 쿠키에 저장하지 못하고 옛 토큰을
-        다시 쓰면 Auth가 재사용으로 보고 세션 전체를 끊을 수 있다.
-        """
-        return self._token_grant("refresh_token", {"refresh_token": refresh_token}, forwarded_for)
+        return self._auth.refresh_session(refresh_token, forwarded_for)
 
     def sign_out(self, access_token: str) -> bool:
         """이 세션 하나(scope=local)를 끊는다. 이미 끊겼거나 토큰이 무효면 False다."""
-        if len(access_token) > _MAX_TOKEN_LENGTH or not _TOKEN_SHAPE.fullmatch(access_token):
-            return False
-        response = self._request(
-            "POST", "/auth/v1/logout", params={"scope": "local"}, headers=self._headers(access_token)
-        )
-        if response.status_code in (200, 204):
-            return True
-        # 404: 사용자가 이미 없다(user_not_found)
-        if _is_user_rejection(response, "logout", extra=frozenset({404})):
-            return False
-        raise SupabaseConfigError(f"auth logout status {response.status_code}")
+        return self._auth.revoke_session(SessionTokens(access_token=access_token, refresh_token=None))
+
+    def create_auth_user(self, email: str, password: str) -> str:
+        return self._auth.create_auth_user(email, password)
+
+    def delete_auth_user(self, user_id: str) -> None:
+        self._auth.delete_auth_user(user_id)
 
     def _select(self, table: str, params: dict[str, str]) -> list[dict[str, Any]]:
-        response = self._request("GET", f"/rest/v1/{table}", params=params, headers=self._headers())
+        response = self._db_request("GET", f"/{table}", params=params, headers=self._db_headers())
         if response.status_code != 200:
             # 키·권한 설정 오류(RLS·GRANT)는 응답에 원인을 담지 않고 500으로 낸다.
             raise SupabaseConfigError(f"{table} select status {response.status_code}")
         return response.json()
 
-    def create_auth_user(self, email: str, password: str) -> str:
-        """운영자 발급 계정을 만든다. 이메일 확인 메일·초대 메일은 보내지 않는다."""
-        user_id = str(uuid.uuid4())
-        try:
-            response = self._request(
-                "POST", "/auth/v1/admin/users", headers=self._headers(), preserve_rate_limit=True,
-                json={"id": user_id, "email": email, "password": password, "email_confirm": True},
-            )
-        except SupabaseUnavailable:
-            # 5xx·응답 유실은 서버에서 커밋됐을 수 있다. 새 POST를 자동 재시도하지 않는다.
-            raise AuthCreationUncertain(user_id) from None
-        if response.status_code in (400, 422):
-            code = _auth_error_code(response)
-            if code == "email_exists":
-                raise EmailExists()
-            if code in ("email_address_invalid", "email_address_not_authorized"):
-                raise AccountInputRejected("email")
-            if code == "weak_password":
-                raise AccountInputRejected("initial_password")
-        if response.status_code in (401, 403):
-            raise SupabaseConfigError("auth create permission denied")
-        if response.status_code not in (200, 201):
-            raise SupabaseUnavailable(f"auth create status {response.status_code}")
-        try:
-            returned_id = str(uuid.UUID(str(response.json()["id"])))
-            if returned_id != user_id:
-                raise ValueError("unexpected user id")
-            return user_id
-        except (ValueError, KeyError, TypeError):
-            raise AuthCreationUncertain(user_id) from None
-
     def create_member_profile(self, user_id: str, display_name: str) -> None:
-        response = self._request(
-            "POST", "/rest/v1/profiles",
-            headers={**self._headers(), "Prefer": "return=minimal"},
+        response = self._db_request(
+            "POST", "/profiles",
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
             json={"user_id": str(uuid.UUID(user_id)), "role": "member",
                   "is_active": True, "display_name": display_name},
         )
         if response.status_code != 201:
             raise SupabaseConfigError(f"profiles insert status {response.status_code}")
-
-    def delete_auth_user(self, user_id: str) -> None:
-        """발급 중 부분 실패를 보상한다. 일반 계정 회수 API로 노출하지 않는다."""
-        response = self._request(
-            "DELETE", f"/auth/v1/admin/users/{uuid.UUID(user_id)}",
-            headers=self._headers(), json={"should_soft_delete": False},
-        )
-        if response.status_code not in (200, 204):
-            raise SupabaseUnavailable(f"auth delete status {response.status_code}")
 
     def get_profile(self, user_id: str) -> Profile | None:
         """profiles 행이 없으면 None이다. user_id는 UUID 형식으로 검증한 값만 받는다."""
@@ -378,9 +270,9 @@ class SupabaseClient:
         return rows[0] if rows else None
 
     def create_note(self, fields: dict[str, Any]) -> dict[str, Any]:
-        response = self._request(
-            "POST", "/rest/v1/notes", params={"select": "id,revision"}, json=fields,
-            headers={**self._headers(), "Prefer": "return=representation"},
+        response = self._db_request(
+            "POST", "/notes", params={"select": "id,revision"}, json=fields,
+            headers={**self._db_headers(), "Prefer": "return=representation"},
         )
         if response.status_code != 201:
             raise SupabaseConfigError(f"notes insert status {response.status_code}")
@@ -411,7 +303,8 @@ class SupabaseClient:
         """커밋 뒤 오래된 pending부터 최대 100개. 5회 실패하면 failed로 남겨 SQL 점검 대상으로 둔다.
 
         노트 버킷만 처리한다. 사전 업로드 보상 작업을 건드리면 진행 중인 업로드를 지울 수 있다.
-        한 배치의 Storage 요청이 실패하면 그 배치의 각 작업에 실패 1회를 기록한다.
+        한 배치의 Storage 요청이 실패하면 그 배치의 각 작업에 실패 1회를 기록한다. 일부만 지워졌으면(S3) 지운 작업은
+        성공으로, 나머지는 분류별로 실패 1회를 기록하고 예외를 낸다.
         한도 5회는 기술 검토 4절의 초기 제안값이며 SQL 함수가 집행한다.
         """
         bucket = self._note_bucket()
@@ -421,20 +314,31 @@ class SupabaseClient:
         })
         if not jobs:
             return
-        payload = {"p_job_ids": [int(job["id"]) for job in jobs], "p_bucket": bucket}
+        paths = sorted({job["object_path"] for job in jobs})
+        error: SupabaseUnavailable | SupabaseConfigError | None = None
         try:
-            response = self._request("DELETE", f"/storage/v1/object/{bucket}",
-                                     json={"prefixes": sorted({job["object_path"] for job in jobs})},
-                                     headers=self._headers())
-            if response.status_code != 200:
-                raise SupabaseConfigError(f"storage delete status {response.status_code}")
+            failed = self._images.delete(bucket, paths)
         except (SupabaseUnavailable, SupabaseConfigError) as exc:
             # 외부 응답·예외 원문에는 경로·비밀값이 있을 수 있어 고정 분류만 저장한다.
-            kind = "storage_unavailable" if isinstance(exc, SupabaseUnavailable) else "storage_rejected"
-            self.rpc("note_image_delete_result", {**payload, "p_error_kind": kind})
-            raise
+            kind = DELETE_UNAVAILABLE if isinstance(exc, SupabaseUnavailable) else DELETE_REJECTED
+            failed, error = dict.fromkeys(paths, kind), exc
         # 성공 기록의 DB 오류를 Storage 실패로 세지 않는다. 다음 요청에서 멱등 삭제를 재시도한다.
-        self.rpc("note_image_delete_result", {**payload, "p_error_kind": None})
+        for kind in (None, DELETE_UNAVAILABLE, DELETE_REJECTED):
+            job_ids = [int(job["id"]) for job in jobs if failed.get(job["object_path"]) == kind]
+            if job_ids:
+                self.rpc("note_image_delete_result", {"p_job_ids": job_ids, "p_bucket": bucket, "p_error_kind": kind})
+        if error is not None:
+            raise error
+        self._raise_if_not_deleted(failed)
+
+    @staticmethod
+    def _raise_if_not_deleted(failed: dict[str, str]) -> None:
+        """일부를 지우지 못했으면 예외를 낸다. 경로 대신 개수만 담는다."""
+        if not failed:
+            return
+        if DELETE_REJECTED in failed.values():
+            raise StorageConfigError(f"storage delete left {len(failed)} objects")
+        raise StorageUnavailable(f"storage delete left {len(failed)} objects")
 
     def list_glossary_terms(self) -> list[dict[str, Any]]:
         """사전 용어(glossary_entries 행이 있는 terms, S8)의 id·key·label을 id 오름차순으로 전부 준다.
@@ -485,11 +389,11 @@ class SupabaseClient:
         사용자 쪽 외래 키(profiles 행이 그 사이 지워짐) 같은 다른 거절은 설정 오류(500)로 낸다.
         """
         user_id = str(uuid.UUID(user_id))
-        response = self._request(
+        response = self._db_request(
             "POST",
-            "/rest/v1/term_views",
+            "/term_views",
             json={"user_id": user_id, "term_id": int(term_id), "study_date": study_date},
-            headers={**self._headers(), "Prefer": "resolution=ignore-duplicates,return=minimal"},
+            headers={**self._db_headers(), "Prefer": "resolution=ignore-duplicates,return=minimal"},
         )
         if response.status_code in (200, 201, 204):
             return True
@@ -521,11 +425,11 @@ class SupabaseClient:
             ("favorites", {"user_id": user_id, "term_id": int(term_id)}, "favorites_term_id_fkey"),
         )
         for table, payload, term_fk in steps:
-            response = self._request(
+            response = self._db_request(
                 "POST",
-                f"/rest/v1/{table}",
+                f"/{table}",
                 json=payload,
-                headers={**self._headers(), "Prefer": "resolution=ignore-duplicates,return=minimal"},
+                headers={**self._db_headers(), "Prefer": "resolution=ignore-duplicates,return=minimal"},
             )
             if response.status_code in (200, 201, 204):
                 continue
@@ -545,11 +449,11 @@ class SupabaseClient:
         아니었던 용어"와 "없는 용어"를 가른다.
         """
         user_id = str(uuid.UUID(user_id))
-        response = self._request(
+        response = self._db_request(
             "DELETE",
-            "/rest/v1/favorites",
+            "/favorites",
             params={"user_id": f"eq.{user_id}", "term_id": f"eq.{int(term_id)}", "select": "term_id"},
-            headers={**self._headers(), "Prefer": "return=representation"},
+            headers={**self._db_headers(), "Prefer": "return=representation"},
         )
         if response.status_code != 200:
             raise SupabaseConfigError(f"favorites delete status {response.status_code}")
@@ -596,12 +500,12 @@ class SupabaseClient:
         column = "ai_explanation_id" if target_type == "ai_explanation" else "quiz_item_id"
         payload = {"user_id": user_id, column: int(target_id), "body": body}
         for _ in range(2):
-            response = self._request(
+            response = self._db_request(
                 "POST",
-                "/rest/v1/reports",
+                "/reports",
                 params={"select": "id,status"},
                 json=payload,
-                headers={**self._headers(), "Prefer": "return=representation"},
+                headers={**self._db_headers(), "Prefer": "return=representation"},
             )
             if response.status_code == 201:
                 return response.json()[0], True
@@ -682,12 +586,12 @@ class SupabaseClient:
 
         status가 open인 행만 조건에 건다. 이미 처리된 신고의 처리 시각을 덮어쓰지 않고, 그때는 False를 돌려준다.
         """
-        response = self._request(
+        response = self._db_request(
             "PATCH",
-            "/rest/v1/reports",
+            "/reports",
             params={"id": f"eq.{int(report_id)}", "status": "eq.open", "select": "id"},
             json={"status": "resolved", "resolved_at": resolved_at},
-            headers={**self._headers(), "Prefer": "return=representation"},
+            headers={**self._db_headers(), "Prefer": "return=representation"},
         )
         if response.status_code != 200:
             raise SupabaseConfigError(f"reports update status {response.status_code}")
@@ -854,12 +758,12 @@ class SupabaseClient:
         기본 키(item_id) 충돌은 무시하고 저장된 행을 읽는다. 호출한 쪽이 내 답과 같은지 비교해 같으면 200, 다르면 409로
         낸다(API spec 1.4.4). 문항이 그 사이 지워졌으면 None이다. 외래 키 이름은 v05 마이그레이션의 기본 이름이다.
         """
-        response = self._request(
+        response = self._db_request(
             "POST",
-            "/rest/v1/quiz_answers",
+            "/quiz_answers",
             params={"select": "user_answer"},
             json={"item_id": int(item_id), "user_answer": answer},
-            headers={**self._headers(), "Prefer": "resolution=ignore-duplicates,return=representation"},
+            headers={**self._db_headers(), "Prefer": "resolution=ignore-duplicates,return=representation"},
         )
         if response.status_code == 409:
             if _error_field(response, "code") == "23503" and "quiz_answers_item_id_fkey" in (
@@ -883,12 +787,12 @@ class SupabaseClient:
         (호출한 쪽이 비교한다), 슬롯이 없거나 질문이 아직 없으면 None이다.
         """
         key = {"item_id": f"eq.{int(item_id)}", "seq": f"eq.{int(seq)}"}
-        response = self._request(
+        response = self._db_request(
             "PATCH",
-            "/rest/v1/quiz_followups",
+            "/quiz_followups",
             params={**key, "question": "not.is.null", "user_answer": "is.null", "select": "user_answer"},
             json={"user_answer": answer},
-            headers={**self._headers(), "Prefer": "return=representation"},
+            headers={**self._db_headers(), "Prefer": "return=representation"},
         )
         if response.status_code != 200:
             raise SupabaseConfigError(f"quiz_followups update status {response.status_code}")
@@ -928,11 +832,11 @@ class SupabaseClient:
         같은 슬롯이 이미 있으면(다른 요청이 먼저 예약) 기본 키 충돌이라 False다. 문항이 그 사이 지워졌으면 None이다.
         제약 이름은 v05 마이그레이션의 기본 이름이다. 바꾸면 이 판정이 틀어지므로 여기와 시험을 함께 고친다.
         """
-        response = self._request(
+        response = self._db_request(
             "POST",
-            "/rest/v1/quiz_followups",
+            "/quiz_followups",
             json={"item_id": int(item_id), "seq": int(seq)},
-            headers={**self._headers(), "Prefer": "return=minimal"},
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
         )
         if response.status_code in (200, 201, 204):
             return True
@@ -945,12 +849,12 @@ class SupabaseClient:
 
     def fill_followup_slot(self, item_id: int, seq: int, question: str) -> bool:
         """E13: 예약한 슬롯에 질문을 채운다. 질문이 비어 있는 슬롯에만 하므로 채웠으면 True, 슬롯이 없어졌으면 False다."""
-        response = self._request(
+        response = self._db_request(
             "PATCH",
-            "/rest/v1/quiz_followups",
+            "/quiz_followups",
             params={"item_id": f"eq.{int(item_id)}", "seq": f"eq.{int(seq)}", "question": "is.null", "select": "seq"},
             json={"question": question},
-            headers={**self._headers(), "Prefer": "return=representation"},
+            headers={**self._db_headers(), "Prefer": "return=representation"},
         )
         if response.status_code != 200:
             raise SupabaseConfigError(f"quiz_followups update status {response.status_code}")
@@ -958,16 +862,16 @@ class SupabaseClient:
 
     def release_followup_slot(self, item_id: int, seq: int) -> None:
         """E13: 실패한 예약을 지워 번호를 돌려준다. 질문도 답도 없는 슬롯만 지운다(이미 채워진 슬롯은 건드리지 않는다)."""
-        response = self._request(
+        response = self._db_request(
             "DELETE",
-            "/rest/v1/quiz_followups",
+            "/quiz_followups",
             params={
                 "item_id": f"eq.{int(item_id)}",
                 "seq": f"eq.{int(seq)}",
                 "question": "is.null",
                 "user_answer": "is.null",
             },
-            headers={**self._headers(), "Prefer": "return=minimal"},
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
         )
         if response.status_code not in (200, 204):
             raise SupabaseConfigError(f"quiz_followups delete status {response.status_code}")
@@ -977,9 +881,9 @@ class SupabaseClient:
 
         지웠으면 True다. 그 사이 질문이 채워졌거나 다시 예약됐다면 조건에 맞지 않아 False다.
         """
-        response = self._request(
+        response = self._db_request(
             "DELETE",
-            "/rest/v1/quiz_followups",
+            "/quiz_followups",
             params={
                 "item_id": f"eq.{int(item_id)}",
                 "seq": f"eq.{int(seq)}",
@@ -988,7 +892,7 @@ class SupabaseClient:
                 "created_at": f"lt.{created_before}",
                 "select": "seq",
             },
-            headers={**self._headers(), "Prefer": "return=representation"},
+            headers={**self._db_headers(), "Prefer": "return=representation"},
         )
         if response.status_code != 200:
             raise SupabaseConfigError(f"quiz_followups delete status {response.status_code}")
@@ -1000,12 +904,12 @@ class SupabaseClient:
         내 attempt이고 아직 generating인 행만 바꾼다. 그 사이 다른 요청이 다시 선점했거나 ready가 됐다면 건드리지 않는다.
         시도 횟수(attempt)는 그대로라서 2회를 다 쓰면 다음 선점 함수가 failed로 끝낸다.
         """
-        response = self._request(
+        response = self._db_request(
             "PATCH",
-            "/rest/v1/quiz_sets",
+            "/quiz_sets",
             params={"id": f"eq.{int(set_id)}", "attempt": f"eq.{int(attempt)}", "status": "eq.generating"},
             json={"status": "failed", "lease_expires_at": None},
-            headers={**self._headers(), "Prefer": "return=minimal"},
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
         )
         if response.status_code not in (200, 204):
             raise SupabaseConfigError(f"quiz_sets update status {response.status_code}")
@@ -1017,7 +921,8 @@ class SupabaseClient:
         return bucket
 
     def glossary_image_url(self, storage_path: str) -> str:
-        """사전 이미지 공개 버킷의 주소(기술 검토 Q7 결정 (a), 2026-11-02). 발급 요청 없이 만든다.
+        """사전 이미지를 여는 주소. Supabase는 공개 버킷 주소(기술 검토 Q7 결정 (a), 2026-11-02), S3는 5분 서명 URL이다
+        (MEG-336 결정, 2026-12-16). 둘 다 저장소에 묻지 않고 만든다.
 
         버킷 이름은 GLOSSARY_IMAGE_BUCKET이다. 없거나 모양이 틀리면 설정 오류(500)다. 주소 안에 버킷 이름과
         경로가 들어가는 것은 E06의 예외로 받아들였다(2026-11-02 김준성, API spec 1.9·10.5).
@@ -1026,7 +931,7 @@ class SupabaseClient:
         bucket = self._glossary_bucket()
         if any(segment in ("", ".", "..") for segment in storage_path.split("/")):
             raise SupabaseConfigError("glossary image storage_path has an empty or dot segment")
-        return f"{self._url}/storage/v1/object/public/{bucket}/{quote(storage_path, safe='/')}"
+        return self._images.glossary_url(bucket, storage_path, SIGNED_URL_SECONDS)
 
     # --- E19~E23 운영자 사전 (MEG-81). 여러 문장을 묶는 쓰기는 SQL 함수(마이그레이션 20261102160000)로 한다. ---
 
@@ -1075,11 +980,11 @@ class SupabaseClient:
 
     def create_glossary_upload_job(self, object_path: str) -> int:
         """E22 1단계. 올리기 전에 삭제 작업(pending)을 넣는다. 도중에 멈추면 이 작업이 남아 객체를 지울 대상이 된다."""
-        response = self._request(
+        response = self._db_request(
             "POST",
-            "/rest/v1/storage_delete_jobs",
+            "/storage_delete_jobs",
             json={"bucket": self._glossary_bucket(), "object_path": object_path},
-            headers={**self._headers(), "Prefer": "return=representation"},
+            headers={**self._db_headers(), "Prefer": "return=representation"},
             params={"select": "id"},
         )
         if response.status_code != 201:
@@ -1088,16 +993,7 @@ class SupabaseClient:
 
     def upload_glossary_image(self, object_path: str, data: bytes, content_type: str) -> None:
         """E22 2단계. 같은 경로가 있으면 덮어쓰지 않고 실패한다. 연결 실패·5xx는 SupabaseUnavailable(503)이다."""
-        bucket = self._glossary_bucket()
-        response = self._request(
-            "POST",
-            f"/storage/v1/object/{bucket}/{quote(object_path, safe='/')}",
-            content=data,
-            headers={**self._headers(), "Content-Type": content_type, "x-upsert": "false"},
-        )
-        if response.status_code != 200:
-            # 버킷 없음·크기·형식 제한·키 권한. 앱이 먼저 검사하므로 나오면 설정 문제다.
-            raise SupabaseConfigError(f"storage upload status {response.status_code}")
+        self._images.upload(self._glossary_bucket(), object_path, data, content_type)
 
     def add_glossary_image(self, term_id: int, object_path: str, alt: str | None, job_id: int) -> int | None:
         """E22 3단계. 이미지 행을 넣고 1단계 작업을 지운다. 그 사이 사전 설명이 지워졌으면 None이다."""
@@ -1108,68 +1004,30 @@ class SupabaseClient:
         return None if result is None else int(result)
 
     def remove_glossary_objects(self, jobs: list[dict[str, Any]]) -> None:
-        """삭제 작업의 객체를 지우고 작업을 done으로 바꾼다. 실패하면 예외를 내고 작업은 pending으로 남는다."""
+        """삭제 작업의 객체를 지우고 작업을 done으로 바꾼다. 지우지 못한 작업은 pending으로 남고 예외를 낸다."""
         if not jobs:
             return
-        bucket = self._glossary_bucket()
-        response = self._request(
-            "DELETE",
-            f"/storage/v1/object/{bucket}",
-            json={"prefixes": [job["object_path"] for job in jobs]},
-            headers=self._headers(),
-        )
-        if response.status_code != 200:
-            raise SupabaseConfigError(f"storage delete status {response.status_code}")
-        ids = ",".join(str(int(job["job_id"])) for job in jobs)
-        done = self._request(
-            "PATCH",
-            "/rest/v1/storage_delete_jobs",
-            params={"id": f"in.({ids})", "status": "eq.pending"},
-            json={"status": "done", "done_at": datetime.now(timezone.utc).isoformat()},
-            headers={**self._headers(), "Prefer": "return=minimal"},
-        )
-        if done.status_code not in (200, 204):
-            raise SupabaseConfigError(f"storage_delete_jobs update status {done.status_code}")
+        failed = self._images.delete(self._glossary_bucket(), [job["object_path"] for job in jobs])
+        ids = ",".join(str(int(job["job_id"])) for job in jobs if job["object_path"] not in failed)
+        if ids:
+            done = self._db_request(
+                "PATCH",
+                "/storage_delete_jobs",
+                params={"id": f"in.({ids})", "status": "eq.pending"},
+                json={"status": "done", "done_at": datetime.now(timezone.utc).isoformat()},
+                headers={**self._db_headers(), "Prefer": "return=minimal"},
+            )
+            if done.status_code not in (200, 204):
+                raise SupabaseConfigError(f"storage_delete_jobs update status {done.status_code}")
+        self._raise_if_not_deleted(failed)
 
     def sign_note_images(self, paths: list[str], expires_in: int) -> dict[str, str]:
-        """노트 이미지 비공개 버킷의 서명 URL을 한 번에 받는다. 파일이 없어 발급되지 않은 경로는 결과에서 빠진다.
+        """노트 이미지 비공개 버킷의 서명 URL을 한 번에 받는다. 발급되지 않은 경로는 결과에서 빠진다.
 
+        Supabase는 파일이 없으면 발급하지 않는다. S3는 파일이 없어도 발급하고, 그 URL을 열 때 실패한다.
         버킷 이름은 NOTE_IMAGE_BUCKET이다. 없거나 모양이 틀리면 설정 오류(500)다.
         """
-        bucket = self._note_image_bucket
-        if not bucket or not _BUCKET_SHAPE.fullmatch(bucket):
-            raise SupabaseConfigError("NOTE_IMAGE_BUCKET is not set or invalid")
-        response = self._request(
-            "POST",
-            f"/storage/v1/object/sign/{bucket}",
-            json={"expiresIn": expires_in, "paths": paths},
-            headers=self._headers(),
-        )
-        if response.status_code != 200:
-            # 버킷 없음·키 권한 거부. 5xx·일시 상태는 _request가 이미 SupabaseUnavailable로 바꿨다.
-            raise SupabaseConfigError(f"storage sign status {response.status_code}")
-        try:
-            items = [(item["path"], item.get("signedURL"), item.get("error")) for item in response.json()]
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise SupabaseUnavailable("malformed storage response") from None
-        signed = {}
-        for path, signed_path, error in items:
-            url = self._signed_url(signed_path) if not error and isinstance(signed_path, str) else None
-            # 발급되지 않았거나 모양이 이상한 항목은 그 이미지만 뺀다. 호출 쪽이 빠진 수를 로그에 남긴다.
-            if url is not None:
-                signed[path] = url
-        return signed
-
-    def _signed_url(self, signed_path: str) -> str | None:
-        """Storage의 서명 경로(/object/sign/{버킷}/{경로}?token=...)를 브라우저가 열 수 있는 주소로 만든다.
-
-        Storage는 경로를 인코딩하지 않고 준다(공백·`?`·`&`가 그대로 온다, 2026-10-30 로컬 확인). 토큰 앞의
-        마지막 `?`에서 나눠 경로만 인코딩한다. 토큰은 base64url이라 그대로 둔다.
-        """
-        path, separator, query = signed_path.rpartition("?")
-        if not separator or not query.startswith("token="):
-            return None
-        return f"{self._url}/storage/v1{quote(path, safe='/')}?{query}"
+        return self._images.sign(self._note_bucket(), paths, expires_in)
 
     # --- CS Agent 대화·턴 (MEG-234, API spec v0.2 3·4·8절) ---
     # 표는 20261118140000_cs_agent_conversations.sql이 만든다. 남의 행은 없는 행과 같게 None이다(user_id 필터).
@@ -1190,12 +1048,12 @@ class SupabaseClient:
 
         선택 문맥은 add_agent_selection으로 따로 넣는다.
         """
-        response = self._request(
+        response = self._db_request(
             "POST",
-            "/rest/v1/ai_conversations",
+            "/ai_conversations",
             params={"select": "id,user_id,origin,note_id,note_revision,wiki_ref,topic_label,created_at"},
             json=fields,
-            headers={**self._headers(), "Prefer": "return=representation"},
+            headers={**self._db_headers(), "Prefer": "return=representation"},
         )
         if response.status_code == 409 and _error_field(response, "code") == "23503":
             # 확인한 뒤 노트가 지워졌다(외래키 위반). 호출 쪽이 404로 낸다.
@@ -1206,12 +1064,12 @@ class SupabaseClient:
 
     def add_agent_selection(self, fields: dict[str, Any]) -> dict[str, Any]:
         """E27: 선택 문맥 행 하나(자른 원문과 그때의 개정)를 넣고 넣은 행을 돌려준다."""
-        response = self._request(
+        response = self._db_request(
             "POST",
-            "/rest/v1/ai_conversation_selections",
+            "/ai_conversation_selections",
             params={"select": 'id,note_id,note_revision,start,"end",text_snapshot,excluded_at,created_at'},
             json=fields,
-            headers={**self._headers(), "Prefer": "return=representation"},
+            headers={**self._db_headers(), "Prefer": "return=representation"},
         )
         if response.status_code != 201:
             raise SupabaseConfigError(f"ai_conversation_selections insert status {response.status_code}")
@@ -1219,11 +1077,11 @@ class SupabaseClient:
 
     def delete_agent_conversation(self, user_id: str, conversation_id: str) -> None:
         """E27: 선택 문맥을 넣지 못한 대화를 지운다. 하위 행은 외래키 연쇄로 함께 지워진다."""
-        response = self._request(
+        response = self._db_request(
             "DELETE",
-            "/rest/v1/ai_conversations",
+            "/ai_conversations",
             params={"id": f"eq.{uuid.UUID(conversation_id)}", "user_id": f"eq.{uuid.UUID(user_id)}"},
-            headers={**self._headers(), "Prefer": "return=minimal"},
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
         )
         if response.status_code not in (200, 204):
             raise SupabaseConfigError(f"ai_conversations delete status {response.status_code}")
@@ -1278,9 +1136,9 @@ class SupabaseClient:
         status = running이고 아직 만료된 턴만 바꾸는 조건부 갱신이다. 그 사이 실행이 갱신했거나 끝낸 턴은 건드리지 않는다.
         바꾼 턴 수를 돌려준다.
         """
-        response = self._request(
+        response = self._db_request(
             "PATCH",
-            "/rest/v1/ai_turns",
+            "/ai_turns",
             params={
                 "conversation_id": f"eq.{uuid.UUID(conversation_id)}",
                 "user_id": f"eq.{uuid.UUID(user_id)}",
@@ -1289,7 +1147,7 @@ class SupabaseClient:
                 "select": "id",
             },
             json={"status": "failed", "failure": "interrupted", "finished_at": now_iso},
-            headers={**self._headers(), "Prefer": "return=representation"},
+            headers={**self._db_headers(), "Prefer": "return=representation"},
         )
         if response.status_code != 200:
             raise SupabaseConfigError(f"ai_turns expire status {response.status_code}")
@@ -1309,7 +1167,7 @@ class SupabaseClient:
 
         대화가 없거나 그 사용자의 것이 아니면(SQLSTATE MEG02) None이다. 호출 쪽이 404로 낸다.
         """
-        response = self._request("POST", "/rest/v1/rpc/agent_claim_turn", json=fields, headers=self._headers())
+        response = self._db_request("POST", "/rpc/agent_claim_turn", json=fields, headers=self._db_headers())
         if response.status_code != 200:
             if _error_field(response, "code") == "MEG02":
                 return None
@@ -1335,11 +1193,11 @@ class SupabaseClient:
 
     def delete_running_agent_turn(self, user_id: str, turn_id: str) -> None:
         """E29 3단계: 속도 제한·AI 한도에 걸린 선점 턴을 지운다. running인 그 사용자의 턴만 지운다."""
-        response = self._request(
+        response = self._db_request(
             "DELETE",
-            "/rest/v1/ai_turns",
+            "/ai_turns",
             params={"id": f"eq.{uuid.UUID(turn_id)}", "user_id": f"eq.{uuid.UUID(user_id)}", "status": "eq.running"},
-            headers={**self._headers(), "Prefer": "return=minimal"},
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
         )
         if response.status_code not in (200, 204):
             raise SupabaseConfigError(f"ai_turns delete status {response.status_code}")
@@ -1354,9 +1212,9 @@ class SupabaseClient:
         fields: dict[str, Any] = {"step": step, "lease_expires_at": lease_expires_at}
         if paragraph_count is not None:
             fields["paragraph_count"] = paragraph_count
-        response = self._request(
+        response = self._db_request(
             "PATCH",
-            "/rest/v1/ai_turns",
+            "/ai_turns",
             params={
                 "id": f"eq.{uuid.UUID(turn_id)}",
                 "user_id": f"eq.{uuid.UUID(user_id)}",
@@ -1364,7 +1222,7 @@ class SupabaseClient:
                 "select": "id",
             },
             json=fields,
-            headers={**self._headers(), "Prefer": "return=representation"},
+            headers={**self._db_headers(), "Prefer": "return=representation"},
         )
         if response.status_code != 200:
             raise SupabaseConfigError(f"ai_turns touch status {response.status_code}")
@@ -1379,28 +1237,28 @@ class SupabaseClient:
         if not selection_ids:
             return
         ids = ",".join(str(uuid.UUID(selection_id)) for selection_id in selection_ids)
-        response = self._request(
+        response = self._db_request(
             "PATCH",
-            "/rest/v1/ai_conversation_selections",
+            "/ai_conversation_selections",
             params={
                 "conversation_id": f"eq.{uuid.UUID(conversation_id)}",
                 "id": f"in.({ids})",
                 "excluded_at": "is.null",
             },
             json={"excluded_at": now_iso},
-            headers={**self._headers(), "Prefer": "return=minimal"},
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
         )
         if response.status_code not in (200, 204):
             raise SupabaseConfigError(f"ai_conversation_selections exclude status {response.status_code}")
 
     def set_agent_topic_label(self, user_id: str, conversation_id: str, topic_label: str) -> None:
         """E29: 주제 이름이 비어 있는 대화(origin none)에 첫 질문으로 주제 이름을 넣는다(spec Q9). 이미 있으면 그대로 둔다."""
-        response = self._request(
+        response = self._db_request(
             "PATCH",
-            "/rest/v1/ai_conversations",
+            "/ai_conversations",
             params={"id": f"eq.{uuid.UUID(conversation_id)}", "user_id": f"eq.{uuid.UUID(user_id)}", "topic_label": "eq."},
             json={"topic_label": topic_label},
-            headers={**self._headers(), "Prefer": "return=minimal"},
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
         )
         if response.status_code not in (200, 204):
             raise SupabaseConfigError(f"ai_conversations topic status {response.status_code}")
@@ -1523,12 +1381,8 @@ class SupabaseClient:
         )
         return {row["id"]: row for row in rows}
 
-    def keyed_hash(self, value: str) -> str:
-        """이메일·IP 같은 원문 대신 저장할 키. secret key로 서명한 해시라 값을 되돌려 추측하기 어렵다."""
-        return hmac.new(self._secret_key.encode(), value.encode(), hashlib.sha256).hexdigest()[:32]
-
     def rpc(self, name: str, payload: dict[str, Any]) -> Any:
-        response = self._request("POST", f"/rest/v1/rpc/{name}", json=payload, headers=self._headers())
+        response = self._db_request("POST", f"/rpc/{name}", json=payload, headers=self._db_headers())
         # 반환값이 없는(void) 함수는 PostgREST가 204(본문 없음)나 빈 200으로 응답한다.
         if response.status_code not in (200, 204):
             raise SupabaseConfigError(f"rpc {name} status {response.status_code}")

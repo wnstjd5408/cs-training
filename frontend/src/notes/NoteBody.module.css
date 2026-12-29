@@ -13,10 +13,15 @@
 .body code { padding: 0 var(--space-1); border-radius: var(--radius-sm); background: var(--surface-300); font-family: var(--font-mono); font-size: 14px; }
 .body pre { padding: var(--space-3); overflow-x: auto; border: 1px solid var(--surface-300); border-radius: var(--radius-sm); background: var(--surface-200); }
 .body pre code { padding: 0; background: none; font-size: 14px; line-height: 22px; }
-/* 코드 구문 강조(MEG-315 D4·D9). 색은 tokens.css의 --code-* 토큰. 주석은 기울임을 더해 색에만 기대지 않는다. */
+/* 언어 이름표가 있는 코드 블록(MEG-372). 이름표는 상자 위에 고정하고 코드만 가로로 스크롤한다.
+   이름표를 글자 노드로 두면 이름표를 지나는 선택의 원문 위치를 계산하지 못하므로(selection.ts) ::before로 그린다. 선택·복사에도 들어가지 않는다. */
+.codeBlock { margin: 0 0 var(--space-4); border: 1px solid var(--surface-300); border-radius: var(--radius-sm); background: var(--surface-200); }
+.codeBlock::before { content: attr(data-code-label); display: block; padding: var(--space-2) var(--space-3) 0; color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
+.body .codeBlock pre { margin: 0; padding-top: var(--space-1); border: 0; }
+/* 코드 구문 강조(MEG-315 D4·D9). 색은 tokens.css의 --code-* 토큰. 주석은 한글이 억지로 기울어져 읽기 어려워 기울이지 않는다(MEG-372). */
 .codeKeyword { color: var(--code-keyword); }
 .codeString { color: var(--code-string); }
-.codeComment { color: var(--code-comment); font-style: italic; }
+.codeComment { color: var(--code-comment); }
 .codeNumber { color: var(--code-number); }
 .codeFunction { color: var(--code-function); }
 .codeType { color: var(--code-type); }
@@ -53,5 +58,17 @@
 .body th { background: var(--surface-200); text-align: left; }
 .image { display: block; max-width: 100%; height: auto; margin: var(--space-3) 0; border-radius: var(--radius-md); }
 .imageFallback { display: inline-block; padding: var(--space-1) var(--space-2); border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); color: var(--ink-muted); font-size: 14px; line-height: 22px; }
-.compact { font-size: 14px; line-height: 22px; }
+.compact { font-size: var(--compact-font-size, 14px); line-height: var(--compact-line-height, 22px); }
 .compact p, .compact ul, .compact ol { margin-bottom: var(--space-3); }
+
+/* MEG-343 번호 목록의 단계별 번호 모양(캔버스 K-4, 2026-12-18 승인): 1. → a. → i.를 되풀이한다.
+   번호 목록만 단계로 센다(글머리 목록 안에 든 번호 목록은 바깥 번호 목록 수로 센다).
+   편집기(operator/editor/listMarker.ts)도 같은 규칙이고, 9단계보다 깊으면 9단계 모양을 그대로 쓴다. */
+.body ol ol { list-style-type: lower-alpha; }
+.body ol ol ol { list-style-type: lower-roman; }
+.body ol ol ol ol { list-style-type: decimal; }
+.body ol ol ol ol ol { list-style-type: lower-alpha; }
+.body ol ol ol ol ol ol { list-style-type: lower-roman; }
+.body ol ol ol ol ol ol ol { list-style-type: decimal; }
+.body ol ol ol ol ol ol ol ol { list-style-type: lower-alpha; }
+.body ol ol ol ol ol ol ol ol ol { list-style-type: lower-roman; }

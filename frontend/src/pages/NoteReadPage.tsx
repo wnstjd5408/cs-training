@@ -15,6 +15,7 @@ import { isLoginRequired } from '../loginPrompt/isLoginRequired.ts'
 import { useLoginPrompt } from '../loginPrompt/useLoginPrompt.ts'
 import { NoteBody } from '../notes/NoteBody.tsx'
 import { sourceRangeOfSelection } from '../notes/selection.ts'
+import { useMaintenance } from '../maintenance/useMaintenance.ts'
 import { userPaths } from '../routes/paths.ts'
 import type { ExplainTarget } from '../ai/explain.ts'
 import { AgentPanel } from '../agent/AgentPanel.tsx'
@@ -45,6 +46,7 @@ const MESSAGES = {
   failed: '노트를 불러오지 못했어요',
   rateLimited: '요청이 많아요. 잠시 뒤에 다시 시도해 주세요.',
   retry: '다시 시도',
+  termHint: '밑줄 친 용어를 누르면 여기에 설명이 나와요.',
 }
 
 type Result = { key: string; data: NoteReadResponse } | { key: string; error: 'not_found' | 'failed' | 'rate_limited' }
@@ -58,6 +60,7 @@ export default function NoteReadPage() {
 function NoteRead({ noteId }: { noteId: string }) {
   const auth = useAuth()
   const { handleLoginRequired, openLoginPrompt, closeLoginPrompt, panelOpen: loginPanelOpen } = useLoginPrompt()
+  const { handleMaintenance } = useMaintenance()
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
   // 열린 용어 시트. openId는 열 때마다 올라가 같은 용어를 다시 열어도 새로 불러온다.
@@ -113,21 +116,27 @@ function NoteRead({ noteId }: { noteId: string }) {
   // 이미지 토큰마다 E05를 다시 부르는 것은 한 번뿐이다. 새 URL도 실패하면 대체 글로 둔다(Q-N11).
   const refreshedTokens = useRef(new Set<string>())
   const refreshing = useRef<Promise<NoteReadResponse> | null>(null)
+  // 본문을 한 번이라도 보여 준 노트
+  const openedNote = useRef<string | null>(null)
 
   useEffect(() => {
     if (!valid) return
     const controller = new AbortController()
     apiFetch<NoteReadResponse>(`/api/notes/${noteId}`, { signal: controller.signal })
       .then((data) => {
-        if (!controller.signal.aborted) setResult({ key, data })
+        if (controller.signal.aborted) return
+        openedNote.current = noteId
+        setResult({ key, data })
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
+        // 이미 연 노트를 다시 불러오다 점검을 만나면 화면을 바꾸지 않는다. 'AI에게 질문'의 대화와 쓰던 질문이 이 화면에 있다.
+        if (openedNote.current !== noteId && handleMaintenance(error)) return
         const reason = isApiError(error, 'not_found') ? 'not_found' : isApiError(error, 'rate_limited') ? 'rate_limited' : 'failed'
         setResult({ key, error: reason })
       })
     return () => controller.abort()
-  }, [noteId, key, valid])
+  }, [noteId, key, valid, handleMaintenance])
 
   // 이미지가 안 열리면(서명 URL 만료 등) E05를 다시 불러 새 URL을 받는다. 동시에 여러 이미지가 실패해도 부르는 것은 한 번이다.
   const onImageError = useCallback((token: string, failedUrl: string) => {
@@ -373,14 +382,19 @@ function NoteRead({ noteId }: { noteId: string }) {
       root.style.scrollbarGutter = previous.gutter
     }
   }, [agentFullscreen])
-  const pageClass = cx(styles.page, panelReserved && styles.panelOpen, agentShown === 'floating' && styles.floatingOpen)
+  // 사전 용어가 있는 노트는 넓은 화면(1200px 이상, CSS)에서 용어 패널 자리를 늘 비워 둔다(MEG-372).
+  // 접힌 다이어그램 원문처럼 화면에 없는 용어도 여기에 들어 있어, 실제로 비울지는 CSS가 그려진 용어 링크를 보고 정한다.
+  const hasTerms = (note?.glossary_spans.length ?? 0) > 0
+  const pageClass = cx(styles.page, panelReserved && styles.panelOpen, agentShown === 'floating' && styles.floatingOpen, hasTerms && styles.reserved)
+  // 빈 자리의 안내. 그 자리에 다른 패널이나 떠 있는 창이 열리면 숨긴다.
+  const showTermHint = wide && hasTerms && !panelReserved && agentShown === null && !agentLost
   // 패널 보기면 비울 폭을 패널 폭에 맞춘다(F6-21b). 용어·로그인 패널과 다른 보기는 CSS의 기본 480px를 쓴다.
   const pageStyle = agentShown === 'panel' ? { '--agent-panel-width': `${agentWidth}px` } as CSSProperties : undefined
 
   return <div className={pageClass} style={pageStyle}>
     <AppHeader title="CS 학습 노트" backTo={userPaths.noteList} backLabel="목록" wide stickyOnWide actions={
       auth.status === 'loading' ? null
-        : auth.role === 'visitor' ? <LinkButton to={userPaths.login}>로그인</LinkButton> : <AccountMenu />
+        : auth.role === 'visitor' ? <LinkButton to={userPaths.login} className={styles.login}>로그인</LinkButton> : <AccountMenu />
     } />
     <main className={styles.main} aria-busy={valid && !current} inert={agentShown === 'fullscreen'}>
       {!valid || (current && 'error' in current && current.error === 'not_found')
@@ -394,12 +408,14 @@ function NoteRead({ noteId }: { noteId: string }) {
           {showingSource && agentSourceState ? <AgentSourceDocument state={agentSourceState} ref_={agentSource.ref} onOpenTerm={openWikiTerm} /> : null}
           {/* 노트 접근 변경(F6-15, MEG-260): 노트를 더 볼 수 없으면 본문을 숨기고 안내만 둔다. */}
           {agentLost ? <AgentAccessLostDocument /> : null}
+          {/* 본문보다 앞에 둔다. 뒤에 두면 마지막 문단을 세 번 눌러 고를 때 선택 끝이 안내로 넘어가 AI 버튼이 나오지 않는다. */}
+          {showTermHint ? <p className={styles.termHint}>{MESSAGES.termHint}</p> : null}
           <article ref={articleRef} className={styles.article} tabIndex={-1} hidden={showingSource || agentLost}>
             <h1 className={styles.title}>{current.data.title}</h1>
             <p className={styles.meta}>{[...current.data.subjects.map((item) => item.name), ...(current.data.studied_on ? [current.data.studied_on] : [])].join(' · ')}</p>
             <NoteBody body={current.data.body_markdown} spans={current.data.glossary_spans} images={current.data.images}
               brokenImages={brokenImages} onTerm={showTerm} onImageError={onImageError}
-              panelId={wide ? panelId : undefined} expandedTermId={wide ? (term ? openTerm?.termId ?? null : null) : undefined} />
+              panelId={wide ? panelId : undefined} expandedTermId={wide ? openTerm?.termId ?? null : undefined} />
             {pick
               ? <SelectionAction top={pick.top} left={pick.left}
                   onPointerDown={(event) => { pressing.current = true; event.preventDefault() }}
