@@ -1,17 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { apiFetch, isApiError } from '../api/client.ts'
 import type { NoteListResponse } from '../api/types.ts'
 import { useAuth } from '../auth/useAuth.ts'
 import { AppHeader, Button, LinkButton, NoteListItem, StateMessage } from '../components/index.ts'
 import { Chip } from '../components/Chip.tsx'
+import { useSidebarLayout } from '../components/useWideLayout.ts'
 import { AccountMenu } from '../account/AccountMenu.tsx'
 import { LOGIN_PROMPT_MESSAGES } from '../loginPrompt/messages.ts'
 import { useLoginPrompt } from '../loginPrompt/useLoginPrompt.ts'
 import { useMaintenance } from '../maintenance/useMaintenance.ts'
 import { noteReadPath, operatorPaths, userPaths } from '../routes/paths.ts'
 import { GuideList } from '../guides/GuideList.tsx'
-import { GUIDES_ENABLED } from '../guides/catalog.ts'
+import { GUIDES_ENABLED, listGuides } from '../guides/catalog.ts'
+import { NoteListSidebar, SidebarToggle } from './NoteListSidebar.tsx'
+import { useSidebarClosed } from './sidebarState.ts'
 import styles from './NoteListPage.module.css'
 
 type Result = { query: string; data: NoteListResponse } | { query: string; error: string }
@@ -31,6 +34,10 @@ function NoteList() {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
   const [subjects, setSubjects] = useState<NoteListResponse['subjects']>([])
+  // 1200px 이상에서만 왼쪽 사이드바를 둔다(MEG-374). 그보다 좁으면 과목 칩 배치 그대로다.
+  const sidebar = useSidebarLayout()
+  const sidebarId = useId()
+  const [closed, toggleSidebar] = useSidebarClosed()
   const query = `${subject}:${attempt}:${auth.status}`
   const current = result?.query === query ? result : null
 
@@ -53,44 +60,74 @@ function NoteList() {
     return () => controller.abort()
   }, [subject, query, auth.status, handleMaintenance])
 
-  function selectSubject(id?: number) {
-    setParams((previous) => {
-      const next = new URLSearchParams(previous)
-      if (id === undefined) next.delete('subject_id')
-      else next.set('subject_id', String(id))
-      return next
-    })
+  function withSubject(previous: URLSearchParams, id?: number) {
+    const next = new URLSearchParams(previous)
+    if (id === undefined) next.delete('subject_id')
+    else next.set('subject_id', String(id))
+    return next
   }
 
+  function selectSubject(id?: number) {
+    setParams((previous) => withSubject(previous, id))
+  }
+
+  function quizEntry(className: string, visitorClassName: string, arrow = false) {
+    const label = <>오늘의 퀴즈{arrow ? <ChevronIcon /> : null}</>
+    return auth.role === 'visitor'
+      ? <button type="button" className={visitorClassName} onClick={() => openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })}>{label}</button>
+      : <Link className={className} to={userPaths.quiz}>{label}</Link>
+  }
+
+  const guidesShown = GUIDES_ENABLED && listGuides().length > 0
+  // 사이드바를 접으면 퀴즈와 '전체'로 가는 길이 함께 사라지므로 목록 쪽에 대신 둔다.
+  const closedQuiz = sidebar && closed ? quizEntry(styles.closedQuiz, styles.closedQuiz, true) : null
+  const showAll = sidebar && closed && subject
+    ? <Button onClick={() => selectSubject()}>전체 노트 보기</Button> : null
+  const subjectName = subjects.find((item) => String(item.id) === subject)?.name
+
   return <div className={styles.page}>
-    <AppHeader title="CS 학습 노트" wide actions={<>
+    <AppHeader title="CS 학습 노트" wide
+      leadAction={sidebar ? <SidebarToggle controls={sidebarId} closed={closed} onToggle={toggleSidebar} /> : null} actions={<>
       {auth.role === 'operator' && <Link className={styles.link} to={operatorPaths.home}>운영자 메뉴</Link>}
       {auth.role === 'visitor'
         ? <LinkButton to={userPaths.login}>로그인</LinkButton>
         : <AccountMenu />}
     </>} />
-    <main className={styles.main}>
-      {/* 단계별 지도 가이드 영역(MEG-318, PRD v0.6). 과목 칩과 관계없이 목록 맨 위에 둔다. 플래그가 꺼지거나 공개한 가이드가 없으면 그리지 않는다. */}
-      {GUIDES_ENABLED ? <GuideList contentReady={current !== null} /> : null}
-      <h1 className={styles.heading}>과목</h1>
-      <div className={styles.toolbar}>
-        <div className={styles.filters} role="group" aria-label="과목 선택">
-          <Chip selected={!subject} onClick={() => selectSubject()}>전체</Chip>
-          {subjects.map((item) => <Chip key={item.id} selected={subject === String(item.id)} onClick={() => selectSubject(item.id)}>{item.name}</Chip>)}
-        </div>
-        <div className={styles.quiz}>{auth.role === 'visitor'
-          ? <button type="button" className={styles.linkButton} onClick={() => openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })}>오늘의 퀴즈</button>
-          : <Link className={styles.link} to={userPaths.quiz}>오늘의 퀴즈</Link>}</div>
-      </div>
-      <section className={styles.notes} aria-label="노트 목록" aria-busy={!current}>
-        {!current ? <div className={styles.message}><StateMessage kind="loading" title="노트를 불러오는 중이에요" headingLevel={2} /></div>
-          : 'error' in current ? <div className={styles.message}><StateMessage kind="error" title={current.error} headingLevel={2}
-            action={<Button onClick={() => setAttempt((value) => value + 1)}>다시 시도</Button>} /></div>
-          : current.data.notes.length === 0 ? <div className={styles.message}><StateMessage kind="empty" headingLevel={2}
-            title={subject ? '이 과목에는 노트가 없어요.' : '아직 볼 수 있는 노트가 없어요.'} /></div>
-          : current.data.notes.map((note) => <NoteListItem key={note.id} to={noteReadPath(note.id)} title={note.title}
-            meta={[...note.subjects.map((item) => item.name), ...(note.studied_on ? [note.studied_on] : [])].join(' · ')} />)}
-      </section>
-    </main>
+    <div className={styles.layout}>
+      {sidebar ? <NoteListSidebar id={sidebarId} closed={closed} subjects={subjects} selected={subject}
+        subjectSearch={(id) => withSubject(params, id).toString()} quiz={quizEntry(styles.sideQuiz, styles.sideQuiz, true)} /> : null}
+      <main className={styles.main}>
+        {/* 단계별 지도 가이드 영역(MEG-318, PRD v0.6). 과목 칩과 관계없이 목록 맨 위에 둔다. 플래그가 꺼지거나 공개한 가이드가 없으면 그리지 않는다. */}
+        {GUIDES_ENABLED ? <GuideList contentReady={current !== null} headingAction={closedQuiz} /> : null}
+        {sidebar ? <div className={styles.titleRow}>
+          <h1 className={styles.heading}>{subject ? subjectName ?? '노트 목록' : '전체 노트'}</h1>
+          {guidesShown ? null : closedQuiz}
+        </div> : <>
+          <h1 className={styles.heading}>과목</h1>
+          <div className={styles.toolbar}>
+            <div className={styles.filters} role="group" aria-label="과목 선택">
+              <Chip selected={!subject} onClick={() => selectSubject()}>전체</Chip>
+              {subjects.map((item) => <Chip key={item.id} selected={subject === String(item.id)} onClick={() => selectSubject(item.id)}>{item.name}</Chip>)}
+            </div>
+            <div className={styles.quiz}>{quizEntry(styles.link, styles.linkButton)}</div>
+          </div>
+        </>}
+        <section className={styles.notes} aria-label="노트 목록" aria-busy={!current}>
+          {!current ? <div className={styles.message}><StateMessage kind="loading" title="노트를 불러오는 중이에요" headingLevel={2} /></div>
+            : 'error' in current ? <div className={styles.message}><StateMessage kind="error" title={current.error} headingLevel={2}
+              action={<div className={styles.actions}><Button onClick={() => setAttempt((value) => value + 1)}>다시 시도</Button>{showAll}</div>} /></div>
+            : current.data.notes.length === 0 ? <div className={styles.message}><StateMessage kind="empty" headingLevel={2}
+              title={subject ? '이 과목에는 노트가 없어요.' : '아직 볼 수 있는 노트가 없어요.'} action={showAll} /></div>
+            : current.data.notes.map((note) => <NoteListItem key={note.id} to={noteReadPath(note.id)} title={note.title}
+              meta={[...note.subjects.map((item) => item.name), ...(note.studied_on ? [note.studied_on] : [])].join(' · ')} />)}
+        </section>
+      </main>
+    </div>
   </div>
+}
+
+function ChevronIcon() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <path d="m9 6 6 6-6 6" />
+  </svg>
 }

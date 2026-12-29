@@ -4,7 +4,7 @@
 //  - 불러오지 못하면 그 항목 자리에 오류와 다시 시도가 나온다. 두 번째 실패부터 다시 시도는 가이드 주소를 새로 불러온다(MEG-305와 같은 대체 경로).
 //  - 여는 중에 다른 항목을 누르면 나중에 누른 항목을 연다. 먼저 누른 항목은 원래 모양으로 돌아간다(흐름 v0.1 E8).
 //  - 5편부터 4편만 보이고 「가이드 N편 더 보기」로 같은 자리에서 펼친다. 가이드를 닫고 돌아오면 펼친 상태·보던 위치를 되살린다.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { Button } from '../components/index.ts'
 import { guidePath } from '../routes/paths.ts'
@@ -42,9 +42,11 @@ const slugSelector = (slug: string, target: 'link' | 'retry') =>
 export type GuideListProps = {
   // 노트 목록이 다 그려졌는지(불러오기 성공·실패·빈 목록 모두 포함). 돌아왔을 때 이때 보던 위치로 되돌린다.
   contentReady: boolean
+  // 제목 줄 오른쪽에 둘 조작(예: 사이드바를 접었을 때의 오늘의 퀴즈)
+  headingAction?: ReactNode
 }
 
-export function GuideList({ contentReady }: GuideListProps) {
+export function GuideList({ contentReady, headingAction }: GuideListProps) {
   const guides = listGuides()
   const navigate = useNavigate()
   const location = useLocation()
@@ -140,7 +142,10 @@ export function GuideList({ contentReady }: GuideListProps) {
 
   return (
     <section className={styles.area} aria-labelledby={headingId}>
-      <h2 id={headingId} className={styles.heading}>{MESSAGES.heading}</h2>
+      <div className={styles.headingRow}>
+        <h2 id={headingId} className={styles.heading}>{MESSAGES.heading}</h2>
+        {headingAction}
+      </div>
       <ul ref={listRef} id={listId} className={styles.list}>
         {shown.map((guide) => (
           <li key={guide.slug} className={styles.item}>
