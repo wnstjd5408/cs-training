@@ -21,7 +21,7 @@ import uuid
 from pathlib import Path
 
 DB = Path(__file__).resolve().parents[1]
-BASE = re.search(r"^FROM (\S+)", (DB / "Dockerfile").read_text(encoding="utf-8"), re.M).group(1)
+BASE = re.search(r"^FROM (postgres:\S+)", (DB / "Dockerfile").read_text(encoding="utf-8"), re.M).group(1)
 RUN = f"{os.environ.get('DB_JOB_TEST_PREFIX', 'meg363')}-{uuid.uuid4().hex[:8]}"
 SERVER, JOBS, HOST = f"{RUN}-db", f"{RUN}-job", "aurora.meg363.test"
 OWNER_PW, BACKUP_PW = f"ownerpw{uuid.uuid4().hex}", f"backuppw{uuid.uuid4().hex}"

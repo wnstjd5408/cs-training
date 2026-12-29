@@ -8,3 +8,7 @@ image_tag = "0000000000000000000000000000000000000000"
 
 # prd는 따로 승인받은 뒤 ["stg", "prd"]로 바꾼다.
 # environments = ["stg"]
+
+# 데이터를 옮기는 동안에만 넣는다(infra/README.md "데이터 이전"). 끝나면 지우고 다시 apply한다.
+# dump_environments = ["stg"]
+# dump_admin_arns   = ["arn:aws:iam::ACCOUNT_ID:user/USER_NAME"]

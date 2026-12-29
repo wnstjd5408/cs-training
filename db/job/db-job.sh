@@ -14,8 +14,11 @@
 #   empty-target <환경>    move가 넣은 데이터를 비워 다시 옮길 수 있게 한다. 사람이 승인한 뒤, 공개하기 전에만 쓴다.
 #   drop-import            cs_import를 지운다. 다른 명령은 이 스키마를 스스로 지우지 않는다.
 #
+# 파일 가져오기(MEG-370): DUMP_BUCKET이 있으면 load와 verify <파일>이 필요한 파일만 그 버킷의 <환경>/에서 /work로 받는다.
+# 이때는 정해진 이름만 받는다: data.dump, mapping.csv, mapping-env.txt, source.txt. 없으면 /work에 이미 있는 파일을 쓴다.
+#
 # 로그 규칙: psql·pg_restore의 출력은 그대로 내보내지 않는다. 오류 원문에는 접속 주소나 행 내용(DETAIL, COPY CONTEXT)이
-# 들어갈 수 있다. SQLSTATE와 줄 번호, 여기 적힌 고정 문구만 낸다.
+# 들어갈 수 있다. SQLSTATE와 줄 번호, 여기 적힌 고정 문구만 낸다. AWS CLI의 오류에는 버킷 이름이 들어갈 수 있어 역시 버린다.
 set -euo pipefail
 umask 077
 # 데비안의 psql 래퍼(pg_wrapper) 대신 17 버전을 바로 부른다.
@@ -315,7 +318,33 @@ migrate() {
 }
 
 # ---------------------------------------------------------------------------
-# 복원과 대조. 덤프를 /work에 가져오는 방법은 아직 없다(infra/README.md "데이터 이전").
+# 파일 가져오기(MEG-370). DB에 접속하기 전에 부른다. 버킷과 권한은 infra/db-job, 절차는 infra/README.md "데이터 이전".
+# ---------------------------------------------------------------------------
+
+# 하나라도 받지 못하면 멈춘다. GetObject 한 번으로 받으므로 목록 권한이 필요 없다. 없는 파일도 권한 오류(403)로 온다.
+# AWS CLI에는 DB 비밀번호를 넘기지 않는다.
+fetch() {
+  local name sha
+  [ -n "${DUMP_BUCKET:-}" ] || return 0
+  for name in "$@"; do
+    case "$name" in
+      data.dump | mapping.csv | mapping-env.txt | source.txt) ;;
+      *) die "버킷에서는 data.dump, mapping.csv, mapping-env.txt, source.txt만 받는다. DB에는 접속하지 않았다." ;;
+    esac
+  done
+  for name in "$@"; do
+    env -u PGPASSWORD AWS_PAGER= /opt/aws-cli/aws s3api get-object --bucket "$DUMP_BUCKET" --key "$DB_ENV/$name" \
+      --cli-connect-timeout 10 --cli-read-timeout 60 "$tmp/fetched" >/dev/null 2>&1 ||
+      die "$name 을 버킷에서 받지 못했다. DB에는 접속하지 않았다. 파일을 올렸는지(1일이 지나면 지워진다), 읽기 권한이 있는지 본다."
+    mv -f -- "$tmp/fetched" "$WORK/$name"
+    # 사람이 지금 PC에 있는 파일의 값과 비교한다. 버킷에 남은 옛 파일은 이것으로만 알 수 있다. 서로 맞는 옛 파일끼리는 대조도 일치한다.
+    sha=$(hash_of "$WORK/$name")
+    say "받음: $name (sha256 ${sha:0:12})"
+  done
+}
+
+# ---------------------------------------------------------------------------
+# 복원과 대조
 # ---------------------------------------------------------------------------
 
 work_file() {
@@ -353,7 +382,10 @@ checksum_lines() {
 
 verify() {
   local imported skip="" options=(-v check_sequences=yes)
-  [ $# -eq 0 ] || work_file "$1"
+  if [ $# -gt 0 ]; then
+    fetch "$1"
+    work_file "$1"
+  fi
   imported=$(db -At -c "select to_regclass('cs_import._id_map') is not null") || { explain; die "대조 값을 구하지 못했다."; }
   if [ "$imported" = t ]; then
     skip=$NOT_MOVED
@@ -448,6 +480,7 @@ check_mapping_env() {
 
 load() {
   local reason
+  fetch "$1" "$2" "${2%.csv}-env.txt"
   work_file "$1"
   work_file "$2"
   check_mapping_env "$2"
