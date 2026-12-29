@@ -32,6 +32,8 @@ for (const [device, viewport] of [['PC', PC], ['모바일', MOBILE]] as const) {
     const sheet = sheetOf(page)
     await expect(sheet).toBeVisible()
     await expect(sheet.getByText('합성 설명 문장입니다.')).toBeVisible()
+    // 위키에서 연 용어가 노트에도 있으면 PC에서는 본문에도 열린 용어로 표시한다(MEG-372)
+    if (device === 'PC') await expect(page.locator('[data-note-body] a[data-term-id="7"]').first()).toHaveAttribute('aria-expanded', 'true')
     const ask = sheet.getByRole('button', { name: 'AI에게 질문' })
     if (!wikiBuild()) {
       // 플래그가 꺼져 있으면 버튼이 없다(AC-2 끔)

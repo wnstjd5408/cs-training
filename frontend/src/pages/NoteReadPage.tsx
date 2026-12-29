@@ -46,6 +46,7 @@ const MESSAGES = {
   failed: '노트를 불러오지 못했어요',
   rateLimited: '요청이 많아요. 잠시 뒤에 다시 시도해 주세요.',
   retry: '다시 시도',
+  termHint: '밑줄 친 용어를 누르면 여기에 설명이 나와요.',
 }
 
 type Result = { key: string; data: NoteReadResponse } | { key: string; error: 'not_found' | 'failed' | 'rate_limited' }
@@ -381,14 +382,19 @@ function NoteRead({ noteId }: { noteId: string }) {
       root.style.scrollbarGutter = previous.gutter
     }
   }, [agentFullscreen])
-  const pageClass = cx(styles.page, panelReserved && styles.panelOpen, agentShown === 'floating' && styles.floatingOpen)
+  // 사전 용어가 있는 노트는 넓은 화면(1200px 이상, CSS)에서 용어 패널 자리를 늘 비워 둔다(MEG-372).
+  // 접힌 다이어그램 원문처럼 화면에 없는 용어도 여기에 들어 있어, 실제로 비울지는 CSS가 그려진 용어 링크를 보고 정한다.
+  const hasTerms = (note?.glossary_spans.length ?? 0) > 0
+  const pageClass = cx(styles.page, panelReserved && styles.panelOpen, agentShown === 'floating' && styles.floatingOpen, hasTerms && styles.reserved)
+  // 빈 자리의 안내. 그 자리에 다른 패널이나 떠 있는 창이 열리면 숨긴다.
+  const showTermHint = wide && hasTerms && !panelReserved && agentShown === null && !agentLost
   // 패널 보기면 비울 폭을 패널 폭에 맞춘다(F6-21b). 용어·로그인 패널과 다른 보기는 CSS의 기본 480px를 쓴다.
   const pageStyle = agentShown === 'panel' ? { '--agent-panel-width': `${agentWidth}px` } as CSSProperties : undefined
 
   return <div className={pageClass} style={pageStyle}>
     <AppHeader title="CS 학습 노트" backTo={userPaths.noteList} backLabel="목록" wide stickyOnWide actions={
       auth.status === 'loading' ? null
-        : auth.role === 'visitor' ? <LinkButton to={userPaths.login}>로그인</LinkButton> : <AccountMenu />
+        : auth.role === 'visitor' ? <LinkButton to={userPaths.login} className={styles.login}>로그인</LinkButton> : <AccountMenu />
     } />
     <main className={styles.main} aria-busy={valid && !current} inert={agentShown === 'fullscreen'}>
       {!valid || (current && 'error' in current && current.error === 'not_found')
@@ -402,12 +408,14 @@ function NoteRead({ noteId }: { noteId: string }) {
           {showingSource && agentSourceState ? <AgentSourceDocument state={agentSourceState} ref_={agentSource.ref} onOpenTerm={openWikiTerm} /> : null}
           {/* 노트 접근 변경(F6-15, MEG-260): 노트를 더 볼 수 없으면 본문을 숨기고 안내만 둔다. */}
           {agentLost ? <AgentAccessLostDocument /> : null}
+          {/* 본문보다 앞에 둔다. 뒤에 두면 마지막 문단을 세 번 눌러 고를 때 선택 끝이 안내로 넘어가 AI 버튼이 나오지 않는다. */}
+          {showTermHint ? <p className={styles.termHint}>{MESSAGES.termHint}</p> : null}
           <article ref={articleRef} className={styles.article} tabIndex={-1} hidden={showingSource || agentLost}>
             <h1 className={styles.title}>{current.data.title}</h1>
             <p className={styles.meta}>{[...current.data.subjects.map((item) => item.name), ...(current.data.studied_on ? [current.data.studied_on] : [])].join(' · ')}</p>
             <NoteBody body={current.data.body_markdown} spans={current.data.glossary_spans} images={current.data.images}
               brokenImages={brokenImages} onTerm={showTerm} onImageError={onImageError}
-              panelId={wide ? panelId : undefined} expandedTermId={wide ? (term ? openTerm?.termId ?? null : null) : undefined} />
+              panelId={wide ? panelId : undefined} expandedTermId={wide ? openTerm?.termId ?? null : undefined} />
             {pick
               ? <SelectionAction top={pick.top} left={pick.left}
                   onPointerDown={(event) => { pressing.current = true; event.preventDefault() }}

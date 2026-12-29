@@ -1,19 +1,33 @@
 /* 사전 용어. 형광 칠은 중복 신호이고 2px ink 밑줄이 주 신호다(칠 하나만으로 구분하지 않는다) */
 .term {
-  padding: 0;
+  --term-highlight: var(--highlight);
+  --term-underline: 2px;
+  /* 좌우로 2px씩 더 칠하되 글자 자리는 밀지 않는다. 위아래 6%는 비워 형광펜으로 그은 획처럼 보이게 한다 */
+  margin: 0 -2px;
+  padding: 0 2px;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--highlight);
-  box-shadow: 0 0 0 2px var(--highlight);
+  background: linear-gradient(transparent 6%, var(--term-highlight) 6% 94%, transparent 94%);
   color: var(--ink);
   font: inherit;
   text-decoration: underline;
-  text-decoration-thickness: 2px;
+  text-decoration-thickness: var(--term-underline);
   text-decoration-color: var(--ink);
   text-underline-offset: 3px;
-  /* 여러 줄로 나뉘어도 줄마다 칠과 둥근 모서리가 따로 적용된다 */
+  /* 여러 줄로 나뉘어도 줄마다 칠이 따로 적용된다 */
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
+}
+
+/* 지금 PC 패널에 열린 용어와 그 패널 제목(MEG-372). 색만으로 구분하지 않게 밑줄도 두껍게 한다 */
+.open,
+.term[aria-expanded='true'] {
+  --term-highlight: var(--highlight-open);
+  --term-underline: 4px;
+}
+
+/* 노트 본문의 링크 규칙(.body a)이 밑줄 두께를 되돌리지 못하게 선택자를 한 단계 높인다 */
+.term.interactive {
+  text-decoration-thickness: var(--term-underline);
 }
 
 .interactive {
