@@ -21,6 +21,8 @@ for _name in ("AUTH_PROVIDER", "COGNITO_REGION", "COGNITO_USER_POOL_ID", "COGNIT
 # DB 주소(MEG-364)도 정하지 않은 상태(Supabase)에서 시작한다.
 for _name in ("DB_REST_URL", "DB_REST_JWT"):
     os.environ.pop(_name, None)
+# 점검 모드(MEG-356)가 셸에 켜져 있으면 모든 /api 시험이 503이 된다.
+os.environ.pop("MAINTENANCE_MODE", None)
 
 from app.agent_retrieval import WIKI_ENV  # noqa: E402
 

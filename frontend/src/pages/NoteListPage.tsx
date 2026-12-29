@@ -8,6 +8,7 @@ import { Chip } from '../components/Chip.tsx'
 import { AccountMenu } from '../account/AccountMenu.tsx'
 import { LOGIN_PROMPT_MESSAGES } from '../loginPrompt/messages.ts'
 import { useLoginPrompt } from '../loginPrompt/useLoginPrompt.ts'
+import { useMaintenance } from '../maintenance/useMaintenance.ts'
 import { noteReadPath, operatorPaths, userPaths } from '../routes/paths.ts'
 import { GuideList } from '../guides/GuideList.tsx'
 import { GUIDES_ENABLED } from '../guides/catalog.ts'
@@ -24,6 +25,7 @@ export default function NoteListPage() {
 function NoteList() {
   const auth = useAuth()
   const { openLoginPrompt } = useLoginPrompt()
+  const { handleMaintenance } = useMaintenance()
   const [params, setParams] = useSearchParams()
   const subject = params.get('subject_id') ?? ''
   const [attempt, setAttempt] = useState(0)
@@ -42,14 +44,14 @@ function NoteList() {
       setSubjects(data.subjects)
       setResult({ query, data })
     }).catch((error: unknown) => {
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || handleMaintenance(error)) return
       const message = isApiError(error, 'validation_failed')
         ? '과목을 확인할 수 없어요'
         : isApiError(error, 'rate_limited') ? '요청이 많아요. 잠시 뒤에 다시 시도해 주세요.' : '노트를 불러오지 못했어요'
       setResult({ query, error: message })
     })
     return () => controller.abort()
-  }, [subject, query, auth.status])
+  }, [subject, query, auth.status, handleMaintenance])
 
   function selectSubject(id?: number) {
     setParams((previous) => {
