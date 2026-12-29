@@ -938,6 +938,8 @@ def test_bypass_header_is_sent_only_when_a_token_is_set():
     assert api.read_public_notes() == NOTES and api.bypass is True
     assert len(seen) == 3
     assert all(request.headers["x-vercel-protection-bypass"] == BYPASS for request in seen)
+    # AWS 스테이징 nginx의 우회 헤더(MEG-344)에도 같은 값을 붙인다.
+    assert all(request.headers["x-staging-access"] == BYPASS for request in seen)
     assert all(request.url.host == "app.example.test" and not request.url.query for request in seen)
     assert all("x-vercel-set-bypass-cookie" not in request.headers and "cookie" not in request.headers
                for request in seen)
@@ -947,11 +949,13 @@ def test_bypass_header_is_sent_only_when_a_token_is_set():
         api.read_public_notes()
         assert api.bypass is False
         assert all("x-vercel-protection-bypass" not in request.headers for request in seen)
+        assert all("x-staging-access" not in request.headers for request in seen)
 
 
 def test_bypass_token_is_not_a_client_default_header():
     api = clients.NotesApi("https://app.example.test", bypass_token=BYPASS)
     assert "x-vercel-protection-bypass" not in api._client.headers
+    assert "x-staging-access" not in api._client.headers
 
 
 def test_redirect_is_not_followed_so_the_token_stays_on_the_notes_host():

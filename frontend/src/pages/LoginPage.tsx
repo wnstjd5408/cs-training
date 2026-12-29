@@ -6,6 +6,7 @@ import { AppHeader, Button, StateMessage, TextField } from '../components/index.
 import { useAuth } from '../auth/useAuth.ts'
 import { classifyLoginFailure, confirmLogin, landingPath, login } from '../auth/login.ts'
 import type { LoginFailure } from '../auth/login.ts'
+import { useMaintenance } from '../maintenance/useMaintenance.ts'
 import { userPaths } from '../routes/paths.ts'
 import styles from './LoginPage.module.css'
 
@@ -28,6 +29,7 @@ const MESSAGES = {
 export default function LoginPage() {
   const navigate = useNavigate()
   const { refresh } = useAuth()
+  const { startMaintenance, handleMaintenance } = useMaintenance()
   const passwordRef = useRef<HTMLInputElement>(null)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -41,9 +43,15 @@ export default function LoginPage() {
     setSubmitting(true)
     setFailure(null)
     try {
-      await login(email, password)
+      const { user } = await login(email, password)
       // E03으로 로그인 상태를 갱신하고, 상태가 확인됐을 때만 이동한다. 이동한 화면이 처음부터 로그인 상태를 읽는다.
       const confirmed = await confirmLogin(refresh)
+      if (!confirmed.ok && confirmed.maintenance) {
+        // 로그인은 끝났고 그 직후 점검이 시작됐다. 점검이 끝나면 로그인 폼이 아니라 첫 화면이 열리게 주소를 먼저 옮긴다.
+        navigate(landingPath(user.role), { replace: true })
+        startMaintenance()
+        return
+      }
       if (!confirmed.ok) {
         // 로그인은 됐는데 상태를 확인하지 못했다(E03 실패·쿠키 미적용). 성공으로 보내지 않고 안내한다. 비밀번호는 남겨 다시 시도하기 쉽게 한다.
         setFailure({ kind: 'unavailable' })
@@ -52,6 +60,7 @@ export default function LoginPage() {
       }
       navigate(landingPath(confirmed.role), { replace: true })
     } catch (error) {
+      if (handleMaintenance(error)) return
       const next = classifyLoginFailure(error)
       setFailure(next)
       // 계정 정보가 틀렸을 때만 이메일은 남기고 비밀번호를 비운 뒤 비밀번호 칸으로 포커스를 옮긴다.

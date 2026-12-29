@@ -1,0 +1,10 @@
+# 이미지에 필요한 것만 보낸다. 로컬 덤프나 .env가 섞여 들어가지 않게 한다.
+*
+!job/db-job.sh
+!job/import-files.pl
+!job/load.sql
+!job/load-check.sql
+!job/move.sql
+!job/empty-target.sql
+!job/checksums.sql
+!migrations/*.sql
