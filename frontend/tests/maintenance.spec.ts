@@ -392,7 +392,8 @@ test('퀴즈를 만드는 중 자동 재조회는 화면을 안내로 바꾸지 
   const api = await server(page, { role: 'member' })
   api.overrides['POST /api/quiz/today'] = (route) => route.fulfill({ json: { status: 'generating', retry_after_seconds: 1 } })
   await page.goto('/quiz')
-  await expect(page.getByRole('main').getByRole('status')).toBeVisible()
+  // 처음 불러오는 중에도 같은 역할의 안내가 있다. 만드는 중으로 바뀐 뒤에 점검을 켜야 자동 재조회를 본다.
+  await expect(page.getByRole('main').getByRole('status')).toContainText('퀴즈를 만드는 중이에요')
   api.overrides['POST /api/quiz/today'] = (route) => route.fulfill(failure('maintenance'))
   await expect(page.getByRole('main').getByRole('alert')).toBeVisible()
   await expect(heading(page)).toHaveCount(0)
