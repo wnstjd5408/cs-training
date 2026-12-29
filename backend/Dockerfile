@@ -11,6 +11,8 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 COPY app ./app
 COPY evals ./evals
+# stg 시험 도구만 넣는다(.dockerignore). stg가 아니면 실행을 거부한다(MEG-371).
+COPY scripts ./scripts
 ENV PATH="/app/.venv/bin:$PATH"
 
 FROM base AS dev
