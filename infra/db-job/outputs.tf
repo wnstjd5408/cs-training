@@ -25,3 +25,8 @@ output "network_configuration" {
     }
   })
 }
+
+output "dump_bucket_names" {
+  description = "환경별 덤프 버킷 이름. 없으면 비어 있다. 이슈·PR·공개 로그에 옮기지 않는다."
+  value       = { for e, b in aws_s3_bucket.dump : e => b.bucket }
+}

@@ -120,7 +120,7 @@ resource "aws_cloudwatch_log_group" "job" {
 
 # ---------------------------------------------------------------------------
 # 실행 역할: ECS가 이미지를 받고, 로그를 쓰고, 자기 환경의 DB 시크릿 두 개를 컨테이너에 넣을 때 쓴다.
-# 태스크 역할은 두지 않는다. 컨테이너 안에는 AWS 자격증명이 없다.
+# 태스크 역할은 데이터를 옮기는 동안에만 있다(dump.tf). 그 밖에는 컨테이너 안에 AWS 자격증명이 없다.
 # ---------------------------------------------------------------------------
 
 resource "aws_iam_role" "execution" {
@@ -178,7 +178,8 @@ resource "aws_iam_role_policy" "execution" {
 
 # ---------------------------------------------------------------------------
 # 작업 정의. 명령은 run-task의 containerOverrides로 준다. 주지 않으면 아무것도 바꾸지 않는 status다.
-# 하나로 두어 status·verify에도 owner 비밀번호가 들어간다. 태스크 역할이나 외부 파일 읽기를 더할 때 읽기용과 쓰기용으로 나눌지 다시 본다.
+# 하나로 두어 status·verify에도 owner 비밀번호가 들어간다. 덤프 읽기 권한(dump.tf)도
+# 모든 명령에 들어간다. 이전 기간에만 쓰고 지우므로 읽기용과 쓰기용으로 나누지 않는다.
 # ---------------------------------------------------------------------------
 
 resource "aws_ecs_task_definition" "job" {
@@ -190,6 +191,7 @@ resource "aws_ecs_task_definition" "job" {
   cpu                      = 256
   memory                   = 512
   execution_role_arn       = aws_iam_role.execution[each.key].arn
+  task_role_arn            = contains(local.dump_envs, each.key) ? aws_iam_role.task[each.key].arn : null
 
   runtime_platform {
     operating_system_family = "LINUX"
@@ -203,10 +205,16 @@ resource "aws_ecs_task_definition" "job" {
     command      = ["status"]
     portMappings = []
 
-    environment = [
+    # DUMP_BUCKET이 있으면 load와 verify <파일>이 버킷에서 파일을 받는다(db/job/db-job.sh).
+    environment = concat([
       { name = "DB_ENV", value = each.key },
       { name = "DB_HOST", value = data.aws_rds_cluster.main.endpoint },
-    ]
+      ], [
+      for item in [
+        { name = "AWS_REGION", value = var.home_region },
+        { name = "DUMP_BUCKET", value = lookup(local.dump_buckets, each.key, "") },
+      ] : item if contains(local.dump_envs, each.key)
+    ])
 
     # 값은 사람이 infra/nrag-db/set-password.ps1로 넣는다. 키가 없으면 ECS가 태스크를 시작하지 않는다.
     secrets = [
