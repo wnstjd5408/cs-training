@@ -111,7 +111,7 @@
    ($td | Where-Object name -eq "backend").environment | Where-Object name -in "IMAGE_STORAGE", "AUTH_PROVIDER", "DB_REST_URL"
    ```
    이름 3개(`backend`, `frontend`, `postgrest`)와 `IMAGE_STORAGE` `s3`, `AUTH_PROVIDER` `cognito`, `DB_REST_URL` `http://127.0.0.1:3000`이 모두 나와야 한다. 하나라도 다르면 6번으로 가지 않는다.
-6. **Vercel의 `main` 자동 배포를 어떻게 할지 먼저 정한다.** 첫 배포를 일으키는 `main` push는 Vercel 운영도 새 코드로 바꾼다(`vercel.json`은 `staging` 자동 배포만 끈다). 언제 멈출지는 MEG-369에서 사람이 정한다. 그 전에는 아래 변수를 켜지 않는다.
+6. `main`에 push해도 Vercel 운영은 배포되지 않는다(`vercel.json`의 `git.deploymentEnabled.main`, MEG-369). 옛 주소 `vibecoding-project-4.vercel.app`은 Vercel 프로젝트의 라우팅 규칙이 서비스 주소로 넘긴다. 이 규칙은 저장소가 아니라 Vercel에 있다.
 7. 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 만든다. 이때부터 `main` push가 Release tree check를 통과하면 운영에 배포된다. **첫 배포가 끝나면 prd는 비밀번호 없이 열린다(D-083).** DNS를 바꾸기 전이라도 ALB 주소와 서비스 주소를 아는 사람은 들어올 수 있다.
 
 1~5번을 해도 태스크는 0개이고, 루트 주소와 Vercel 운영의 코드는 바뀌지 않는다.

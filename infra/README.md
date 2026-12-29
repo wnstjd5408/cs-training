@@ -1480,7 +1480,7 @@ where l.user_id is null and not exists (select from public.profiles p where p.us
 
 - **만들기만 하면 prd 태스크는 0개다.** 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 바꾸고 `main`에 push가 있어야 첫 태스크가 뜬다. PR 병합으로는 리소스가 생기지 않는다. Infra CD는 `infra/` 바로 아래의 `.tf`만 다루고 아래 폴더들은 실행하지 않는다.
 - **prd를 더하면 루트 주소도 ALB에 연결된다(MEG-369).** 전환 전에는 이 레코드를 만들지 않았다. 처음부터 다시 만들 때는 아래 표 2번의 plan이 레코드 1개만큼 늘어 `17 to add`가 된다.
-- **첫 배포에 필요한 `main` push는 Vercel 운영도 새 코드로 바꾼다.** 리소스를 만드는 것만으로는 바뀌지 않는다. Vercel의 `main` 자동 배포를 언제 멈출지는 MEG-369에서 사람이 정한다. 그 전에는 `APP_DEPLOY_PRD_ENABLED`를 켜지 않는다.
+- **`main` push는 Vercel 운영을 배포하지 않는다(MEG-369).** `vercel.json`이 `main`과 `staging`의 자동 배포를 모두 끈다.
 - **태스크가 뜨면 prd는 비밀번호 없이 열린다(D-083).** DNS를 바꾸기 전이라도 ALB 주소와 서비스 주소를 아는 사람은 Host를 지정해 들어올 수 있다. 배포를 켜는 시점은 따로 정한다.
 - **prd를 더한 뒤에는 `terraform.tfvars`에 prd가 없는 작업 폴더에서 apply하지 않는다.** `environments`에 prd가 빠진 폴더의 plan은 prd를 지우려 한다. destroy가 보이면 멈춘다.
 

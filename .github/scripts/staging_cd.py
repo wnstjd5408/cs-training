@@ -69,7 +69,7 @@ def validate_context(env, config):
     for key in ("GH_TOKEN", "VERCEL_TOKEN"):
         require(bool(env.get(key)), f"Missing {key}.")
     # Exact map prevents an overlapping enabled wildcard from re-enabling staging.
-    require(config.get("git", {}).get("deploymentEnabled") == {"staging": False},
+    require(config.get("git", {}).get("deploymentEnabled") == {"main": False, "staging": False},
             "staging Git auto-deploy must be disabled in the tested configuration.")
 
 

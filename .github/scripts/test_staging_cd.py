@@ -19,7 +19,7 @@ ENV = {
     "VERCEL_PROJECT_ID": "prj_test", "VERCEL_TEAM_ID": "team_test",
     "GH_TOKEN": "fake-github", "VERCEL_TOKEN": "fake-vercel",
 }
-CONFIG = {"git": {"deploymentEnabled": {"staging": False}}}
+CONFIG = {"git": {"deploymentEnabled": {"main": False, "staging": False}}}
 
 
 def deployment(sha=SHA, status="READY"):

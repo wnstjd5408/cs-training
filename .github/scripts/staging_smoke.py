@@ -67,7 +67,7 @@ def health_request(url, token):
 
 
 def smoke(env, api, token_factory=oidc_token, request=health_request, sleep=time.sleep):
-    cd.validate_context(env, {"git": {"deploymentEnabled": {"staging": False}}})
+    cd.validate_context(env, {"git": {"deploymentEnabled": {"main": False, "staging": False}}})
     identifier = cd.deployment_id({"id": env.get("STAGING_DEPLOYMENT_ID", "")})
     deployment = api.vercel("/v13/deployments/" + identifier)
     cd.verify(deployment, env)
