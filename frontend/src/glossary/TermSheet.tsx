@@ -9,6 +9,7 @@ import { FavoriteToggle } from '../components/FavoriteToggle.tsx'
 import { ResponsiveSheet } from '../components/ResponsiveSheet.tsx'
 import { StateMessage } from '../components/StateMessage.tsx'
 import { TermLink } from '../components/TermLink.tsx'
+import { useWideLayout } from '../components/useWideLayout.ts'
 import { NoteBody } from '../notes/NoteBody.tsx'
 import styles from './TermSheet.module.css'
 
@@ -58,8 +59,10 @@ export type TermSheetAsk = {
 // 사전 용어 설명 바텀시트(F1-3). 1024px 이상에서는 같은 내용을 오른쪽 사이드 패널로 보인다(ResponsiveSheet). 열 때 E06으로 설명·이미지를 받고, 성공하면 E07로 열람을 한 번 기록한다.
 // 시트는 기존 BottomSheet를 그대로 쓴다. 제목 포커스, Esc·닫기·막 누르기, 연 요소로의 포커스 복귀는 BottomSheet가 맡는다.
 export function TermSheet({ open, onClose, openId, termId, label, onLoginRequired, panelId, returnFocus, ask }: TermSheetProps) {
+  // PC 패널에서는 제목을 본문의 열린 용어와 같은 색으로 보이고, "사전"은 버튼처럼 보이지 않게 글자만 둔다(MEG-372). 모바일 시트는 그대로다.
+  const wide = useWideLayout()
   return (
-    <ResponsiveSheet open={open} onClose={onClose} badge={<Badge tone="dictionary">{MESSAGES.badge}</Badge>} title={<TermLink>{label}</TermLink>} panelId={panelId} returnFocus={returnFocus}>
+    <ResponsiveSheet open={open} onClose={onClose} badge={wide ? <span className={styles.panelBadge}>{MESSAGES.badge}</span> : <Badge tone="dictionary">{MESSAGES.badge}</Badge>} title={<TermLink open={wide}>{label}</TermLink>} panelId={panelId} returnFocus={returnFocus}>
       {open && termId !== null ? <TermSheetContent key={openId} termId={termId} onLoginRequired={onLoginRequired} ask={ask} /> : null}
     </ResponsiveSheet>
   )
@@ -240,7 +243,9 @@ function TermSheetContent({ termId, onLoginRequired, ask }: { termId: number; on
   const favorite = favoriteSaved ?? current.data.is_favorite ?? false
   return (
     <>
-      <NoteBody compact body={current.data.body_markdown} spans={NO_SPANS} images={NO_IMAGES} brokenImages={NO_BROKEN} onTerm={noop} onImageError={noop} />
+      <div className={styles.text}>
+        <NoteBody compact body={current.data.body_markdown} spans={NO_SPANS} images={NO_IMAGES} brokenImages={NO_BROKEN} onTerm={noop} onImageError={noop} />
+      </div>
       {mergeSeen(seenImages, current.data.images).map((seen) => {
         const image = imagesNow.get(seen.id)
         // 실패했거나, 다시 받은 응답에서 빠진 이미지는 자리를 지키고 대체 글로 보인다.
