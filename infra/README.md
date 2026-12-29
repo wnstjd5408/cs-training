@@ -1479,7 +1479,7 @@ where l.user_id is null and not exists (select from public.profiles p where p.us
 먼저 알아 둘 것:
 
 - **만들기만 하면 prd 태스크는 0개다.** 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 바꾸고 `main`에 push가 있어야 첫 태스크가 뜬다. PR 병합으로는 리소스가 생기지 않는다. Infra CD는 `infra/` 바로 아래의 `.tf`만 다루고 아래 폴더들은 실행하지 않는다.
-- **prd를 더하면 루트 주소도 ALB에 연결된다(MEG-369).** 전환 전에는 이 레코드를 만들지 않았다. 처음부터 다시 만들 때는 아래 표 2번의 plan이 레코드 1개만큼 늘어 `17 to add`가 된다.
+- **prd를 더하면 루트 주소도 ALB에 연결된다(MEG-369).** 전환 전에는 이 레코드를 만들지 않았다. 태스크가 뜰 때까지 루트 주소는 503이다.
 - **`main` push는 Vercel 운영을 배포하지 않는다(MEG-369).** `vercel.json`이 `main`과 `staging`의 자동 배포를 모두 끈다.
 - **태스크가 뜨면 prd는 비밀번호 없이 열린다(D-083).** DNS를 바꾸기 전이라도 ALB 주소와 서비스 주소를 아는 사람은 Host를 지정해 들어올 수 있다. 배포를 켜는 시점은 따로 정한다.
 - **prd를 더한 뒤에는 `terraform.tfvars`에 prd가 없는 작업 폴더에서 apply하지 않는다.** `environments`에 prd가 빠진 폴더의 plan은 prd를 지우려 한다. destroy가 보이면 멈춘다.
@@ -1489,7 +1489,7 @@ where l.user_id is null and not exists (select from public.profiles p where p.us
 | 순서 | 할 일 | 예상 plan |
 |---|---|---|
 | 1 | GitHub Environment `app-deploy-prd`를 만들고 `main`만 허용한다([AWS 앱 배포](../docs/app-deploy.md) "prd를 켤 때" 1단계). **2번보다 먼저 한다.** 규칙이 없으면 아무 브랜치나 prd 배포 역할을 쓸 수 있다 | 없음 |
-| 2 | `app/`: `environments = ["stg", "prd"]`와 `app_settings.prd`를 넣는다. 이때 `AUTH_PROVIDER`는 `supabase`로 두고 `postgrest_image_tags`에 prd를 넣지 않는다. 풀과 이미지가 아직 없어서다. `IMAGE_STORAGE`도 `supabase`로 시작한다 | `16 to add, 0 to change, 0 to destroy` |
+| 2 | `app/`: `environments = ["stg", "prd"]`와 `app_settings.prd`를 넣는다. 이때 `AUTH_PROVIDER`는 `supabase`로 두고 `postgrest_image_tags`에 prd를 넣지 않는다. 풀과 이미지가 아직 없어서다. `IMAGE_STORAGE`도 `supabase`로 시작한다 | `17 to add, 0 to change, 0 to destroy` |
 | 3 | `app-images/`: `environments`에 prd를 더한다 | `15 to add, 0 to change, 0 to destroy` |
 | 4 | `app-auth/`: 같다. 만든 뒤 바꿀 수 없는 설정 표를 먼저 본다 | `6 to add, 0 to change, 0 to destroy` |
 | 5 | `app-postgrest/`: 같다. 적용한 뒤 PostgREST 이미지를 prd 저장소에 올린다. "PostgREST 컨테이너" 켜는 순서 2단계의 명령에서 끝의 `.stg`를 `.prd`로 바꾼다. 이미지가 없으면 8번 plan이 멈춘다 | `3 to add, 0 to change, 0 to destroy` |
@@ -1523,7 +1523,7 @@ where l.user_id is null and not exists (select from public.profiles p where p.us
      ```
    - `git checkout -- main.tf`로 되돌린 뒤 `prevent_destroy` 블록만 지운다. `environments`에서 prd를 빼면 `0 to add, 0 to change, 6 to destroy`다. stg 풀의 변경이 보이면 멈춘다. 끝나면 `git checkout -- main.tf`를 한다.
 3. `app-images/`: prd 버킷 두 개를 콘솔에서 비우고, `prevent_destroy` 블록을 로컬에서만 지운 뒤 prd를 빼 적용한다(`15 to destroy`). 끝나면 `git checkout -- main.tf`를 한다.
-4. `app/`: prd ECR 저장소를 비우고 `environments`, `app_settings`, `postgrest_image_tags`에서 prd를 뺀다(`16 to destroy`). 시크릿 `<owner>-cs-app-prd`는 7일 뒤에 지워지고, 그동안 같은 이름으로 다시 만들 수 없다.
+4. `app/`: prd ECR 저장소를 비우고 `environments`, `app_settings`, `postgrest_image_tags`에서 prd를 뺀다(`17 to destroy`). **루트 주소 레코드도 지워져 서비스 주소가 끊긴다.** 시크릿 `<owner>-cs-app-prd`는 7일 뒤에 지워지고, 그동안 같은 이름으로 다시 만들 수 없다.
 5. Environment `app-deploy-prd`를 지운다.
 
 **되돌리기:** "정리(삭제) 방법"의 앱 기반 단계를 따른다.
