@@ -27,8 +27,8 @@
 @media (min-width: 1200px) {
   .layout { display: flex; align-items: flex-start; justify-content: center; gap: 56px; padding: var(--space-8) var(--space-6); }
   .main { flex: 0 1 800px; min-width: 0; max-width: 800px; margin: 0; }
-  .titleRow { position: relative; }
-  .titleRow .heading { padding: 0 0 var(--space-3); overflow-wrap: anywhere; }
+  .titleRow { display: flex; align-items: flex-start; gap: var(--space-4); }
+  .titleRow .heading { flex: 1 1 0; min-width: 0; padding: 0 0 var(--space-3); overflow-wrap: anywhere; }
   .notes > a { padding-inline: 0; }
   .message { padding-inline: 0; }
 }
@@ -38,5 +38,5 @@
 .sideQuiz svg { color: var(--ink-muted); }
 .sideQuiz:hover { background: var(--surface-200); }
 .sideQuiz:active { background: var(--surface-300); }
-/* 제목 줄의 높이를 바꾸지 않고 44px 누르는 영역을 둔다 */
-.closedQuiz { position: absolute; top: -8px; right: 0; display: inline-flex; align-items: center; gap: var(--space-1); min-height: 44px; padding: 0; font-weight: 600; }
+/* 제목 줄의 높이를 바꾸지 않고 44px 누르는 영역을 둔다(위 여백 음수). 긴 과목 이름은 링크 왼쪽에서 줄을 바꾼다. */
+.closedQuiz { flex-shrink: 0; margin: -8px 0; display: inline-flex; align-items: center; gap: var(--space-1); min-height: 44px; padding: 0; font-weight: 600; }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { apiFetch, isApiError } from '../api/client.ts'
 import type { NoteListResponse } from '../api/types.ts'
@@ -38,6 +38,7 @@ function NoteList() {
   const sidebar = useSidebarLayout()
   const sidebarId = useId()
   const [closed, toggleSidebar] = useSidebarClosed()
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const query = `${subject}:${attempt}:${auth.status}`
   const current = result?.query === query ? result : null
 
@@ -81,8 +82,13 @@ function NoteList() {
   const guidesShown = GUIDES_ENABLED && listGuides().length > 0
   // 사이드바를 접으면 퀴즈와 '전체'로 가는 길이 함께 사라지므로 목록 쪽에 대신 둔다.
   const closedQuiz = sidebar && closed ? quizEntry(styles.closedQuiz, styles.closedQuiz, true) : null
+  // 누르면 버튼이 사라지므로 포커스를 큰 제목으로 옮긴다.
+  function showAllNotes() {
+    selectSubject()
+    titleRef.current?.focus()
+  }
   const showAll = sidebar && closed && subject
-    ? <Button onClick={() => selectSubject()}>전체 노트 보기</Button> : null
+    ? <Button onClick={showAllNotes}>전체 노트 보기</Button> : null
   const subjectName = subjects.find((item) => String(item.id) === subject)?.name
 
   return <div className={styles.page}>
@@ -100,7 +106,7 @@ function NoteList() {
         {/* 단계별 지도 가이드 영역(MEG-318, PRD v0.6). 과목 칩과 관계없이 목록 맨 위에 둔다. 플래그가 꺼지거나 공개한 가이드가 없으면 그리지 않는다. */}
         {GUIDES_ENABLED ? <GuideList contentReady={current !== null} headingAction={closedQuiz} /> : null}
         {sidebar ? <div className={styles.titleRow}>
-          <h1 className={styles.heading}>{subject ? subjectName ?? '노트 목록' : '전체 노트'}</h1>
+          <h1 ref={titleRef} tabIndex={-1} className={styles.heading}>{subject ? subjectName ?? '노트 목록' : '전체 노트'}</h1>
           {guidesShown ? null : closedQuiz}
         </div> : <>
           <h1 className={styles.heading}>과목</h1>

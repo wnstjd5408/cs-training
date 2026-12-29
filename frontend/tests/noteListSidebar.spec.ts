@@ -16,7 +16,8 @@ async function setup(page: Page, role: Role = 'visitor') {
   await page.route(/\/api\/notes(\?.*)?$/, (route) => {
     const subject = new URL(route.request().url()).searchParams.get('subject_id')
     if (subject === '99') return route.fulfill({ status: 422, json: { error: { code: 'validation_failed', message: '합성 오류' } } })
-    return route.fulfill({ json: { subjects, notes: subject ? notes.filter((note) => note.subjects.some((s) => String(s.id) === subject)) : notes } })
+    // 서버는 운영자가 아니면 공개 노트가 0개인 과목을 뺀다(backend/app/notes.py).
+    return route.fulfill({ json: { subjects: role === 'operator' ? subjects : subjects.filter((item) => item.note_count > 0), notes: subject ? notes.filter((note) => note.subjects.some((s) => String(s.id) === subject)) : notes } })
   })
 }
 
@@ -62,7 +63,7 @@ for (const width of [390, 1024, 1199]) {
     await expect(toggle(page)).toHaveCount(0)
     await expect(sidebar(page)).toHaveCount(0)
     await expect(heading(page)).toHaveText('과목')
-    await expect(page.getByRole('group', { name: '과목 선택' }).getByRole('button')).toHaveCount(4)
+    await expect(page.getByRole('group', { name: '과목 선택' }).getByRole('button')).toHaveCount(3)
     await expect(quiz(page)).toHaveCount(1)
     expect(await noOverflow(page)).toBe(true)
   })
@@ -76,7 +77,7 @@ test.describe('1280px', () => {
     await page.goto('/')
     await expect(heading(page)).toHaveText('전체 노트')
     const nav = page.getByRole('navigation', { name: '과목' })
-    await expect(nav.getByRole('link')).toHaveText(['전체', '네트워크2개', 'AI1개', '빈 과목0개'])
+    await expect(nav.getByRole('link')).toHaveText(['전체', '네트워크2개', 'AI1개'])
     await expect(nav.getByRole('link', { name: '전체' })).toHaveAttribute('aria-current', 'true')
     await nav.getByRole('link', { name: /^AI/ }).click()
     await expect(page).toHaveURL(/\?subject_id=2$/)
@@ -132,7 +133,9 @@ test.describe('1280px', () => {
     for (const [id, message] of [['3', '이 과목에는 노트가 없어요.'], ['99', '과목을 확인할 수 없어요']]) {
       await page.goto(`/?subject_id=${id}`)
       await expect(list(page)).toContainText(message)
-      await showAll.click()
+      await expect(heading(page)).toHaveText('노트 목록') // 서버가 이름을 주지 않는 과목
+      await showAll.press('Enter')
+      await expect(heading(page)).toBeFocused()
       await expect(heading(page)).toHaveText('전체 노트')
       await expect(list(page).getByRole('link')).toHaveCount(2)
       await expect(showAll).toHaveCount(0)
@@ -149,7 +152,7 @@ test.describe('1280px', () => {
     await setup(page)
     await page.goto('/')
     await expect(list(page).getByRole('link')).toHaveCount(2)
-    await expect(sidebar(page).getByRole('link')).toHaveCount(4)
+    await expect(sidebar(page).getByRole('link')).toHaveCount(3)
     await expect(sidebar(page).getByText('즐겨찾기')).toHaveCount(0)
     for (const closed of [false, true]) {
       if (closed) await toggle(page).click()
@@ -161,6 +164,41 @@ test.describe('1280px', () => {
       await expect(dialog).toHaveCount(0)
       await expect(quiz(page)).toBeFocused()
     }
+  })
+
+  test('AC-4 운영자가 연 빈 과목은 이름이 큰 제목으로 보인다', async ({ page }) => {
+    await setup(page, 'operator')
+    await page.goto('/?subject_id=3')
+    await expect(heading(page)).toHaveText('빈 과목')
+    await expect(list(page)).toContainText('이 과목에는 노트가 없어요.')
+  })
+
+  test('접은 상태에서 긴 과목 이름이 오늘의 퀴즈와 겹치지 않고, 과목을 골라도 다른 주소 인자는 남는다', async ({ page }) => {
+    await setup(page)
+    const long = { id: 7, name: '아주 긴 과목 이름 '.repeat(10).trim(), note_count: 1 }
+    await page.route(/\/api\/notes(\?.*)?$/, (route) => route.fulfill({ json: { subjects: [long], notes: [{ ...notes[0], subjects: [long] }] } }))
+    await page.goto('/?keep=1')
+    await sidebar(page).getByRole('link', { name: /긴 과목/ }).click()
+    await expect(page).toHaveURL(/\?keep=1&subject_id=7$/)
+    await toggle(page).click()
+    const title = (await heading(page).boundingBox())!
+    const link = (await quiz(page).boundingBox())!
+    expect(title.height).toBeGreaterThan(50) // 두 줄 이상이어야 겹침을 볼 수 있다
+    expect(title.x + title.width).toBeLessThanOrEqual(link.x)
+    expect(await noOverflow(page)).toBe(true)
+  })
+
+  test('AC-1 창을 1199px로 줄였다가 1200px로 늘리면 배치만 바뀌고 고른 과목과 접은 상태는 남는다', async ({ page }) => {
+    await setup(page)
+    await page.goto('/?subject_id=2')
+    await toggle(page).click()
+    await page.setViewportSize({ width: 1199, height: 900 })
+    await expect(toggle(page)).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'AI', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await page.setViewportSize({ width: 1200, height: 900 })
+    await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(sidebar(page)).toBeHidden()
+    await expect(heading(page)).toHaveText('AI')
   })
 
   test('AC-5 운영자: 운영자 메뉴와 접기 버튼이 함께 있고 퀴즈는 링크다', async ({ page }) => {

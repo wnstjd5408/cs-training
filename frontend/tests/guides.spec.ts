@@ -265,6 +265,14 @@ test('사이드바를 접으면 오늘의 퀴즈가 가이드 제목 줄 오른�
   expect(link.height).toBeGreaterThanOrEqual(44)
   expect(Math.abs(link.y + link.height / 2 - after.y - after.height / 2)).toBeLessThanOrEqual(4)
   await testInfo.attach('접음', { body: await page.screenshot(), contentType: 'image/png' })
+  // 과목을 고른 채 가이드를 열었다 닫아도 과목·접은 상태·포커스가 돌아온다
+  await page.goto('/?subject_id=1')
+  await guideLink(page).click()
+  await expect(stepHeading(page, 0)).toBeVisible()
+  await page.getByRole('button', { name: '닫기' }).click()
+  await expect(page).toHaveURL(/\?subject_id=1$/)
+  await expect(guideLink(page)).toBeFocused()
+  await expect(page.getByRole('button', { name: '사이드바', exact: true })).toHaveAttribute('aria-expanded', 'false')
 })
 
 test.describe('5편부터 접고 더 보기로 펼치기 (MEG-318 결정 ④)', () => {

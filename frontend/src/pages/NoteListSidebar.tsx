@@ -25,14 +25,15 @@ export function NoteListSidebar({ id, closed, subjects, selected, subjectSearch,
       </Link>
     </li>
   )
+  // 묶음 이름은 h1보다 앞에 오므로 제목(h2)으로 두지 않고 영역 이름으로만 쓴다.
   return (
     <aside id={id} hidden={closed} className={styles.sidebar} aria-label="사이드바">
       <section className={styles.group} aria-labelledby={`${id}-my`}>
-        <h2 id={`${id}-my`} className={styles.heading}>내 학습</h2>
+        <p id={`${id}-my`} className={styles.heading}>내 학습</p>
         {quiz}
       </section>
       <nav aria-labelledby={`${id}-subjects`}>
-        <h2 id={`${id}-subjects`} className={styles.heading}>과목</h2>
+        <p id={`${id}-subjects`} className={styles.heading}>과목</p>
         <ul className={styles.list}>
           {row('', '전체', subjectSearch())}
           {subjects.map((item) => row(String(item.id), item.name, subjectSearch(item.id), item.note_count))}
