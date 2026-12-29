@@ -6,6 +6,8 @@
 
 원본은 supabase/migrations를, 대상은 db/migrations를 적용한 DB다. 원본 DB는 정렬 규칙·시간대·날짜·숫자 표시 설정과
 일부 표의 열 순서를 일부러 대상과 다르게 둔다. 시험마다 준비해 둔 DB를 복제해 쓴다.
+
+파일 가져오기(MEG-370 AC-1·2)는 이미지의 실제 AWS CLI로 같은 네트워크의 가짜 S3(fake_s3.py, python:3.12-slim)에서 받는다.
 """
 
 import hashlib
@@ -18,7 +20,7 @@ from pathlib import Path
 
 os.environ.setdefault("DB_JOB_TEST_PREFIX", "meg365")
 import test_db_job as base  # noqa: E402
-from test_db_job import DB, JOB, ROW, SERVER, docker, sql  # noqa: E402
+from test_db_job import DB, JOB, ROW, RUN, SERVER, docker, sql  # noqa: E402
 
 A, B, C = (f"{x * 8}-aaaa-4aaa-8aaa-{x * 12}" for x in "abc")
 OLD = {"A": A, "B": B, "C": C}
@@ -34,6 +36,9 @@ def mark(mapping, env="stg"):
     return f"{env} {hashlib.sha256(mapping.encode()).hexdigest()}\n"
 
 
+S3, S3_HOST, BUCKET = f"{RUN}-s3", "s3.meg370.test", "meg370-secret-bucket"
+S3_ENV = {"DUMP_BUCKET": BUCKET, "AWS_REGION": "ap-northeast-2", "AWS_ENDPOINT_URL": f"http://{S3_HOST}",
+          "AWS_ACCESS_KEY_ID": "test-only", "AWS_SECRET_ACCESS_KEY": "test-only"}
 FILES = {"/work/mapping.csv": MAPPING, "/work/mapping-env.txt": mark(MAPPING)}
 
 # Supabase가 새 객체에 자동으로 주는 권한까지 흉내 낸다(로컬 Supabase 이미지의 pg_default_acl).
@@ -568,6 +573,90 @@ class MoveTest(base.JobCase):
         for command in (("load", "d.dump"), ("load", "../d.dump", "mapping.csv"), ("load", "d.dump", "missing.csv"), ("move", "-1"), ("drop-import", "x")):
             with self.subTest(command):
                 self.fails(*command, files=files)
+
+    # --- 파일 가져오기 (MEG-370) ---
+
+    def start_s3(self):
+        self.addCleanup(docker, "rm", "-f", "-v", S3, check=False)
+        docker("run", "-d", "--name", S3, "--network", RUN, "--network-alias", S3_HOST, "--network-alias", f"{BUCKET}.{S3_HOST}",
+               "-v", f"{DB / 'tests' / 'fake_s3.py'}:/fake_s3.py:ro", "python:3.12-slim", "sh", "-c", "mkdir /objects && exec python /fake_s3.py")
+        for _ in range(60):
+            if docker("exec", S3, "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 80))", check=False).returncode == 0:
+                return
+            time.sleep(0.5)
+        self.fail("the fake S3 did not start")
+
+    def put(self, objects):
+        """버킷의 내용과 요청 기록을 통째로 바꾼다. 이름은 "<환경>/<파일>"이다."""
+        docker("exec", "-i", S3, "sh", "-c", "rm -rf /objects/*; tar -x -C /", input=base.archive(
+            {f"/objects/{BUCKET}/{name}": body for name, body in objects.items()}))
+
+    def requests(self):
+        """마지막으로 부른 뒤의 요청. 모두 이 버킷에 보낸 것이어야 한다."""
+        lines = docker("exec", S3, "sh", "-c", "cat /objects/requests 2>/dev/null; rm -f /objects/requests").stdout.decode().splitlines()
+        self.assertEqual({line.split()[1] for line in lines} - {BUCKET}, set())
+        return [" ".join(line.split()[::2]) for line in lines]
+
+    def fetch(self, *command, env=None):
+        code, output = self.job(*command, env={**S3_ENV, **(env or {})})
+        for secret in (BUCKET, S3_HOST, "arn:", "AccessDenied", "test-only"):
+            self.assertNotIn(secret, output)
+        return code, output
+
+    def test_files_come_from_the_bucket(self):
+        self.start_s3()
+        objects = {"stg/data.dump": self.dump, "stg/mapping.csv": MAPPING, "stg/mapping-env.txt": mark(MAPPING), "stg/source.txt": self.checksums}
+        self.put(objects)
+        with self.subTest("load, move, verify"):
+            for command, files in ((("load", "data.dump", "mapping.csv"), ["data.dump", "mapping.csv", "mapping-env.txt"]),
+                                   (("move",), []), (("verify",), []), (("verify", "source.txt"), ["source.txt"])):
+                code, output = self.fetch(*command)
+                self.assertEqual(code, 0, output)
+                # 필요한 파일만 한 번씩, 읽기로만 받는다.
+                self.assertEqual(self.requests(), [f"GET stg/{name}" for name in files])
+                # 올린 파일과 같은 것인지 사람이 비교할 값을 낸다.
+                bodies = [(name, objects[f"stg/{name}"]) for name in files]
+                self.assertEqual(re.findall(r"(?m)^받음: (\S+) \(sha256 ([0-9a-f]{12})\)$", output), [
+                    (name, hashlib.sha256(body if isinstance(body, bytes) else body.encode()).hexdigest()[:12]) for name, body in bodies])
+            self.assertIn("대조 일치", output)
+            self.assertEqual(len(rows("cs_stg")["notes"]), len(self.source_rows["notes"]))
+
+        # 여기부터는 모두 DB에 접속하기 전에 멈춰야 한다. 닿지 않는 주소를 주어도 접속 오류("원인:")가 나오지 않는다.
+        self.use("target")
+
+        def stops(message, *command, env=None):
+            code, output = self.fetch(*command, env={"DB_HOST": "missing.meg363.test", **(env or {})})
+            self.assertEqual(code, 1, output)
+            self.assertIn(message, output)
+            self.assertIn("DB에는 접속하지 않았다", output)
+            self.assertNotIn("원인:", output)
+
+        load = ("load", "data.dump", "mapping.csv")
+        for missing in ("data.dump", "mapping.csv", "mapping-env.txt"):
+            with self.subTest(f"{missing} is missing"):
+                self.put({name: body for name, body in objects.items() if name != f"stg/{missing}"})
+                stops(f"{missing} 을 버킷에서 받지 못했다", *load)
+        with self.subTest("source.txt is missing"):
+            self.put({})
+            stops("source.txt 을 버킷에서 받지 못했다", "verify", "source.txt")
+        with self.subTest("the download is cut"):
+            self.put({**objects, "stg/data.dump.cut": ""})
+            stops("data.dump 을 버킷에서 받지 못했다", *load)
+        with self.subTest("another environment"):
+            self.put(objects)
+            stops("data.dump 을 버킷에서 받지 못했다", *load, env={"DB_ENV": "prd"})
+            self.assertEqual(self.requests(), ["GET prd/data.dump"])
+        with self.subTest("no credentials"):
+            stops("data.dump 을 버킷에서 받지 못했다", *load, env={"AWS_ACCESS_KEY_ID": "", "AWS_SECRET_ACCESS_KEY": "", "AWS_EC2_METADATA_DISABLED": "true"})
+        with self.subTest("no route to the bucket"):
+            stops("data.dump 을 버킷에서 받지 못했다", *load, env={"AWS_ENDPOINT_URL": "http://missing.meg370.test"})
+        self.requests()
+        for command in (("load", "other.dump", "mapping.csv"), ("load", "data.dump", "other.csv"), ("verify", "../source.txt"), ("verify", "")):
+            with self.subTest(command):
+                stops("만 받는다", *command)
+                self.assertEqual(self.requests(), [])
+        self.assert_public_untouched()
+        self.assertEqual(sql("cs_stg", "select to_regnamespace('cs_import') is null;"), "t")
 
     # --- 사용자 ID가 들어가는 열 ---
 
