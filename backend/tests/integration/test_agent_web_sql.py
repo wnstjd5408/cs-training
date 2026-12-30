@@ -216,6 +216,9 @@ def test_days_and_months_follow_seoul_time(clean):
     fill(clean, MONTHLY, date=f"({month_start} + interval '1 month')::date")
     assert reserve(clean, a, running_turn(clean, a)) == "reserved"
     assert searches(clean, f"user_id = '{a}' and kst_date = {KST_TODAY}") == 1
+    # 한국 시각 09시부터 24시까지는 UTC와 날짜가 같아 위 확인만으로는 시간대가 틀려도 통과한다.
+    source = sql(clean, "select pg_get_functiondef('public.ai_web_reserve'::regproc);")
+    assert "clock_timestamp() at time zone 'Asia/Seoul'" in source
 
 
 def test_month_counts_every_day_of_the_month(clean):

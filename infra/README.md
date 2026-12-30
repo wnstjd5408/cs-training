@@ -1076,7 +1076,7 @@ function Show-LocalHash([string[]] $Names) {   # 지금 PC에 있는 파일의 s
    - `postgres` 역할로 쓰기(SQL Editor, 노트 가져오기 등)
    - Supabase 대시보드나 API에서 Auth 계정 지우기. `public`의 그 사용자 행도 함께 지워진다
    - 되돌리기 기간에 Supabase의 권한 바꾸기. `unfreeze.sql`이 `freeze.sql`을 실행할 때의 쓰기 권한으로 되돌린다
-2. **원본의 체크섬을 뽑는다(읽기 전용).** 표 26줄이 나와야 한다.
+2. **원본의 체크섬을 뽑는다(읽기 전용).** 표 26줄이 나와야 한다. 원격 Supabase에는 웹 검색 스키마(MEG-388)를 넣지 않으므로 이 이전에는 그 전 커밋으로 만든 `db-job` 이미지만 쓴다. 뒤에 만든 이미지는 구조가 달라 `load`가 멈춘다.
    ```powershell
    Invoke-Source 'psql "$SUPABASE_DB_URL" -X -qAt -f /db/job/checksums.sql -o /out/source.txt'
    (Get-Content "$dir\source.txt").Count
