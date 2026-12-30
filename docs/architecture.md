@@ -207,7 +207,7 @@ Aurora로 옮길 스키마는 `db/migrations/`에 따로 있고 아직 원격에
 ## 7. 배포 · 복구 원칙
 
 - **환경·자동화 가이드:** Production(`main`)과 Staging(`staging` 브랜치의 Preview), 환경변수 분리와 헬스체크 절차는 [배포 가이드](deployment-guide.md)를 따른다. 제품 테스트 CI·인프라 CD와 원격 필수 검사 연결 절차는 [GitHub Actions 가이드](github-actions.md)에서 구분한다. 문서에 적힌 목표 절차를 실제 설정 완료로 해석하지 않는다.
-- **배포 대상:** Vercel 한 프로젝트에 React 화면과 FastAPI(`/api` 함수)를 함께 둔다. 함수 지역은 도쿄(hnd1)다. 비밀값은 Vercel 환경변수에 둔다. (결정, D-033)
+- **배포 대상:** 운영과 stg는 2026-12-29부터 AWS ECS에서 돈다(MEG-368, MEG-369, [AWS 앱 배포](app-deploy.md)). 아래는 PR 미리보기에 남은 Vercel 구성이다. Vercel 한 프로젝트에 React 화면과 FastAPI(`/api` 함수)를 함께 둔다. 함수 지역은 도쿄(hnd1)다. 비밀값은 Vercel 환경변수에 둔다. (결정, D-033)
 - **배포 구성:** 루트 `vercel.json`의 Services(Beta)로 `frontend/`(Vite)와 `backend/`(FastAPI, `app.main:app`)를 함께 빌드한다. `/api` 요청은 경로를 보존해 백엔드로 보내고 나머지는 프론트로 보낸다. 프론트의 깊은 경로는 `index.html`로 연결한다. 프로젝트 생성·미리보기 검증은 MEG-111에서 추적한다.
 - **헬스체크:** 인증 없이 `GET /api/health`가 `200 {"status":"ok"}`와 `Cache-Control: private, no-store`를 반환한다. API 서버 응답 여부만 확인하며 DB·Auth·AI를 호출하거나 연결 상태를 보장하지 않는다. 이 경로는 해당 서비스의 비밀값 없이 동작한다. 기존 `/health`는 호환용이며 새 호출은 `/api/health`를 쓴다. 로컬 Vite 프록시도 경로를 바꾸지 않는다. (결정, MEG-112)
 - **연결 확인 화면:** `/dev/foundation`에서 실제 백엔드 응답을 확인한다(`VITE_API_MOCK` 미설정 또는 `false`). 가짜 응답 모드의 `ok`는 서버 연결 증거가 아니다. 미구현 제품 API의 오류는 헬스체크 결과와 별개다. 화면에서 `/api`를 부르는 방법(`apiFetch`, 오류 구분, 가짜·실제 응답 전환, 로그인 상태)은 [README의 "프런트에서 API 부르기"](../README.md)를 따른다.

@@ -19,7 +19,7 @@ ENV = {
     "VERCEL_PROJECT_ID": "prj_test", "VERCEL_TEAM_ID": "team_test",
     "GH_TOKEN": "fake-github", "VERCEL_TOKEN": "fake-vercel",
 }
-CONFIG = {"git": {"deploymentEnabled": {"staging": False}}}
+CONFIG = {"git": {"deploymentEnabled": {"main": False, "staging": False}}}
 
 
 def deployment(sha=SHA, status="READY"):
@@ -83,7 +83,8 @@ class StagingCDTests(unittest.TestCase):
         self.assertEqual(self.api.posts, [])
 
     def test_auto_deploy_must_be_disabled_without_overlapping_wildcard(self):
-        for mapping in (True, {}, {"staging": True}, {"staging": False, "*": True}):
+        for mapping in (True, {}, {"staging": True}, {"staging": False}, {"main": True, "staging": False},
+                        {"main": False, "staging": False, "*": True}):
             with self.subTest(mapping=mapping), self.assertRaises(cd.Stop):
                 cd.validate_context(ENV, {"git": {"deploymentEnabled": mapping}})
 
