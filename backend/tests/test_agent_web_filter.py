@@ -1,9 +1,12 @@
 """CS Agent 웹 검색의 순수 규칙 (MEG-389 AC-4·AC-5, 웹 근거 답변 API spec v0.3 2.3·4절). 네트워크와 DB가 없다."""
 
+import time
+
 import pytest
 
 from app.agent_web_filter import (
     ALLOWED_HOSTS,
+    MAX_URL_CHARS,
     MAX_WEB_EXCERPT_CHARS,
     MAX_WEB_TITLE_CHARS,
     clean_path,
@@ -53,6 +56,19 @@ def urls(raw):
         ("+1 (555) 123-4567 DNS", "DNS"),
         ("(555) 123-4567 DNS", "DNS"),
         ("1588-1234 DNS", "DNS"),
+        # 마침표 바로 뒤
+        ("Tel.010-1234-5678 DNS", "Tel. DNS"), ("연락처.010 1234 5678 DNS", "연락처. DNS"),
+        ("tel.+82-10-1234-5678 DNS", "tel. DNS"), ("TEL.02-123-4567 DNS", "TEL. DNS"),
+        # + 없는 국가 번호, 밑줄과 빗금
+        ("82-10-1234-5678 DNS", "DNS"), ("821012345678 DNS", "DNS"), ("8210-1234-5678 DNS", "DNS"),
+        ("+82 (0)10-1234-5678 DNS", "DNS"), ("010_1234_5678 DNS", "DNS"), ("010/1234/5678 DNS", "DNS"),
+        ("02-123-4567/010-1234-5678 DNS", "/ DNS"),
+        # 전각 숫자와 붙임표. 나머지 글은 전각이어도 그대로 보낸다.
+        ("０１０-1234-5678 ＤＮＳ란？", "ＤＮＳ란？"), ("010－1234－5678 ① ㎏ ﬁ", "① ㎏ ﬁ"),
+        ("＋８２　１０　１２３４　５６７８ DNS", "DNS"),
+        # 로마자가 아닌 이메일. 주소 끝이 한글이면 붙은 조사도 함께 지워진다.
+        ("홍길동@example.com DNS", "DNS"), ("hong@회사.com으로 DNS", "으로 DNS"), ("gil@한국.kr DNS", "DNS"),
+        ("gil@회사.한국으로 DNS", "DNS"), ("ｈｏｎｇ＠ｅｘａｍｐｌｅ．ｃｏｍ DNS", "DNS"), ("a@b.co로c@d.com DNS", "DNS"),
     ],
 )
 def test_only_email_and_phone_patterns_are_removed(question, sent):
@@ -64,6 +80,9 @@ def test_only_email_and_phone_patterns_are_removed(question, sent):
     [
         "192.168.0.1과 10.0.0.1의 차이", "포트 8080-9090 범위", "MTU 1500-1600 바이트", "RFC 9110과 RFC 9112",
         "2026-12-30 릴리스", "0.0.0.0/0과 127.0.0.1", "11110000 00001111 비트 연산", "3.141592653589793", "C++ a@b 연산자",
+        "192.168.010.1234", "1.010.1234.5678", "2026/12/30", "2026/12/30 10:20:30", "1500-1600", "2026-12-30/2027-01-02",
+        "RFC 8210 8211 8212", "RFC 8210, 8211", "버전 82.10.1과 8.0.10", "v1.02.123.4567", "02/2026/1230", "80/443/8080 포트",
+        "snake_case_010_value", "82-10은 72", "1821012345678",
         "2^31-1은 2147483647", "255.255.255.0 서브넷", "UUID 550e8400-e29b-41d4-a716-446655440000",
     ],
 )
@@ -74,6 +93,17 @@ def test_technical_numbers_stay(question):
 @pytest.mark.parametrize("question", ["a@example.com", " <a@example.com> ", "010-1234-5678?", "a@example.com, 010-1234-5678"])
 def test_a_question_of_only_personal_patterns_becomes_empty(question):
     assert search_query(question) == ""
+
+
+@pytest.mark.parametrize("unit", [
+    "a", "가", "0", "010", "010-", "82", "82-10-", "+", "+1 ", "1 ", " ", "(", "a.", "a@", "@a.", "a@a.", "a@a", "가@나.", "010_", "0/", "-", "_",
+])
+def test_removing_patterns_stays_fast_on_hostile_text(unit):
+    text = (unit * 2000)[:2000]
+    for question in (text, "a@" + text, text + "@", "a" + text + "!"):
+        started = time.perf_counter()
+        search_query(question)
+        assert time.perf_counter() - started < 0.5, unit
 
 
 # --- 주소 (AC-5) ---
@@ -129,6 +159,12 @@ def test_paths_are_decoded_and_dot_segments_resolved(path, clean):
         "https://www.postgresql.org/%6cist/x", "https://www.postgresql.org/%256cist/x", "https://www.postgresql.org/docs/%2e%2e/list/x",
         "https://www.postgresql.org//list/x", "https://learn.microsoft.com/answers/questions/1", "https://learn.microsoft.com/en-us/answers/questions/1",
         "https://learn.microsoft.com/ko-kr/Answers/a", "https://learn.microsoft.com/zh-hans-cn/answers/a",
+        # 점 구간을 정리하기 전이나 인코딩을 한 번만 풀었을 때 게시판인 주소
+        "https://www.postgresql.org/message-id/x/%252e%252e/%252e%252e/docs",
+        "https://www.postgresql.org/message-id/x/%2e%2e/%2e%2e/docs", "https://www.postgresql.org/list/x/../../docs",
+        "https://www.postgresql.org/%256cist/x/%25252e%25252e/%25252e%25252e/docs",
+        "https://www.postgresql.org/a/%2e%2e/message-id/x/%252e%252e/%252e%252e/docs",
+        "https://learn.microsoft.com/en-us/answers/x/%252e%252e/%252e%252e/azure",
         "https://learn.microsoft.com/en-us/%61nswers/a", "https://learn.microsoft.com/en-us/docs/../answers/a",
     ],
 )
@@ -146,6 +182,19 @@ def test_forum_paths_are_excluded(url):
 )
 def test_similar_paths_are_kept(url):
     assert urls([result(url=url)]) == [url]
+
+
+def test_a_long_address_is_dropped_before_it_is_decoded(monkeypatch):
+    base = "https://docs.python.org/"
+    longest = base + "a" * (MAX_URL_CHARS - len(base))
+    assert MAX_URL_CHARS == 2048 and urls([result(url=longest)]) == [longest]
+
+    def fail(*args, **kwargs):
+        raise AssertionError("긴 주소를 해석했다")
+
+    monkeypatch.setattr("app.agent_web_filter.unquote", fail)
+    monkeypatch.setattr("app.agent_web_filter.urlsplit", fail)
+    assert urls([result(url=longest + "a"), result(url=base + "%25" * 100_000)]) == []
 
 
 # --- 빠진 값, 중복, 순서, 길이 ---
@@ -191,6 +240,11 @@ FOREIGN = {
     "de": [
         "Ein Load Balancer verteilt den eingehenden Datenverkehr auf mehrere Ziele. Die Regeln werden in der angegebenen Reihenfolge "
         "ausgewertet, und der Dienst prüft, ob die Ziele fehlerfrei sind.",
+        # 영어 오류 문구를 인용한 글
+        "Fehlermeldung: The connection to the server was refused. You can check if the server is running with this command. "
+        "Prüfen Sie anschließend Ihre Konfiguration.",
+        "Fehlermeldung: The connection to the server was refused. You can check if the server is running with this command. "
+        "Pru\u0308fen Sie anschließend Ihre Konfiguration.",
         "In diesem Artikel wird beschrieben, wie man in Windows Server die Failover Cluster Manager Konsole und das Cluster Update Tool startet.",
     ],
     "es": [
@@ -212,6 +266,8 @@ FOREIGN = {
     "sv": ["En lastbalanserare fördelar trafiken mellan flera mål och kontrollerar att de är friska innan den skickar vidare en begäran."],
     "da": ["En server er en maskine der er klar til at svare for en klient, og det er en god ide at have mere end en."],
     "id": ["Penyeimbang beban mendistribusikan lalu lintas masuk ke beberapa target dan memeriksa apakah target tersebut sehat."],
+    "tr": ["Kubernetes Dokümantasyonu: Pod oluşturma. The connection to the server was refused, did you specify the right host or "
+           "port? hatası görünürse yapılandırmayı kontrol edin."],
     "ja": ["ロードバランサーは受信トラフィックを複数のターゲットに分散します。HTTP と HTTPS を使用できます。",
            "TCP HTTP HTTPS DNS TLS UDP IP the of is and to を使用します"],
     "zh": ["负载均衡器将传入流量分配到多个目标。 Application Load Balancer the of is to and"],
@@ -231,6 +287,7 @@ def test_no_other_language_is_judged_english_or_korean(text):
         "The Transmission Control Protocol is a connection-oriented protocol. It provides reliable delivery of a stream of bytes.",
         "A Pod is the smallest deployable unit that you can create and manage in Kubernetes. Pods are designed to be ephemeral.",
         "Use SELECT to retrieve rows. If the WHERE clause is specified, all rows that do not satisfy the condition are eliminated from the output.",
+        "The café example is used to show that these bytes are decoded with the UTF-8 encoding when the page is loaded.",
         "This document obsoletes RFC 7230 and defines the HTTP/1.1 message syntax. The key words MUST and SHOULD are to be interpreted as "
         "described in BCP 14 when they appear in all capitals.",
     ],

@@ -10,7 +10,8 @@
 """
 
 import re
-from collections.abc import Iterable, Mapping
+import unicodedata
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
@@ -20,6 +21,8 @@ MAX_QUERY_CHARS = 200
 MAX_WEB_RESULTS = 3
 MAX_WEB_EXCERPT_CHARS = 1500
 MAX_WEB_TITLE_CHARS = 300
+# 이보다 긴 주소는 해석하지 않고 뺀다.
+MAX_URL_CHARS = 2048
 
 # 정확히 같은 호스트만 받는다(spec 결정 Q1). 값을 바꾸려면 PR 검토를 거친다.
 ALLOWED_HOSTS = frozenset(
@@ -60,14 +63,26 @@ _EXCLUDED_PATHS = {
 
 # --- 보내는 글 (spec 2.3절) ---
 
-_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]+[@＠][A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+")
-_SEP = r"[\s.\-‐-―]{0,3}"
+# 형식을 찾을 때만 전각 글자를 반각으로 본다. 한 글자가 한 글자로 바뀌어 자리가 어긋나지 않는다. 보내는 글은 원문이다.
+_HALF_WIDTH = {code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)}
+# 로마자가 아닌 이름과 도메인도 이메일로 본다. 앞에 붙여 쓴 글은 이름과 구분할 수 없어 함께 지운다. 뒤에 붙은 조사는 마지막
+# 칸이 로마자면 남고, 한글이면 함께 지운다. 이름의 길이를 묶고 되돌아가지 않게(possessive) 해서 긴 글에서도 느려지지 않는다.
+_EMAIL = re.compile(r"[\w.%+\-]{1,200}+@(?:[\w\-]++[.。｡])+(?:[A-Za-z0-9\-]+|[^\W_]+)")
+_DASH = r"\-‐-―−"
+_SEP = rf"[\s.{_DASH}]{{0,3}}"
+# 밑줄과 빗금은 휴대전화 번호에서만 구분 기호로 본다. 02/2026/1230 같은 날짜와 경로를 지우지 않기 위해서다.
+_MOBILE_SEP = rf"[\s.{_DASH}_/]{{0,3}}"
 _PHONE = re.compile(
-    r"(?<![\d.])(?:"
+    # 숫자 뒤의 점은 버전이나 IP 주소의 일부다. "Tel."처럼 글자 뒤의 점은 막지 않는다.
+    r"(?<!\d)(?<!\d\.)(?:"
     # 국제 번호: +82 10-1234-5678, +1 (555) 123-4567
     rf"\+\d{{1,3}}{_SEP}(?:\(\d{{1,4}}\)|\d{{1,4}}){_SEP}\d{{3,4}}{_SEP}\d{{3,4}}"
+    # 한국 휴대전화의 국가 번호 표기: 82-10-1234-5678, +82 (0)10-1234-5678, 821012345678. 띄어 쓴 RFC 8210 8211 8212는 아니다.
+    rf"|\+?82[\s.{_DASH}]{{1,3}}(?:\(0\))?1[016-9]{_SEP}\d{{3,4}}{_SEP}\d{{4}}"
+    rf"|821[016-9](?:\d{{7,8}}|[{_DASH}]\d{{3,4}}[{_DASH}]\d{{4}})"
     # 국내 번호: 휴대전화, 지역 번호, 인터넷 전화(070), 안심 번호(050x), 수신자 부담(080)
-    rf"|\(?0(?:1[016-9]|2|[3-6][1-5]|70|80|50\d?)\)?{_SEP}\d{{3,4}}{_SEP}\d{{4}}"
+    rf"|\(?01[016-9]\)?{_MOBILE_SEP}\d{{3,4}}{_MOBILE_SEP}\d{{4}}"
+    rf"|\(?0(?:2|[3-6][1-5]|70|80|50\d?)\)?{_SEP}\d{{3,4}}{_SEP}\d{{4}}"
     # 구분 기호가 있는 3-3-4 자리(북미 형식)
     r"|(?:\(\d{3}\)\s?|\d{3}[-.])\d{3}[-.]\d{4}"
     # 대표 번호. 1500-1600처럼 범위로 읽히는 수는 넣지 않는다.
@@ -76,9 +91,18 @@ _PHONE = re.compile(
 )
 
 
+def _without(pattern: re.Pattern[str], text: str) -> str:
+    """전각을 반각으로 본 글에서 찾은 자리를 원문에서 뺀다."""
+    kept, end = [], 0
+    for match in pattern.finditer(text.translate(_HALF_WIDTH)):
+        kept.append(text[end : match.start()])
+        end = match.end()
+    return "".join([*kept, text[end:]])
+
+
 def search_query(question: str) -> str:
     """검색 서비스로 보내는 글. 이메일과 전화번호 형식을 지우고 앞뒤 공백만 뗀다. 글자·숫자가 남지 않으면 빈 글이다."""
-    text = _PHONE.sub("", _EMAIL.sub("", question)).strip()
+    text = _without(_PHONE, _without(_EMAIL, question)).strip()
     return text if any(char.isalnum() for char in text) else ""
 
 
@@ -106,6 +130,8 @@ def _clean(value: Any) -> str:
 
 def site_of(url: str) -> str | None:
     """허용한 주소면 호스트(소문자)를, 아니면 None을 돌려준다(spec 4절 2번)."""
+    if len(url) > MAX_URL_CHARS:
+        return None
     # 브라우저는 \를 /로 읽고 공백·제어 문자를 지운다. 파서와 다르게 읽힐 수 있는 주소는 통째로 뺀다.
     if _clean(url) != url or "\\" in url or any(char.isspace() for char in url):
         return None
@@ -119,24 +145,44 @@ def site_of(url: str) -> str | None:
     return parts.hostname if parts.hostname in ALLOWED_HOSTS else None
 
 
-def clean_path(path: str) -> str:
-    """퍼센트 인코딩을 풀고 .과 ..을 정리한 경로. 대소문자는 그대로 둔다."""
-    # 두 번 감싼 인코딩(%252e)도 제외 경로를 피하지 못하게 바뀌지 않을 때까지 푼다. 풀 때마다 짧아지므로 끝난다.
+def _decodings(path: str) -> Iterator[str]:
+    """원문부터 퍼센트 인코딩을 한 번씩 푼 경로들. 두 번 감싼 인코딩(%252e)까지 다 푼다. 풀 때마다 짧아지므로 끝난다."""
+    yield path
     while (decoded := unquote(path)) != path:
         path = decoded
+        yield path
+
+
+def _segments(path: str) -> list[str]:
+    return [segment for segment in path.replace("\\", "/").split("/") if segment not in ("", ".")]
+
+
+def _resolved(path: str) -> str:
     segments: list[str] = []
-    for segment in path.replace("\\", "/").split("/"):
-        if segment == "..":
-            if segments:
-                segments.pop()
-        elif segment not in ("", "."):
+    for segment in _segments(path):
+        if segment != "..":
             segments.append(segment)
+        elif segments:
+            segments.pop()
     return "/" + "/".join(segments)
 
 
+def clean_path(path: str) -> str:
+    """퍼센트 인코딩을 다 풀고 .과 ..을 정리한 경로. 대소문자는 그대로 둔다."""
+    *_, decoded = _decodings(path)
+    return _resolved(decoded)
+
+
 def _excluded(site: str, path: str) -> bool:
+    """제외 경로인가. 서버가 인코딩을 몇 번 풀고 ..을 언제 정리할지 모르므로 단계마다 정리하기 전과 뒤를 모두 본다."""
     rule = _EXCLUDED_PATHS.get(site)
-    return rule is not None and rule.match(path.lower() + "/") is not None
+    if rule is None:
+        return False
+    return any(
+        rule.match(form.lower() + "/")
+        for decoded in _decodings(path)
+        for form in ("/" + "/".join(_segments(decoded)), _resolved(decoded))
+    )
 
 
 def _same_page_key(site: str, url: str) -> tuple[str, str, str]:
@@ -215,10 +261,18 @@ _WORD = re.compile(r"[^\W\d_]+")
 _MIN_WORDS = 8
 _MIN_ENGLISH_SHARE = 0.12
 _MIN_ENGLISH_DISTINCT = 3
+# 영어 글에는 악센트 있는 낱말이 드물다. 이만큼 있으면 영어 오류 문구를 인용한 다른 언어의 글일 수 있다.
+_MIN_ACCENTED_WORDS = 2
+
+
+def _accented(char: str) -> bool:
+    """로마자 가운데 ASCII가 아닌 글자인가(ü, ş, ạ)."""
+    return char.isalpha() and ("À" <= char <= "ɏ" or "\u1e00" <= char <= "\u1eff")
 
 
 def text_language(text: str) -> str | None:
     """발췌의 언어. 한국어나 영어로 확인되지 않으면 None(판정 불명)이다."""
+    text = unicodedata.normalize("NFC", text)
     letters = [char for char in text if char.isalpha()]
     if not letters:
         return None
@@ -226,10 +280,12 @@ def text_language(text: str) -> str | None:
     # 한국어 기술 문서에는 영어 용어와 코드가 섞인다. 다른 언어의 글에는 한글이 이만큼 나오지 않는다.
     if hangul / len(letters) >= 0.3:
         return KOREAN
-    latin = sum(char.isascii() or "À" <= char <= "ɏ" for char in letters)
+    latin = sum(char.isascii() or _accented(char) for char in letters)
     if latin / len(letters) < 0.95:
         return None
     words = [word.lower() for word in _WORD.findall(text)]
+    if sum(any(map(_accented, word)) for word in words) >= _MIN_ACCENTED_WORDS:
+        return None
     english = [word for word in words if word in _ENGLISH_WORDS]
     other = sum(word in _OTHER_WORDS for word in words)
     if (
@@ -259,7 +315,7 @@ def filter_results(raw: Iterable[Any]) -> list[WebResult]:
         if not title or not text or not isinstance(url, str) or not url:
             continue
         site = site_of(url)
-        if site is None or _excluded(site, clean_path(urlsplit(url).path)):
+        if site is None or _excluded(site, urlsplit(url).path):
             continue
         key = _same_page_key(site, url)
         if key in seen:
