@@ -404,14 +404,14 @@ run "stg_only_by_default" {
       for s in jsondecode(aws_iam_role_policy.task["stg"].policy).Statement : s.Effect == "Allow" && s.Resource != "*" && (
         s.Sid == "NragDataApiQuery" ? s.Action == "rds-data:ExecuteStatement" && s.Resource == data.aws_rds_cluster.nrag.arn :
         s.Sid == "NragQuerySecret" ? s.Action == "secretsmanager:GetSecretValue" && s.Resource == data.aws_secretsmanager_secret.nrag_reader["stg"].arn :
-        s.Sid == "InferenceProfile" ? s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:ap-northeast-1:000000000000:inference-profile/global.openai.gpt-6-luna" && s.Condition == { StringEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } :
-        s.Sid == "RegionalModel" ? s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:ap-northeast-1::foundation-model/openai.gpt-6-luna" && s.Condition == { StringEquals = {
-          "aws:RequestedRegion"         = "ap-northeast-1"
-          "bedrock:InferenceProfileArn" = "arn:aws:bedrock:ap-northeast-1:000000000000:inference-profile/global.openai.gpt-6-luna"
+        s.Sid == "InferenceProfile" ? s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:ap-northeast-2:000000000000:inference-profile/global.openai.gpt-6-luna" && s.Condition == { StringEquals = { "aws:RequestedRegion" = "ap-northeast-2" } } :
+        s.Sid == "RegionalModel" ? s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:ap-northeast-2::foundation-model/openai.gpt-6-luna" && s.Condition == { StringEquals = {
+          "aws:RequestedRegion"         = "ap-northeast-2"
+          "bedrock:InferenceProfileArn" = "arn:aws:bedrock:ap-northeast-2:000000000000:inference-profile/global.openai.gpt-6-luna"
         } } :
         s.Sid == "GlobalModel" ? s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:::foundation-model/openai.gpt-6-luna" && s.Condition == { StringEquals = {
           "aws:RequestedRegion"         = "unspecified"
-          "bedrock:InferenceProfileArn" = "arn:aws:bedrock:ap-northeast-1:000000000000:inference-profile/global.openai.gpt-6-luna"
+          "bedrock:InferenceProfileArn" = "arn:aws:bedrock:ap-northeast-2:000000000000:inference-profile/global.openai.gpt-6-luna"
         } } :
         s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:ap-northeast-2::foundation-model/amazon.titan-embed-text-v2:0" && s.Condition == { StringEquals = { "aws:RequestedRegion" = "ap-northeast-2" } }
       )
