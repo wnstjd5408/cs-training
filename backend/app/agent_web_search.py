@@ -87,9 +87,22 @@ def web_search_enabled() -> bool:
     return os.environ.get(WEB_SEARCH_ENV, "").strip().lower() in _ON_VALUES
 
 
+def _can_call_aws() -> bool:
+    """이 배포가 검색을 부를 수 있는가. 권한은 앱의 태스크 역할에만 있다. AI를 부르면 안 되는 배포(PR 미리보기)도 부르지 않는다."""
+    if not ai_allowed_in_environment():
+        return False
+    try:
+        return BedrockSettings.from_env().auth_mode == AUTH_TASK_ROLE
+    except AiConfigError:
+        return False
+
+
 def web_search_available() -> bool:
-    """이 배포에서 웹 검색을 쓸 수 있는가. 위키 플래그가 켜져 있으면 쓰지 않는다(spec 2.2절 1번)."""
-    return web_search_enabled() and not wiki_enabled()
+    """이 배포에서 웹 검색을 쓸 수 있는가. 위키 플래그가 켜져 있으면 쓰지 않는다(spec 2.2절 1번).
+
+    부를 수 없는 배포도 unavailable이다. 예약한 뒤에 실패하면 쓰지도 못한 횟수가 줄기 때문이다.
+    """
+    return web_search_enabled() and not wiki_enabled() and _can_call_aws()
 
 
 # --- 검색할지 정하기 (spec 2.2절 1~4번) ---
@@ -166,13 +179,8 @@ def search_request(query: str) -> dict[str, Any]:
 
 def agentcore_web_search(query: str, deadline: float) -> Sequence[Any]:
     """AgentCore InvokeWebSearch를 한 번 부른다. 앱의 태스크 역할에만 권한이 있어 다른 인증 방식은 쓰지 않는다."""
-    if not ai_allowed_in_environment():
+    if not _can_call_aws():
         raise WebSearchFailed(REASON_CONFIG_MISSING)
-    try:
-        if BedrockSettings.from_env().auth_mode != AUTH_TASK_ROLE:
-            raise WebSearchFailed(REASON_CONFIG_MISSING)
-    except AiConfigError:
-        raise WebSearchFailed(REASON_CONFIG_MISSING) from None
     try:
         credentials = task_role_credentials()
         remaining = deadline - time.monotonic()

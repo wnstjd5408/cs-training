@@ -117,6 +117,26 @@ def test_a_response_of_another_shape_is_a_failure(task_role, monkeypatch, respon
 # --- 검색할지 정하기 (AC-2, spec 2.2절 1~4번) ---
 
 
+@pytest.fixture
+def deployed(monkeypatch):
+    for name in ("VERCEL", "VERCEL_ENV"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AI_AUTH_MODE", "task_role")
+    monkeypatch.setenv(web.WEB_SEARCH_ENV, "1")
+
+
+@pytest.mark.parametrize("env", [
+    {"AI_AUTH_MODE": "api_key", "AWS_BEARER_TOKEN_BEDROCK": "x"}, {"AI_AUTH_MODE": "oidc", "AWS_ROLE_ARN": "arn:x"},
+    {"AI_AUTH_MODE": ""}, {"AI_AUTH_MODE": "unknown"}, {"VERCEL": "1"}, {"VERCEL": "1", "VERCEL_ENV": "preview"},
+])
+def test_a_deployment_that_cannot_call_the_search_is_unavailable(deployed, monkeypatch, env):
+    assert web.web_search_available() is True
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert web.web_search_available() is False
+    assert web.plan_search(origin="none", kind="free", question="DNS란?").skip == "unavailable"
+
+
 @pytest.mark.parametrize("value, on", [("1", True), (" TRUE ", True), ("yes", True), ("on", True), ("", False),
                                         ("0", False), ("enabled", False), ("켜기", False)])
 def test_only_the_known_values_turn_the_flag_on(monkeypatch, value, on):
@@ -124,12 +144,13 @@ def test_only_the_known_values_turn_the_flag_on(monkeypatch, value, on):
     assert web.web_search_enabled() is on
 
 
-def test_skip_reasons_are_checked_in_the_order_of_the_spec(monkeypatch):
+def test_skip_reasons_are_checked_in_the_order_of_the_spec(deployed, monkeypatch):
     long, mail = "가" * 201, "a@example.com"
 
     def plan(origin="none", kind="free", question="DNS란?"):
         return web.plan_search(origin=origin, kind=kind, question=question)
 
+    monkeypatch.delenv(web.WEB_SEARCH_ENV)
     assert plan().skip == "unavailable"
     monkeypatch.setenv(web.WEB_SEARCH_ENV, "1")
     assert plan() == web.SearchPlan(query="DNS란?")
