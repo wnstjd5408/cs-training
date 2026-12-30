@@ -15,6 +15,8 @@ POST /api/ai/conversations/{conversation_id}/turns — 질문을 받아 근거�
 4. 응답 수명 안의 스레드에서 run_turn을 돌린다(Q2 확정: 응답 뒤의 작업은 멈추므로 202 후 백그라운드 실행은 쓰지 않는다).
    질문 이해 → 검색 → (근거 없으면 no_evidence로 끝, 모델 호출 없음) → 취소 확인 → run_ai_call(예약·Bedrock·정산) →
    출력 검증(인용 없는 설명은 정산 뒤 no_evidence로 바꿈, Q19) → 출처 확인 → agent_finish_turn(조건부 저장).
+   웹 검색을 켠 질문이면(web_search, MEG-389) 검색 단계에서 노트와 웹을 함께 찾는다(agent_web_search). 웹 검색의 문제는 턴의
+   web 상태로만 알리고 노트로 답한다.
    단계마다 턴 행의 step·lease_expires_at을 status = running 조건으로 갱신하고, 0행이면(중단·만료) 실행을 멈춘다.
 5. 응답은 SSE(text/event-stream)다. Accept가 application/json이면 끝날 때까지 기다려 E30과 같은 JSON을 준다.
    송신이 실패해도(연결 끊김) 남은 이벤트를 버리고 스레드가 끝날 때까지 요청을 끝내지 않는다. 결과는 E30으로 읽는다.
@@ -27,7 +29,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -39,7 +41,7 @@ import anyio.to_thread
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
@@ -67,17 +69,29 @@ from app.agent_output import (
     NO_EVIDENCE_RESULT,
     PRESET_TEXTS,
     PROMPT_VERSION,
+    WEB_PROMPT_VERSION,
     OutputInvalid,
     PromptInput,
     build_prompt,
     correction_allowed,
+    has_web,
     max_prompt_tokens,
     parse_output,
     source_rows,
     usable_paragraphs,
 )
 from app.agent_quiz_material import make_quiz_material
-from app.agent_retrieval import RetrievalContext, Retriever, get_retriever
+from app.agent_retrieval import Paragraph, RetrievalContext, Retriever, get_retriever
+from app.agent_web_search import (
+    SearchPlan,
+    TurnNotRunning,
+    WebEvidence,
+    WebSearch,
+    collect_search,
+    get_web_search,
+    plan_search,
+    start_search,
+)
 from app.ai_explain import OIDC_HEADER, AiRuntime, _field_error, get_ai_runtime, read_idempotency_key
 from app.ai_ledger import (
     CALL_SPECS,
@@ -153,6 +167,8 @@ class TurnRequest(BaseModel):
     exclude_selection_ids: Annotated[list[StrictStr], Field(max_length=MAX_EXCLUDE_SELECTIONS)] = []
     reply: ReplyBody | None = None
     retry_of_turn_id: StrictStr | None = None
+    # 이번 질문에 웹 검색을 함께 쓸지(MEG-389). 저장해 두지 않으므로 화면이 질문마다 보낸다.
+    web_search: StrictBool = False
 
 
 # --- 사전 검사 결과 ---
@@ -178,6 +194,8 @@ class Checked:
     selection_spans: list[tuple[int, int, int, int]] = field(default_factory=list)
     # 이전 대화: 가리지 않은 끝난 턴의 (질문, 답 요약), 오래된 순
     recent: list[tuple[str, str]] = field(default_factory=list)
+    # 되묻기에 답한 턴이면 대상 턴에 저장된 (질문 종류, 질문). 웹 검색어는 이 질문으로 만든다(MEG-389).
+    original: tuple[str, str] | None = None
 
 
 @dataclass
@@ -200,6 +218,8 @@ class TurnJob:
     started_at: float = field(default_factory=time.monotonic)
     # agent 호출이 공급자 오류(AiCallError)로 실패했는가. 그러면 퀴즈 자료가 같은 공급자를 바로 다시 부르지 않는다(MEG-243).
     provider_failed: bool = False
+    # 웹 검색 계획(MEG-389). 웹 검색을 켜지 않은 질문이면 None이고, 웹에 관한 일을 하나도 하지 않는다.
+    web_plan: SearchPlan | None = None
 
 
 @dataclass
@@ -389,6 +409,8 @@ def _check_reply(body: TurnRequest, checked: Checked, turns: list[dict[str, Any]
     else:
         if result.get("state") != "clarify":
             raise _field_error("reply.turn_id", "invalid_value")
+        # 답할 때 보낸 질문이 원래 질문과 같은지는 확인하지 않는다. 그래서 웹 검색어는 저장된 질문으로 만든다.
+        checked.original = (target["question"]["kind"], target["question"]["text"])
         if reply.clarify_option_id is not None:
             options = {option["option_id"]: option["label"] for option in result["clarify"]["options"]}
             if reply.clarify_option_id not in options:
@@ -490,6 +512,7 @@ def run_turn(
     supabase: SupabaseClient,
     runtime: AiRuntime,
     retriever: Retriever,
+    web_search: WebSearch,
     emit: Callable[[bytes], None],
 ) -> Final:
     """턴 하나를 끝까지 실행하고 마지막 이벤트를 보낸 뒤, 노트 용어 질문이면 퀴즈 자료를 만든다. 스레드에서 돈다.
@@ -500,7 +523,7 @@ def run_turn(
     """
     error_code: str | None = None
     try:
-        _execute(job, supabase, runtime, retriever, emit)
+        _execute(job, supabase, runtime, retriever, web_search, emit)
     except _Stopped:
         logger.info("stage=run turn_id=%s stopped", job.turn_id)
     except _Failed as failed:
@@ -548,13 +571,64 @@ def _finish(job: TurnJob, supabase: SupabaseClient, status: str, **values: Any) 
         "p_prompt_version": values.get("prompt_version"),
         "p_retrieval_version": values.get("retrieval_version"),
     }
+    if values.get("web") is not None:
+        payload["p_web_status"], payload["p_web_reason"] = values["web"]
     changed = supabase.finish_agent_turn(payload)
     logger.info("stage=finish turn_id=%s status=%s saved=%s", job.turn_id, status, changed)
     return changed
 
 
+def _find_evidence(
+    job: TurnJob,
+    supabase: SupabaseClient,
+    retriever: Retriever,
+    web_search: WebSearch,
+    context: RetrievalContext,
+    emit: Callable[[bytes], None],
+) -> tuple[list[Paragraph], WebEvidence | None]:
+    """노트(위키) 문단과, 켰으면 웹 발췌를 함께 찾는다. 웹 검색이 도는 동안 노트는 이 스레드에서 찾는다."""
+
+    def notes() -> list[Paragraph]:
+        return usable_paragraphs(retriever.retrieve(job.user, job.checked.text, context))
+
+    if job.web_plan is None:
+        return notes(), None
+
+    def emit_web(data: dict[str, Any]) -> None:
+        emit(sse("web", data))
+
+    try:
+        web = start_search(
+            job.web_plan,
+            user_id=job.user.user_id,
+            turn_id=job.turn_id,
+            supabase=supabase,
+            search=web_search,
+            emit=emit_web,
+        )
+    except TurnNotRunning:
+        raise _Stopped() from None
+    if isinstance(web, WebEvidence):
+        emit_web(web.event())
+        return notes(), web
+    try:
+        paragraphs = notes()
+    except BaseException:
+        # 노트 검색이 실패하면 턴은 지금처럼 실패한다. 검색 기록만 끝내 둔다.
+        collect_search(web, supabase, wait=False)
+        raise
+    evidence = collect_search(web, supabase)
+    emit_web(evidence.event())
+    return paragraphs, evidence
+
+
 def _execute(
-    job: TurnJob, supabase: SupabaseClient, runtime: AiRuntime, retriever: Retriever, emit: Callable[[bytes], None]
+    job: TurnJob,
+    supabase: SupabaseClient,
+    runtime: AiRuntime,
+    retriever: Retriever,
+    web_search: WebSearch,
+    emit: Callable[[bytes], None],
 ) -> None:
     checked = job.checked
     conversation = job.access.conversation
@@ -577,7 +651,7 @@ def _execute(
 
     _touch(job, supabase, "retrieve")
     emit(sse("step", {"step": "retrieve", "state": "current"}))
-    paragraphs = usable_paragraphs(retriever.retrieve(job.user, checked.text, context))
+    paragraphs, web = _find_evidence(job, supabase, retriever, web_search, context, emit)
     if conversation["origin"] == "wiki":
         # 위키에서 연 대화는 위키 문단만 근거로 쓴다(MEG-163 W2, 설계 독립 리뷰 R1). 검색 구현과 관계없이 여기서 거른다.
         paragraphs = [paragraph for paragraph in paragraphs if paragraph.source_kind == "wiki"]
@@ -589,6 +663,14 @@ def _execute(
     if source_kind is not None:
         done["source_kind"] = source_kind
     emit(sse("step", done))
+    note_count = len(paragraphs)
+    if web is not None:
+        # 노트 문단 뒤에 웹 발췌를 붙인다. 번호가 이어지고, 웹 때문에 노트 문단이 줄지 않는다(spec v0.3 결정 Q2).
+        paragraphs = [*paragraphs, *web.paragraphs]
+
+    def web_status(refs: Sequence[int] = ()) -> tuple[str, str | None] | None:
+        return None if web is None else web.turn_status(any(ref > note_count for ref in refs))
+
     # 근거가 노트뿐이면 correction을 받지 않는다(노트로 노트를 교정하지 않음, spec 0절 T4 전 임시 예외).
     allow_correction = correction_allowed(paragraphs)
 
@@ -601,6 +683,7 @@ def _execute(
             result=dict(NO_EVIDENCE_RESULT),
             paragraph_count=0,
             retrieval_version=retriever.version,
+            web=web_status(),
         ):
             raise _Stopped()
         return
@@ -609,6 +692,7 @@ def _execute(
     _touch(job, supabase, "compose")
     emit(sse("step", {"step": "compose", "state": "current"}))
     topic = job.topic_label
+    prompt_version = WEB_PROMPT_VERSION if has_web(paragraphs) else PROMPT_VERSION
     prompt = build_prompt(
         PromptInput(
             question=checked.text,
@@ -668,10 +752,11 @@ def _execute(
             "completed",
             result=dict(NO_EVIDENCE_RESULT),
             ledger_id=outcome.ledger_id,
-            paragraph_count=len(paragraphs),
+            paragraph_count=note_count,
             model_id=job.settings.model_id,
-            prompt_version=PROMPT_VERSION,
+            prompt_version=prompt_version,
             retrieval_version=retriever.version,
+            web=web_status(),
         ):
             raise _Stopped()
         emit(sse("step", {"step": "compose", "state": "done"}))
@@ -686,10 +771,11 @@ def _execute(
         result=parsed.result,
         sources=sources or None,
         ledger_id=outcome.ledger_id,
-        paragraph_count=len(paragraphs),
+        paragraph_count=note_count,
         model_id=job.settings.model_id,
-        prompt_version=PROMPT_VERSION,
+        prompt_version=prompt_version,
         retrieval_version=retriever.version,
+        web=web_status(parsed.refs),
     ):
         # 실행 중 E31로 중단됐거나 만료됐다. 결과는 버리고 정산은 그대로 둔다(spec 3.1).
         raise _Stopped()
@@ -987,6 +1073,10 @@ def prepare_turn(
     rows = read_turns(supabase, user, target)
     turns = visible_turns(supabase, access, rows)
     checked = check_request(body, access, turns, supabase, user, rows)
+    web_plan = None
+    if body.web_search:
+        kind, question = checked.original or (checked.kind, checked.text)
+        web_plan = plan_search(origin=access.conversation["origin"], kind=kind, question=question)
 
     claim = supabase.claim_agent_turn(
         {
@@ -1027,10 +1117,12 @@ def prepare_turn(
     turn_id = claim["turn_id"]
     topic = access.conversation.get("topic_label") or ""
     try:
+        if web_plan is not None:
+            supabase.request_agent_turn_web(user.user_id, turn_id)
         limiter.check(AI_AGENT, f"user:{user.user_id}")
         # Q4 상한을 모두 채운 최대 예약액으로 남은 한도를 본다. 예약은 하지 않는다(spec E29 3단계).
         spec = CALL_SPECS[KIND_AGENT]
-        reserved = budget.cost(max_prompt_tokens(), spec.max_tokens)
+        reserved = budget.cost(max_prompt_tokens(web=web_plan is not None and web_plan.skip is None), spec.max_tokens)
         if not runtime.store.check_limit(
             user_id=user.user_id,
             kind=KIND_AGENT,
@@ -1065,6 +1157,7 @@ def prepare_turn(
         oidc_token=oidc_token,
         request_id=request_id,
         topic_label=topic,
+        web_plan=web_plan,
     )
 
 
@@ -1079,6 +1172,7 @@ async def ask(
     limiter: RateLimiter = Depends(get_rate_limiter),
     runtime: AiRuntime = Depends(get_ai_runtime),
     retriever: Retriever = Depends(get_retriever),
+    web_search: WebSearch = Depends(get_web_search),
 ):
     """질문을 받아 답을 만든다. 기본 응답은 SSE(spec 6절)이고, Accept: application/json이면 E30과 같은 JSON이다."""
     request_id = request_id_of(request)
@@ -1104,7 +1198,7 @@ async def ask(
         return TurnEventStream([sse("turn", turn), _replay_event(request_id, prepared.payload)], None)
 
     prepared.started_at = arrived_at
-    work = partial(run_turn, prepared, supabase, runtime, retriever)
+    work = partial(run_turn, prepared, supabase, runtime, retriever, web_search)
     if _wants_json(request):
         final = await anyio.to_thread.run_sync(work, lambda chunk: None, abandon_on_cancel=False)
         if final.payload is None:

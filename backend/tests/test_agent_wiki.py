@@ -580,7 +580,7 @@ def test_source_checker_sees_a_wiki_source_only_while_its_entry_exists():
     assert not visible({"source_kind": "wiki", "source_id": "glossary:8"})
     for odd in ("7", "glossary:07", "glossary:7 ", "page-1", "", None):
         assert not visible({"source_kind": "wiki", "source_id": odd})
-    assert not visible({"source_kind": "web", "source_id": "glossary:7"})
+    assert not visible({"source_kind": "page", "source_id": "glossary:7"})
     # 위키 상태가 없으면(T4 전 호출 방식) 위키 출처는 보이지 않는다.
     assert not source_checker({})({"source_kind": "wiki", "source_id": "glossary:7"})
 
