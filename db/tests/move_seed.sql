@@ -55,6 +55,8 @@ insert into public.ai_usage_ledger (user_id, kind, idempotency_key, reserved_usd
   ('{B}', 'followup', '{B}:followup:0123456789abcdef0123456789abcdef:2', 1, 1, null, null, 2, 'reserved_fallback', '2026-10-13 00:00+09', 'settled', '2026-10-13'),
   ('{B}', 'agent', '{B}:agent:0a0a0a0a-0000-4000-8000-000000000002:1', 0, null, null, null, 1, null, null, 'reserved', '2026-10-13'),
   ('{C}', 'explain', '{C}:agent-explain:0a0a0a0a-0000-4000-8000-000000000003:12', 0.5, null, null, null, 12, null, null, 'reserved', '2026-10-13');
+insert into public.ai_web_searches (turn_id, user_id, kst_date, status, result_count, kept_count, cost_usd, finished_at) values
+  ('70000000-0000-4000-8000-000000000009', '{A}', '2026-10-13', 'ok', 10, 3, 0.007, '2026-10-13 00:01+09');
 insert into public.rate_limit_counters values ('counter-{ROW}', '2026-10-13 00:00+09', 7);
 
 insert into public.ai_conversations (id, user_id, origin, note_id, note_revision, wiki_ref, topic_label) values
