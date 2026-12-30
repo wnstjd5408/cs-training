@@ -21,7 +21,7 @@
 5. 이 커밋이 아직 브랜치의 최신 커밋인지 GitHub에서 확인한다(등록 전과 서비스 변경 직전 두 번). 아니면 `STALE`로 멈춘다. 옛 실행을 다시 실행하거나, 빌드하는 동안 새 push가 들어온 경우다. 새 push는 자기 실행에서 배포된다. 의도한 되돌리기는 App ops로만 한다.
 6. 서비스를 새 버전으로 바꾸고, 태스크 수를 1개 이상으로 올린다(stg를 0개로 멈춰 두었어도 E2E 전에 켜진다).
 7. 서비스가 새 버전 하나만 원하는 수만큼 돌릴 때까지 최대 25분 기다린다. 회로 차단기가 배포를 멈추거나, 다른 배포가 끼어들거나, 시간이 지나면 실패한다.
-8. ALB에 직접 접속해 smoke를 한다. TLS 이름 확인과 Host는 서비스 주소(`APP_HOST`)로 보내므로, 주소가 아직 다른 곳(전환 전 prd 루트 주소는 Vercel)을 가리켜도 ECS를 확인한다. `/health`가 200 `{"status":"ok"}`와 HSTS 헤더를 내야 한다. stg는 `/api/health`가 비밀번호 없이 401, 우회 헤더(`X-Staging-Access`)로 200이어야 한다. prd는 `/api/health`가 200이어야 한다.
+8. ALB에 직접 접속해 smoke를 한다. TLS 이름 확인과 Host는 서비스 주소(`APP_HOST`)로 보내므로, 주소가 다른 곳을 가리켜도 ECS를 확인한다. `/health`가 200 `{"status":"ok"}`와 HSTS 헤더를 내야 한다. stg는 `/api/health`가 비밀번호 없이 401, 우회 헤더(`X-Staging-Access`)로 200이어야 한다. prd는 `/api/health`가 200이어야 한다.
 
 배포 워크플로는 DB 마이그레이션을 실행하지 않는다(D-008). 마이그레이션이 필요한 변경은 배포 전에 사람이 적용한다.
 
@@ -111,22 +111,22 @@
    ($td | Where-Object name -eq "backend").environment | Where-Object name -in "IMAGE_STORAGE", "AUTH_PROVIDER", "DB_REST_URL"
    ```
    이름 3개(`backend`, `frontend`, `postgrest`)와 `IMAGE_STORAGE` `s3`, `AUTH_PROVIDER` `cognito`, `DB_REST_URL` `http://127.0.0.1:3000`이 모두 나와야 한다. 하나라도 다르면 6번으로 가지 않는다.
-6. **Vercel의 `main` 자동 배포를 어떻게 할지 먼저 정한다.** 첫 배포를 일으키는 `main` push는 Vercel 운영도 새 코드로 바꾼다(`vercel.json`은 `staging` 자동 배포만 끈다). 언제 멈출지는 MEG-369에서 사람이 정한다. 그 전에는 아래 변수를 켜지 않는다.
+6. `main`에 push해도 Vercel 운영은 배포되지 않는다(`vercel.json`의 `git.deploymentEnabled.main`, MEG-369). 옛 주소 `vibecoding-project-4.vercel.app`은 Vercel 프로젝트의 라우팅 규칙이 서비스 주소로 넘긴다. 이 규칙은 저장소가 아니라 Vercel에 있다.
 7. 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 만든다. 이때부터 `main` push가 Release tree check를 통과하면 운영에 배포된다. **첫 배포가 끝나면 prd는 비밀번호 없이 열린다(D-083).** DNS를 바꾸기 전이라도 ALB 주소와 서비스 주소를 아는 사람은 들어올 수 있다.
 
-1~5번을 해도 태스크는 0개이고, 루트 주소와 Vercel 운영의 코드는 바뀌지 않는다.
+1~5번을 해도 태스크는 0개다. **2번을 적용하면 루트 주소가 곧바로 ALB를 가리킨다(MEG-369).** 첫 배포가 끝날 때까지 루트 주소는 503이다.
 
 운영 배포는 STG 묶음 E2E에서 수락한 것과 같은 트리를 `main`에서 다시 빌드한다(D-084). Release tree check가 트리가 같은지 확인하고, 다르면 배포하지 않는다. 제품 테스트는 같은 트리로 `staging`에서 이미 돌았다.
 
 ### 전환 전에 prd 확인하기
 
-DNS를 바꾸지 않고 ALB에 직접 접속한다. TLS 이름과 Host는 서비스 주소로 보낸다. 인증서에 루트 주소가 이미 들어 있어 경고 없이 연결돼야 한다. 배포 워크플로의 smoke도 같은 방식이다.
+DNS를 거치지 않고 ALB에 직접 접속한다. TLS 이름과 Host는 서비스 주소로 보낸다. 인증서에 루트 주소가 이미 들어 있어 경고 없이 연결돼야 한다. 배포 워크플로의 smoke도 같은 방식이다.
 
 ```powershell
 $h   = "<루트 도메인>"
 $alb = aws elbv2 describe-load-balancers --region ap-northeast-2 --names <owner>-cs-app --query "LoadBalancers[0].DNSName" --output text
 curl.exe -sS -o NUL -w "%{http_code}`n" --connect-to "${h}:443:${alb}:443" "https://$h/health"
-Resolve-DnsName $h -Type A   # 전환 전후를 비교할 때 쓴다. prd를 만들기 전과 같아야 한다
+Resolve-DnsName $h -Type A   # ALB의 IP가 나와야 한다
 ```
 
 - `200`: prd 태스크가 응답했다.
