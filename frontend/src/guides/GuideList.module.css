@@ -18,6 +18,11 @@
   justify-content: space-between;
 }
 
+/* 오른쪽 조작(높이 44px)을 제목 줄(18px)의 세로 가운데에 맞춘다: (44 - 18) / 2 = 13. 줄 높이는 늘리지 않는다(MEG-374) */
+.headingRow > .heading + * {
+  margin-block: -13px;
+}
+
 .list {
   margin: 0;
   padding: 0;
