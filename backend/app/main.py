@@ -5,6 +5,7 @@ from app import (
     agent,
     agent_sources,
     agent_turns,
+    agent_web_status,
     admin_glossary,
     admin_notes,
     admin_reports,
@@ -39,6 +40,7 @@ app.include_router(favorites.router)
 app.include_router(agent.router)
 app.include_router(agent_turns.router)
 app.include_router(agent_sources.router)
+app.include_router(agent_web_status.router)
 
 
 @app.get("/health", include_in_schema=False)
