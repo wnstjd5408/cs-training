@@ -109,7 +109,7 @@ Environment 비밀값 이름은 `AWS_ROLE_ARN`, `BACKUP_BUCKET`, `SUPABASE_DB_UR
 - 하위 폴더의 `.md`(예: 테스트 fixture)와 `.github/` 변경은 문서로 보지 않는다.
 - 이름이 바뀐 파일은 이전 경로도 같은 기준으로 본다. 코드를 `docs/`로 옮긴 PR은 문서만 바뀐 PR이 아니다.
 - GitHub API가 돌려준 파일 수가 PR의 `changed_files`와 다르면(3,000개 초과 등) 문서만 바뀐 PR로 보지 않는다.
-- main·staging push는 판정하지 않고 항상 모든 job을 실행한다. Staging CD 조건도 그대로다.
+- main·staging push는 판정하지 않고 항상 모든 job을 실행한다.
 
 **Product CI**는 판정 job이 성공했고 결과가 "문서만 바뀐 PR"일 때에만 E2E의 skip을 성공으로 받는다. 그 밖의 skip·실패·취소는 지금처럼 실패다. 판정 job은 바뀐 파일 목록을 읽으려고 `pull-requests: read` 권한만 추가로 쓰고 PR 코드를 checkout하지 않는다.
 
