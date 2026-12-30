@@ -111,9 +111,9 @@ variable "github_subject_repository" {
 }
 
 variable "bedrock_region" {
-  description = "생성 모델을 부르는 리전. infra/vercel-oidc의 같은 변수, 앱 BEDROCK_REGION과 같아야 한다."
+  description = "생성 모델을 부르는 리전. ECS 백엔드의 BEDROCK_REGION과 태스크 역할 권한에 함께 쓴다. Vercel용 infra/vercel-oidc의 값과는 따로다."
   type        = string
-  default     = "ap-northeast-1"
+  default     = "ap-northeast-2"
 }
 
 variable "bedrock_model_id" {

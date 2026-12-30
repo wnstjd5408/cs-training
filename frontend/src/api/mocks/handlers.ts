@@ -300,6 +300,13 @@ const routes: Route[] = [
       return { status: again ? 200 : 201, body: { id: 5, status: 'open' } }
     },
   },
+  // E33 즐겨찾기 목록. 용어 7 하나만 켜고 끌 수 있다.
+  {
+    method: 'GET',
+    pattern: /^\/api\/favorites$/,
+    handle: () => getMockSession() === 'visitor' ? loginRequired()
+      : { status: 200, body: { favorites: favoriteTerm7 ? [{ term: { id: 7, label: 'ExampleTerm' }, favorited_at: '2026-12-29T03:00:00Z' }] : [] } },
+  },
   // E08 즐겨찾기. 방문자는 항상 401 login_required다.
   {
     method: 'PUT',

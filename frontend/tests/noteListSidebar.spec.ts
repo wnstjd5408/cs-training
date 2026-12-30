@@ -38,10 +38,12 @@ for (const width of [1200, 1520]) {
     const side = (await sidebar(page).boundingBox())!
     const main = (await page.getByRole('main').boundingBox())!
     const button = await toggle(page).boundingBox()
-    expect(side.width).toBe(264)
+    // 사이드바는 창 왼쪽 끝에 붙고 화면 아래까지 이어진다. 목록은 창 가운데, 좁으면 사이드바에서 48px 떨어진다(MEG-380).
+    expect(side.x).toBe(0)
+    expect(side.width).toBe(248)
+    expect(side.y + side.height).toBeGreaterThanOrEqual(899)
     expect(main.width).toBe(800)
-    expect(main.x - side.x - side.width).toBe(56)
-    expect(Math.abs(side.x - (client - main.x - main.width))).toBeLessThanOrEqual(1)
+    expect(Math.abs(main.x - Math.max(296, (client - 800) / 2))).toBeLessThanOrEqual(1)
     expect(await noOverflow(page)).toBe(true)
     await toggle(page).click()
     await expect(sidebar(page)).toBeHidden()

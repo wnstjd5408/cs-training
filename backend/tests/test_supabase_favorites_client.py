@@ -135,3 +135,24 @@ def test_network_failure_surfaces_as_unavailable():
         client.favorite_term(USER_ID, 7, "2026-11-03")
     with pytest.raises(SupabaseUnavailable):
         client.unfavorite_term(USER_ID, 7)
+
+
+def test_list_joins_the_glossary_on_both_levels_and_sorts_newest_first():
+    rows = [{"created_at": "2026-11-03T00:00:00+00:00", "terms": {"id": 7, "label": "TCP", "glossary_entries": {"term_id": 7}}}]
+    client, seen = recording_client([httpx.Response(200, json=rows)])
+    assert client.list_favorites(USER_ID) == rows
+    assert len(seen) == 1 and seen[0].method == "GET" and seen[0].url.path == "/rest/v1/favorites"
+    assert dict(seen[0].url.params) == {
+        "user_id": f"eq.{USER_ID}",
+        "select": "created_at,terms!inner(id,label,glossary_entries!inner(term_id))",
+        "order": "created_at.desc,term_id.desc",
+    }
+
+
+@pytest.mark.parametrize("count,logged", [(999, False), (1000, True)])
+def test_list_logs_the_row_limit_without_the_user_id(caplog, count, logged):
+    caplog.set_level("ERROR", logger="app.supabase")  # 앞선 시험이 로그를 통째로 꺼 두었어도(logging.disable) 다시 켠다
+    client, _ = recording_client([httpx.Response(200, json=[{"terms": {"id": n}} for n in range(count)])])
+    assert len(client.list_favorites(USER_ID)) == count
+    assert ("favorites=1000" in caplog.text) is logged
+    assert USER_ID not in caplog.text

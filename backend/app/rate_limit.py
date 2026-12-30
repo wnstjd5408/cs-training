@@ -47,6 +47,8 @@ AI_FOLLOWUP = RateRule("ai_followup", 10, 60)
 AI_AGENT_READ = RateRule("ai_agent_read", 120, 60)
 # CS Agent 질문 E29(MEG-236, CS Agent spec v0.2 2.2). 사용자당 60초에 10회다. 원장 한도와 별개다. 숫자는 제안값이다.
 AI_AGENT = RateRule("ai_agent", 10, 60)
+# 즐겨찾기 목록 E33(MEG-380). 다른 읽기와 한도를 나눠 쓰지 않게 따로 둔다. 숫자는 임시다.
+FAVORITES_READ = RateRule("favorites_read", 120, 60)
 
 
 @dataclass(frozen=True)

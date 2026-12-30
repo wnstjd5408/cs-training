@@ -256,7 +256,7 @@ Aurora로 옮길 스키마는 `db/migrations/`에 따로 있고 아직 원격에
 | `AI_AUTH_MODE` | Bedrock 인증 방식 `oidc`·`api_key`·`task_role` | 비우면 `oidc`. 다른 값은 오류. `APP_ENV`가 `stg`·`prd`면 `oidc`로는 시작하지 않는다(MEG-340) | 백엔드(로컬·Vercel·ECS 예정) |
 | `AWS_ROLE_ARN` | `oidc` 모드가 맡을 IAM 역할 | `oidc`에서 필수 | 백엔드(Vercel) |
 | `AWS_BEARER_TOKEN_BEDROCK` | `api_key` 모드의 장기 API 키. 만료 30일 | `api_key`에서 필수. 평소에는 비워 둔다 | 백엔드(Vercel, 대체 경로를 쓰는 동안만) |
-| `BEDROCK_REGION` | Bedrock 호출 리전 | 비우면 `ap-northeast-1` | 백엔드(선택) |
+| `BEDROCK_REGION` | Bedrock 호출 리전 | ECS는 Terraform이 `ap-northeast-2`를 넣는다. 비우면 `ap-northeast-1` | 백엔드(선택) |
 | `BEDROCK_MODEL_ID` | 호출할 모델 ID. 응답에 내보내지 않는다(5절) | 비우면 `global.openai.gpt-6-luna` | 백엔드(선택) |
 | `AI_DAILY_BUDGET_USD`·`AI_MONTHLY_BUDGET_USD` | AI 하루 전체·월 예산(USD). 한 사용자의 하루 몫은 하루 예산의 50%다 | AI를 부르는 요청에서 필수. 양의 숫자가 아니면 예약 전에 500이고 AI를 부르지 않는다. 금액은 공개 저장소에 쓰지 않는다(2026-11-02 결정, MEG-86) | 백엔드(Vercel·AI를 시험하는 로컬) |
 | `AI_INPUT_USD_PER_MTOK`·`AI_OUTPUT_USD_PER_MTOK` | 모델의 입력·출력 100만 토큰당 단가(USD). 예약액과 정산액 계산에 쓴다. 정산할 때 프롬프트 캐시 토큰도 입력에 넣어 센다. 캐시 읽기는 입력 단가, 캐시 쓰기는 입력 단가의 1.25배다. 예약액은 그대로 입력 추정 × 입력 단가다(MEG-275 4-A) | 위와 같다. 모델을 바꾸면 같이 바꾼다 | 백엔드(Vercel·AI를 시험하는 로컬) |
