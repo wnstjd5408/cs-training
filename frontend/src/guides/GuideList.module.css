@@ -12,6 +12,12 @@
   color: var(--ink-muted);
 }
 
+.headingRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
 .list {
   margin: 0;
   padding: 0;
@@ -135,5 +141,13 @@
 @media (min-width: 1024px) {
   .area {
     padding: var(--space-8) 0 0;
+  }
+}
+
+/* 노트 목록에 사이드바가 있는 폭(MEG-374): 위 여백은 화면 배치가 정한다 */
+@media (min-width: 1200px) {
+  .area {
+    padding-top: 0;
+    margin-bottom: var(--space-8);
   }
 }

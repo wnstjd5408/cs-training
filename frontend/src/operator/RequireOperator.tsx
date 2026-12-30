@@ -5,6 +5,7 @@ import { Navigate } from 'react-router'
 import { Button, StateMessage } from '../components/index.ts'
 import { clearExplicitLogout, isExplicitLogout } from '../auth/logoutIntent.ts'
 import { useAuth } from '../auth/useAuth.ts'
+import { useMaintenance } from '../maintenance/useMaintenance.ts'
 import { userPaths } from '../routes/paths.ts'
 import type { AccessNoticeState } from './accessNotice.ts'
 import styles from './OperatorShell.module.css'
@@ -16,16 +17,20 @@ export default function RequireOperator({ children }: { children: ReactNode }) {
   // 처음 접속(새로 고침 포함)이면 앱이 시작하면서 이미 읽고 있으므로 다시 읽지 않는다.
   const [needsCheck] = useState(status === 'ready')
   const [checked, setChecked] = useState(false)
+  const { startMaintenance } = useMaintenance()
   useEffect(() => {
     if (!needsCheck) return
     let live = true
-    void refresh().then(() => {
-      if (live) setChecked(true)
+    void refresh().then((next) => {
+      if (!live) return
+      // 아직 운영자 화면을 열기 전이라 잃을 입력이 없다. 연 뒤의 재조회는 여기를 지나지 않는다.
+      if (next.failure === 'maintenance') startMaintenance()
+      else setChecked(true)
     })
     return () => {
       live = false
     }
-  }, [needsCheck, refresh])
+  }, [needsCheck, refresh, startMaintenance])
 
   const [wasOperator, setWasOperator] = useState(false)
   if (status === 'ready' && role === 'operator' && !wasOperator) setWasOperator(true)

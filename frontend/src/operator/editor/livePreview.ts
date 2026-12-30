@@ -9,9 +9,10 @@ import type { DecorationSet, ViewUpdate } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import { codeLanguage } from '../../notes/codeLanguage.ts'
 import { CODE_LANGUAGES } from './textCommands.ts'
+import { nestedNumberLabel } from './nestedNumbers.ts'
 
 // 줄 앞에 숨기는 기호(제목·인용·할 일·글머리)의 끝 위치. 없거나 코드 블록 안이면 null이다.
-// 번호 목록의 숫자는 숨기지 않으므로 넣지 않는다. 커서를 옮길 때마다 불리므로 원문 전체를 읽지 않는다.
+// 번호 목록의 숫자는 숨기지 않으므로 넣지 않는다(하위 번호는 글자로 바꿔 보이지만 커서는 그 앞에 둘 수 있다). 커서를 옮길 때마다 불리므로 원문 전체를 읽지 않는다.
 const HIDDEN_PREFIX = /^(#{1,6} |\s*> |\s*[-*+] \[[ xX]\] |\s*[-*+] )/
 function hiddenPrefixEnd(state: EditorState, lineFrom: number, text: string): number | null {
   const match = HIDDEN_PREFIX.exec(text)
@@ -43,6 +44,24 @@ function chipName(info: string): string {
   const known = codeLanguage(info)
   const option = known === null ? undefined : CODE_LANGUAGES.find((item) => item.id === known)
   return option ? option.label.replace(/ \(.*\)$/, '') : info
+}
+
+// 하위 번호 목록의 번호(MEG-343). 원문 숫자 대신 단계 모양의 글자(a. i.)를 보인다. 화면 읽기 도구도 이 글자를 읽는다.
+class NumberWidget extends WidgetType {
+  readonly text: string
+  constructor(text: string) {
+    super()
+    this.text = text
+  }
+  eq(other: NumberWidget) {
+    return other.text === this.text
+  }
+  toDOM() {
+    const span = document.createElement('span')
+    span.className = 'cm-lp-num'
+    span.textContent = this.text
+    return span
+  }
 }
 
 class BulletWidget extends WidgetType {
@@ -159,11 +178,13 @@ function cursorLines(state: EditorState): Set<number> {
   return lines
 }
 
-function build(view: EditorView): DecorationSet {
+// 하위 번호 글자는 한 덩어리다. 커서가 숨긴 숫자 사이(`1`과 `.`)로 들어가 숫자를 고치지 않게 한다(K-4 결정 ③).
+function build(view: EditorView): { decorations: DecorationSet; numbers: DecorationSet } {
   const { state } = view
   const active = cursorLines(state)
   const onActive = (from: number) => active.has(state.doc.lineAt(from).number)
   const items: Range<Decoration>[] = []
+  const numbers: Range<Decoration>[] = []
   const main = state.selection.main
   if (main.empty && view.hasFocus && state.facet(EditorView.editable)) {
     const current = state.doc.lineAt(main.head)
@@ -225,6 +246,15 @@ function build(view: EditorView): DecorationSet {
           // 할 일의 `- `는 체크박스로 대신하니 숨긴다. 번호 할 일(`1. [ ]`)은 번호를 그대로 둔다.
           if (dash && /^ \[[ xX]\]/.test(after)) items.push(hide.range(node.from, node.to + 1))
           else if (dash) items.push(bullet.range(node.from, node.to))
+          else {
+            // 하위 번호는 커서가 그 줄에 있어도 글자로 둔다(K-4 결정 ③ A). `1)`도 학습자 화면처럼 `a.`로 보인다.
+            const label = nestedNumberLabel(state, node.node)
+            if (label !== null) {
+              const number = Decoration.replace({ widget: new NumberWidget(label) }).range(node.from, node.to)
+              items.push(number)
+              numbers.push(number)
+            }
+          }
         }
         return undefined
       },
@@ -241,30 +271,39 @@ function build(view: EditorView): DecorationSet {
     builder.add(item.from, item.to, item.value)
     if (replacing && item.to > item.from) lastHideEnd = Math.max(lastHideEnd, item.to)
   }
-  return builder.finish()
+  return { decorations: builder.finish(), numbers: Decoration.set(numbers, true) }
 }
 
 const livePlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet
+    numbers: DecorationSet
     pending = false
     constructor(view: EditorView) {
-      this.decorations = build(view)
+      const built = build(view)
+      this.decorations = built.decorations
+      this.numbers = built.numbers
     }
     update(update: ViewUpdate) {
       // 조합 중에는 위치만 옮기고 숨김은 그대로 둔다. 조합이 끝나면 compositionend가 다시 그리게 한다.
       if (update.view.composing || update.view.compositionStarted) {
         this.decorations = this.decorations.map(update.changes)
+        this.numbers = this.numbers.map(update.changes)
         this.pending = true
         return
       }
       if (this.pending || update.docChanged || update.selectionSet || update.viewportChanged || update.focusChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
         this.pending = false
-        this.decorations = build(update.view)
+        const built = build(update.view)
+        this.decorations = built.decorations
+        this.numbers = built.numbers
       }
     }
   },
-  { decorations: (plugin) => plugin.decorations },
+  {
+    decorations: (plugin) => plugin.decorations,
+    provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.numbers ?? Decoration.none),
+  },
 )
 
 const redrawAfterComposition = EditorView.domEventHandlers({

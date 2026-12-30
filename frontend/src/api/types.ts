@@ -57,7 +57,7 @@ export type NoteReadResponse = {
 }
 
 // E06 GET /api/glossary/{term_id}. 사전에 없는 용어(AI로만 설명된 용어 포함)는 404다. is_favorite는 로그인했을 때만 온다.
-// images[].url이 공개 주소인지 서명 URL인지는 아직 정해지지 않았다(기술 검토 Q7). 안 열리면 E06을 다시 불러 새 값을 받는다.
+// images[].url은 서버의 IMAGE_STORAGE가 supabase면 공개 주소, s3면 5분 서명 URL이다(MEG-350). 안 열리면 E06을 다시 불러 새 값을 받는다.
 export type GlossaryResponse = {
   term: { id: number; key: string; label: string }
   body_markdown: string
@@ -70,6 +70,9 @@ export type TermViewResponse = { recorded: boolean }
 
 // E08 PUT /api/favorites/{term_id}
 export type FavoriteResponse = { term_id: number; is_favorite: boolean }
+
+// E33 GET /api/favorites. 최근에 추가한 순서다. favorited_at은 UTC 초 단위(Z)다.
+export type FavoriteListResponse = { favorites: { term: { id: number; label: string }; favorited_at: string }[] }
 
 // E09 POST /api/ai/explanations. 헤더 Idempotency-Key. selection은 body_markdown 원문의 코드포인트 위치이고 끝은 포함하지 않는다.
 export type ExplainRequest = { note_id: number; note_revision: number; selection: { start: number; end: number } }

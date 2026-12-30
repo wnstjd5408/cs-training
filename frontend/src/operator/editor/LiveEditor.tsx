@@ -10,7 +10,7 @@ import { acceptCompletion, autocompletion, completionStatus, startCompletion } f
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
 import { codeChipHandler, livePreview } from './livePreview.ts'
 import { selectionMenu } from './selectionMenu.ts'
-import { applySlash, continueList, filterCommands, indentLines, runCommand, setLineType, slashQuery, taskShortcut, toEdit, toggleTask, unformatLine } from './textCommands.ts'
+import { applySlash, continueList, filterCommands, indentLines, numberShortcut, runCommand, setLineType, slashQuery, taskShortcut, toEdit, toggleTask, unformatLine } from './textCommands.ts'
 import type { CommandId, TextState } from './textCommands.ts'
 import './liveEditor.css'
 
@@ -293,6 +293,12 @@ export default function LiveEditor(props: LiveEditorProps) {
             const value = target.state.doc.toString()
             const next = taskShortcut({ value, start: from, end: to })
             if (next) return apply(target, value, next, 'input.type')
+          }
+          // 줄 처음 `1` + 띄어쓰기 → 번호 목록. 띄어쓰기를 먼저 따로 넣어, Ctrl+Z 한 번이면 `1 `로 돌아가게 한다.
+          if (text === ' ' && from === to && from === target.state.doc.lineAt(from).to && /^[ \t]*1$/.test(target.state.doc.lineAt(from).text)) {
+            target.dispatch({ ...target.state.replaceSelection(' '), userEvent: 'input.type', scrollIntoView: true })
+            withState(numberShortcut, 'input.type')(target)
+            return true
           }
           return false
         }),

@@ -671,6 +671,13 @@ def test_oidc_mode_without_the_request_token_is_a_500_before_the_claim(client, s
     assert today(client, headers={quiz.OIDC_HEADER: "token"}).json()["status"] == "ready"
 
 
+def test_task_role_mode_needs_no_request_token(client, bedrock, settings):
+    settings["value"] = BedrockSettings(auth_mode="task_role")
+
+    assert today(client).json()["status"] == "ready"
+    assert bedrock.calls == 1
+
+
 def test_a_blocked_environment_is_a_502_before_the_claim_uses_an_attempt(client, fake, store, bedrock, monkeypatch):
     monkeypatch.setenv("VERCEL", "1")
     monkeypatch.setenv("VERCEL_ENV", "preview")

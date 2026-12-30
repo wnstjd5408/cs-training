@@ -122,6 +122,7 @@ export default function AccountsPage() {
             type="password"
             autoComplete="new-password"
             required
+            minLength={8}
             hint="발급한 뒤에는 이 비밀번호를 다시 볼 수 없어요."
             value={password}
             error={reasonText(fieldReasons.password)}

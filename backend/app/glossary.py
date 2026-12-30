@@ -1,7 +1,7 @@
 """E06 사전 용어 읽기, E07 열람 기록 (API spec v0.2 2.2·2.4·3절 예시 2, 권한 4절).
 
 사전 이미지는 공개 읽기 버킷의 주소로 준다(기술 검토 Q7 결정 (a), 2026-11-02). 노트 이미지(E05)와 달리
-서명 요청이 없다.
+서명 요청이 없다. IMAGE_STORAGE가 s3면 비공개 버킷의 5분 서명 URL을 준다(MEG-350). 응답 모양은 같다.
 """
 
 import re
@@ -38,7 +38,7 @@ def glossary_payload(row: dict, supabase: SupabaseClient) -> dict:
         "term": {"id": row["id"], "key": row["key"], "label": row["label"]},
         "body_markdown": row["glossary_entries"]["body_markdown"],
         "images": [
-            # storage_path는 따로 내보내지 않는다. 공개 주소 안에 들어가는 것만 예외다(1.9, 2026-11-02 결정).
+            # storage_path는 따로 내보내지 않는다. 이미지 주소 안에 들어가는 것만 예외다(1.9, 2026-11-02 결정).
             # alt가 비어 있으면 빈 문자열이다(장식 이미지). 응답 형식은 문자열 하나로 유지한다.
             {"id": image["id"], "url": supabase.glossary_image_url(image["storage_path"]), "alt": image["alt"] or ""}
             for image in row["glossary_images"]
