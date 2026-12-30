@@ -1,8 +1,8 @@
 # staging CI 이후 배포
 
-이 구성은 `staging` push에서 **같은 실행의 Product CI 성공 → Vercel Preview 배포 → Ready 확인** 순서로 동작한다. PR과 `main`에서는 배포 job을 실행하지 않는다. Production은 Git 연동을 유지하고 Deployment Checks로 운영 도메인 반영을 제어하는 별도 작업이다. PR Preview 정책도 그대로 유지한다.
+이 구성은 `staging` push에서 **같은 실행의 Product CI 성공 → Vercel Preview 배포 → Ready 확인** 순서로 동작한다. PR과 `main`에서는 배포 job을 실행하지 않는다. Production은 2026-12-29에 AWS로 옮겨 Vercel에서 배포하지 않는다(MEG-369). PR Preview 정책도 그대로 유지한다.
 
-**병합 주의:** `vercel.json`은 staging의 Git 자동 배포를 끈다. `STAGING_CD_ENABLED`는 기본적으로 비어 있어 CD도 실행되지 않는다. 아래 설정을 준비한 뒤 사람이 staging에 병합하고 활성화한다. 그 사이 새 staging 배포는 잠시 멈추며 기존 Ready 배포와 평가 이력은 보존된다. 이 문서는 원격 설정 완료나 실제 배포 성공의 증거가 아니다.
+**병합 주의:** `vercel.json`은 `main`과 staging의 Git 자동 배포를 끈다. `STAGING_CD_ENABLED`는 기본적으로 비어 있어 CD도 실행되지 않는다. 아래 설정을 준비한 뒤 사람이 staging에 병합하고 활성화한다. 그 사이 새 staging 배포는 잠시 멈추며 기존 Ready 배포와 평가 이력은 보존된다. 이 문서는 원격 설정 완료나 실제 배포 성공의 증거가 아니다.
 
 ## 실행 계약
 
@@ -32,7 +32,7 @@ GitHub 토큰 권한은 `contents: read`뿐이며 배포 제어 외의 PR 코드
 
 최초 실행은 [최초 staging CD 검증 체크리스트](staging-cd-first-check.md)에 따라 사람 reviewer 지정·관리자 우회 차단, 승인 대기, 배포 생성, Ready와 health를 구분해 확인한다.
 
-1. 위 설정을 마친 뒤 사람이 PR을 검토하고 **staging에** 병합한다. 병합 직후 루트 `vercel.json`의 staging 자동 배포 비활성화를 확인한다. main으로 나중에 반영하더라도 이 설정은 staging에만 적용된다.
+1. 위 설정을 마친 뒤 사람이 PR을 검토하고 **staging에** 병합한다. 병합 직후 루트 `vercel.json`의 staging 자동 배포 비활성화를 확인한다. `main`의 자동 배포도 같은 설정으로 끈다(MEG-369).
 2. 그 staging push 실행에서 네 검사 및 `Product CI`가 성공하고 `Staging CD`는 disabled로 생략되는지 확인한다. 같은 SHA로 Git 자동 배포가 만들어지지 않았는지 Vercel에서도 확인한다. webhook 지연/기존 대기 배포가 남아 있다면 끝날 때까지 전환을 진행하지 않는다.
 3. 승인된 staging 버전과 환경을 작업 기록에 남긴 뒤 Repository variable을 `STAGING_CD_ENABLED=true`로 바꾼다. 새 승인된 staging 변경의 push가 최초 CD 실행을 시작하게 한다. 설정 전 실행을 재실행해 새 배포를 만드는 방법은 지원하지 않는다. 재실행은 이미 생성된 배포를 추적할 때만 쓴다.
 4. 해당 push의 Product CI 완료 시각보다 배포 생성이 뒤인지, 두 SHA가 같은지, 환경이 Preview/브랜치 staging인지, Vercel 생성이 한 건인지 확인한다. 고유 URL의 Ready와 `/api/health` 응답은 별도로 확인한다. 보호된 배포의 로그인 화면을 앱 성공으로 세지 않는다. DB·Auth·AI smoke는 승인된 별도 검증 범위를 따른다.

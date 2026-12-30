@@ -5,7 +5,7 @@
 # - A resource whose address changes is created again, so its ID is unknown in run 2 and the assertion fails.
 # - A mocked provider plans every change in place, even one that forces replacement in AWS. So both runs also compare
 #   the attributes that force replacement (names, address ranges, certificate names) with the same values.
-# To see the counts (16 to add, 0 to change, 0 to destroy): terraform test -verbose -filter=tests\prd.tftest.hcl
+# To see the counts (17 to add, 0 to change, 0 to destroy): terraform test -verbose -filter=tests\prd.tftest.hcl
 # The real plan must still be read before apply: these tests do not know what is in the real state.
 mock_provider "aws" {
   # Looked-up values are fixed. Random ones differ between runs and would show up as changes.
@@ -194,10 +194,10 @@ run "adding_prd_keeps_shared_resources" {
     error_message = "Adding prd must not re-create any stg resource."
   }
 
-  # The root address stays on Vercel until the cutover: no app record for it, only the certificate check records.
+  # The root address points at the ALB since the cutover (MEG-369).
   assert {
-    condition     = keys(aws_route53_record.app) == ["stg"] && toset(keys(aws_route53_record.cert_validation)) == toset(["example.click", "stg.example.click"])
-    error_message = "Adding prd must not create a DNS record for the root address."
+    condition     = keys(aws_route53_record.app) == ["prd", "stg"] && toset(keys(aws_route53_record.cert_validation)) == toset(["example.click", "stg.example.click"])
+    error_message = "Adding prd must create the root record and nothing beyond both hosts and their certificate checks."
   }
 
   assert {

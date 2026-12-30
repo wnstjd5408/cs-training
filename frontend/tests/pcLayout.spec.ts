@@ -40,7 +40,9 @@ test.describe('1280px(PC)', () => {
     await expect(page.getByRole('banner').getByRole('link', { name: '로그인' })).toBeVisible()
   })
 
-  test('노트 목록: 헤더는 앱 이름만, 본문 열은 720px 가운데이고 과목 칩과 "오늘의 퀴즈"가 한 줄에 있다', async ({ page }) => {
+  // 1200px부터는 왼쪽 사이드바 배치다(MEG-374, noteListSidebar.spec.ts).
+  test('노트 목록(1200px 미만): 헤더는 앱 이름만, 본문 열은 720px 가운데이고 과목 칩과 "오늘의 퀴즈"가 한 줄에 있다', async ({ page }) => {
+    await page.setViewportSize({ width: 1199, height: 800 })
     await page.goto('/')
     await expect(page.getByRole('heading', { level: 1, name: '과목' })).toBeVisible()
     await expect(appName(page)).toBeVisible()
