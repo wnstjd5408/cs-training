@@ -104,7 +104,7 @@ function requestFavorite(session: number, termId: number, favorited: boolean): P
   }, (error: unknown) => {
     if (currentSession() !== session) return
     if (isLoginRequired(error)) notifyFavorite({ kind: 'login_required' })
-    else if (!isApiError(error) || error.status === 0 || error.status >= 500) notifyFavorite({ kind: 'uncertain' })
+    else if (!isApiError(error) || error.status < 400 || error.status >= 500 || error.status === 404) notifyFavorite({ kind: 'uncertain' })
   })
   return request
 }

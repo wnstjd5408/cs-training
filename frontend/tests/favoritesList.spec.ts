@@ -203,6 +203,7 @@ test.describe('PC 사이드바', () => {
     await toggleFavorite(page, true).click()
     await page.keyboard.press('Escape')
     await expect(sheet(page, 'CORS')).toBeHidden()
+    await expect(row(page, 'CORS')).toBeFocused()
     // 접었다 펴서 옛 상태의 목록 요청을 하나 띄워 둔다
     const old = server.body()
     server.list = async (route, count) => {
@@ -212,6 +213,7 @@ test.describe('PC 사이드바', () => {
     await fold(page).click()
     await fold(page).click()
     await expect.poll(() => server.count('GET /api/favorites')).toBe(2)
+    await row(page, 'CORS').focus()
     saving.open()
     await expect.poll(() => server.count('GET /api/favorites')).toBe(3)
     await expect(row(page, 'CORS')).toHaveCount(0)
@@ -220,6 +222,34 @@ test.describe('PC 사이드바', () => {
     await late
     await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 50)))
     await expect(rows(page)).toHaveText(['TLS', 'DNS', '공개키', '캐시', '세션'])
+  })
+
+  test('AC-3 해제하자마자 닫아 누른 용어로 돌아간 뒤 그 줄이 빠지면 다음 용어로 포커스가 간다', async ({ page }) => {
+    const saving = gate()
+    const server = await start(page)
+    await unfold(page)
+    await openRow(page, 'CORS')
+    server.save = async (route) => { await saving.opened; await server.store(route) }
+    await toggleFavorite(page, true).click()
+    await page.keyboard.press('Escape')
+    await expect(row(page, 'CORS')).toBeFocused()
+    saving.open()
+    await expect(row(page, 'CORS')).toHaveCount(0)
+    await expect(row(page, 'DNS')).toBeFocused()
+  })
+
+  test('AC-3 설명을 연 채 창을 1200px보다 줄여도 헤더가 패널 위에 남고, 닫으면 큰 제목으로 포커스가 간다', async ({ page }) => {
+    await start(page)
+    await unfold(page)
+    await openRow(page, 'CORS')
+    await page.setViewportSize({ width: 1100, height: 500 })
+    await expect(sheet(page, 'CORS')).toBeVisible()
+    await expect(page.getByRole('banner')).toHaveCSS('position', 'sticky')
+    const main = (await page.getByRole('main').boundingBox())!
+    expect(main.x + main.width).toBeLessThanOrEqual((await sheet(page, 'CORS').boundingBox())!.x)
+    await page.keyboard.press('Escape')
+    await expect(title(page)).toHaveText('과목')
+    await expect(title(page)).toBeFocused()
   })
 
   test('AC-4 저장에 실패하면 목록이 그대로고, 저장된 뒤 응답만 실패했으면 서버 상태에 맞춘다', async ({ page }) => {
@@ -242,6 +272,24 @@ test.describe('PC 사이드바', () => {
     server.save = (route) => { server.terms = server.terms.filter((term) => term.id !== 2); return route.fulfill({ status: 503, json: error('service_unavailable') }) }
     await toggleFavorite(page, true).click()
     await expect(rows(page)).toHaveText(['TLS', 'DNS', '공개키', '캐시', '세션'])
+  })
+
+  test('AC-8 연 뒤에 삭제된 용어를 해제하면(E08 404) 목록에서 빠진다', async ({ page }) => {
+    const server = await start(page)
+    await unfold(page)
+    await openRow(page, 'CORS')
+    server.deleted.add(2)
+    server.save = (route) => route.fulfill({ status: 404, json: error('not_found') })
+    await toggleFavorite(page, true).click()
+    await expect(rows(page)).toHaveText(['TLS', 'DNS', '공개키', '캐시', '세션'])
+  })
+
+  test('점검 중에 사이드바에서 펼쳐도 보던 노트 목록은 그대로다', async ({ page }) => {
+    await start(page, '/', (item) => { item.list = (route) => route.fulfill({ status: 503, json: error('maintenance') }) })
+    await expect(page.getByRole('link', { name: /합성 노트/ })).toBeVisible()
+    await fold(page).click()
+    await expect(sidebar(page).getByRole('alert')).toContainText('즐겨찾기를 불러오지 못했어요')
+    await expect(page.getByRole('link', { name: /합성 노트/ })).toBeVisible()
   })
 
   test('AC-4 저장은 됐는데 목록을 다시 받지 못하면 해제한 용어를 빼고 다시 시도를 보인다', async ({ page }) => {
@@ -280,6 +328,8 @@ test.describe('PC 사이드바', () => {
     await expect(rows(page)).toHaveCount(0)
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(fold(page)).toHaveAttribute('aria-expanded', 'false')
+    await expect(fold(page)).not.toBeFocused() // 계정 메뉴에 남은 안내에서 포커스를 빼앗지 않는다
+    expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true)
     const late = page.waitForResponse((response) => response.url().endsWith('/api/favorites'))
     held.open()
     await late
@@ -341,6 +391,19 @@ test.describe('PC 사이드바', () => {
     await expect(row(page, 'DNS')).toBeFocused()
     await expect(sidebar(page).getByRole('link', { name: '6개 모두 보기' })).toBeVisible()
     expect(server.count('POST /api/term-views')).toBe(0)
+  })
+
+  test('AC-8 삭제 안내를 닫지 않고 다른 용어를 눌러도 삭제된 용어는 목록에서 빠진다', async ({ page }) => {
+    const server = await start(page)
+    await unfold(page)
+    server.deleted.add(2)
+    await row(page, 'CORS').click()
+    await expect(sheet(page, 'CORS')).toContainText('설명을 찾을 수 없어요')
+    await openRow(page, 'DNS')
+    await expect(row(page, 'CORS')).toHaveCount(0)
+    await expect(sidebar(page).getByRole('link', { name: '6개 모두 보기' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(row(page, 'DNS')).toBeFocused()
   })
 
   test('AC-2 사이드바를 접으면 오늘의 퀴즈 옆 링크로 전체 목록에 간다', async ({ page }) => {
@@ -414,18 +477,41 @@ test.describe('전체 목록 화면', () => {
     await expect(title(page)).toBeFocused()
   })
 
-  test('AC-6 로그아웃 확인(E03)이 실패해도 목록이 바로 비고, 다시 로그인해도 이전 목록이 보이지 않는다', async ({ page }) => {
+  test('AC-6 로그아웃 확인(E03)이 실패해도 목록이 바로 비고 다시 부르지 않는다', async ({ page }) => {
     const server = await start(page, '/favorites')
     await expect(rows(page)).toHaveCount(7)
     server.meStatus = 503
     await logout(page)
     await expect(rows(page)).toHaveCount(0)
     await expect(page.getByText('TLS')).toHaveCount(0)
-    // 메뉴의 실패 안내와 다시 확인이 사라지지 않는다
+    // 목록을 다시 부르지 않고 로그인 안내를 보이며, 계정 메뉴에서 포커스를 빼앗지 않는다
+    await expect(page.getByRole('heading', { name: '로그인이 필요해요' })).toBeVisible()
+    await expect(title(page)).not.toBeFocused()
+    expect(server.count('GET /api/favorites')).toBe(1)
     server.meStatus = 200
-    await expect(page.getByRole('menu', { name: '내 계정' })).toBeVisible()
     await goInApp(page, '/')
     await expect(page.getByText('TLS')).toHaveCount(0)
+  })
+
+  test('AC-7 로그인 확인(E03)이 실패하면 로그아웃으로 보이지 않고, 다시 시도하면 목록이 나온다', async ({ page }) => {
+    const server = await start(page, '/favorites', (item) => { item.meStatus = 503 })
+    await expect(page.getByRole('alert')).toContainText('즐겨찾기를 불러오지 못했어요')
+    await expect(page.getByRole('heading', { name: '로그인이 필요해요' })).toHaveCount(0)
+    server.meStatus = 200
+    await page.getByRole('button', { name: '다시 시도' }).click()
+    await expect(rows(page)).toHaveCount(7)
+  })
+
+  test('점검 중이면 처음 열 때는 점검 안내로 바뀌고, 목록을 보던 중에는 그 자리에 오류만 보인다', async ({ page }) => {
+    const down = (route: Route) => route.fulfill({ status: 503, json: error('maintenance') })
+    const server = await start(page, '/favorites')
+    await openRow(page, 'CORS')
+    server.list = down
+    await toggleFavorite(page, true).click()
+    await expect(page.getByRole('alert')).toContainText('즐겨찾기를 불러오지 못했어요')
+    await expect(rows(page)).toHaveCount(6)
+    await page.reload()
+    await expect(page.getByRole('heading', { name: '지금은 점검 중이에요' })).toBeVisible()
   })
 
   test('AC-7 빈 목록은 노트 목록으로, 오류는 다시 시도로 이어진다', async ({ page }) => {

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AccountMenu } from '../account/AccountMenu.tsx'
 import { useAuth } from '../auth/useAuth.ts'
@@ -21,19 +21,25 @@ export default function FavoritesPage() {
   const panelId = useId()
   const titleRef = useRef<HTMLHeadingElement>(null)
   // 로그인이 풀리면 이 화면 자리에 로그인 안내를 보이므로 따로 할 일이 없다.
-  const favorites = useFavorites({ onLoginRequired: () => titleRef.current?.focus(), focusFallback: () => [titleRef.current] })
+  const favorites = useFavorites({ ownScreen: true, onLoginRequired: () => titleRef.current?.focus(), focusFallback: () => [titleRef.current] })
   const { items, failure, load, session, attachRows } = favorites
   const visitor = auth.role === 'visitor'
-  const loggedOut = auth.status !== 'loading' && (visitor || favorites.loginRequired)
+  // 로그아웃(E02)하면 세션 번호가 먼저 바뀐다. 역할 확인(E03)을 기다리지 않고 목록 대신 로그인 안내를 보인다.
+  const [enteredIn] = useState(session)
+  const ended = session !== enteredIn
+  const loggedOut = ended || favorites.loginRequired || (auth.status === 'ready' && visitor)
+  // 로그인 상태를 확인하지 못한 것은 로그아웃이 아니다.
+  const unknown = auth.status === 'error' && !loggedOut
 
   useEffect(() => {
-    if (!visitor) load()
-  }, [visitor, session, load])
+    if (!visitor && !ended) load()
+  }, [visitor, ended, load])
 
   // 누르면 버튼이 사라지므로 포커스를 큰 제목으로 옮긴다.
   function retry() {
     titleRef.current?.focus()
-    favorites.reload()
+    if (unknown) void auth.refresh()
+    else favorites.reload()
   }
 
   return (
@@ -49,7 +55,7 @@ export default function FavoritesPage() {
         {loggedOut
           ? <Message title={M.loginTitle} body={M.loginBody} action={<LinkButton variant="primary" to={userPaths.login}>{M.login}</LinkButton>} />
           : <>
-            {failure ? <Message alert title={M.errors[failure]} action={<Button onClick={retry}>{M.retry}</Button>} />
+            {failure || unknown ? <Message alert title={M.errors[failure ?? 'failed']} action={<Button onClick={retry}>{M.retry}</Button>} />
               : items === null ? <p className={styles.loading} role="status">{M.loading}</p>
               : items.length === 0 ? <Message title={M.empty} body={M.emptyBody} action={<LinkButton to={userPaths.noteList}>{M.toNotes}</LinkButton>} /> : null}
             {items && items.length > 0 ? <ul className={styles.list} ref={attachRows}>

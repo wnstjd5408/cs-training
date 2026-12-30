@@ -111,8 +111,8 @@ function NoteList() {
   const subjectName = subjects.find((item) => String(item.id) === subject)?.name
 
   return <div className={styles.page}>
-    {/* 사이드바가 있는 폭에서는 설명 패널이 헤더 바로 아래에 붙어 있도록 헤더를 위에 고정한다 */}
-    <AppHeader title="CS 학습 노트" wide stickyOnWide={sidebar}
+    {/* 사이드바가 있거나 설명을 연 동안에는 패널이 헤더 바로 아래에 붙어 있도록 헤더를 위에 고정한다 */}
+    <AppHeader title="CS 학습 노트" wide stickyOnWide={sidebar || favorites.sheet.open}
       leadAction={sidebar ? <SidebarToggle ref={toggleRef} controls={sidebarId} closed={closed} onToggle={toggleSidebar} /> : null} actions={<>
       {auth.role === 'operator' && <Link className={styles.link} to={operatorPaths.home}>운영자 메뉴</Link>}
       {auth.role === 'visitor'
@@ -130,7 +130,7 @@ function NoteList() {
           <h1 ref={titleRef} tabIndex={-1} className={styles.heading}>{subject ? subjectName ?? '노트 목록' : '전체 노트'}</h1>
           {guidesShown ? null : closedLinks}
         </div> : <>
-          <h1 className={styles.heading}>과목</h1>
+          <h1 ref={titleRef} tabIndex={-1} className={styles.heading}>과목</h1>
           <div className={styles.toolbar}>
             <div className={styles.filters} role="group" aria-label="과목 선택">
               <Chip selected={!subject} onClick={() => selectSubject()}>전체</Chip>
