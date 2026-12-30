@@ -271,9 +271,18 @@ export function AgentPanel(props: AgentPanelProps) {
   const menuId = useId()
   const webNoteId = useId()
   const plusRef = useRef<HTMLButtonElement>(null)
-  const { web: webSearch, refresh: refreshWeb } = useWebSearch(controller, open && !closed && conversation?.origin !== 'wiki',
+  // 렌더마다 새 함수면 다시 넣기 카드가 Esc 처리를 다시 등록해, 나중에 연 + 메뉴보다 앞선다.
+  const focusInput = useCallback(() => inputRef.current?.focus({ preventScroll: true }), [])
+  const { web: webSearch, refresh: refreshWeb } = useWebSearch(controller, open && !closed && conversation?.origin !== 'wiki', (reason) => {
+    // 곧 사라질 '웹 ×'나 메뉴에 포커스가 있으면 입력 칸으로 옮긴다. 한도일 때는 메뉴가 남는다.
+    const active = document.activeElement
+    const chipFocused = active?.getAttribute('aria-describedby') === webNoteId && active !== inputRef.current
+    if (chipFocused || (reason === null && (active === plusRef.current || active?.closest(`#${CSS.escape(menuId)}`)))) focusInput()
+    // 기능이 돌아왔을 때 누르지 않은 메뉴와 웹이 저절로 켜지지 않게 둘 다 끈다.
+    if (reason === null) setMenuOpen(false)
     // 한도에 닿으면 켜 둔 웹을 끄고 까닭을 입력 칸 아래에 남긴다(F6-24e).
-    (reason) => onUi((current) => (current.web ? { web: false, webStopped: reason } : {})))
+    onUi((current) => (current.web ? { web: false, webStopped: reason } : {}))
+  })
   const webOn = webSearch !== null && ui.web
   const showMenu = menuOpen && webSearch !== null && !composerHidden
   const webStopped = webSearch?.status.available === false ? ui.webStopped : null
@@ -403,7 +412,6 @@ export function AgentPanel(props: AgentPanelProps) {
       props.onLoginRequired()
     }
   }
-  const focusInput = () => inputRef.current?.focus({ preventScroll: true })
   // 다음 질문의 선택 문맥 변경: 제외한 문맥(exclude_selection_ids)과 '현재 대화에 추가'로 고른 문장(add_selections)
   const contextChanges = (): Pick<AskOptions, 'exclude_selection_ids' | 'add_selections'> => {
     if (!conversation) return {}
@@ -499,6 +507,7 @@ export function AgentPanel(props: AgentPanelProps) {
   }
   const toggleWeb = () => {
     onUi({ web: !webOn, webStopped: null })
+    if (webOn) controller.stopWeb()
     // 켜면 메뉴를 닫고 입력 칸으로 간다(PRD 17.1). 끌 때는 바뀐 상태를 볼 수 있게 메뉴를 남긴다.
     if (webOn) return
     setMenuOpen(false)
@@ -673,7 +682,7 @@ export function AgentPanel(props: AgentPanelProps) {
           {hasPlus
             ? <div className={styles.composerRow}>
                 <button type="button" ref={plusRef} className={styles.plus} aria-label={M.options} aria-expanded={showMenu} aria-controls={menuId} onClick={toggleMenu}><PlusIcon /></button>
-                {webOn ? <WebChip describedBy={webNoteId} onOff={() => { onUi({ web: false }); plusRef.current?.focus({ preventScroll: true }) }} /> : null}
+                {webOn ? <WebChip describedBy={webNoteId} onOff={() => { onUi({ web: false }); controller.stopWeb(); plusRef.current?.focus({ preventScroll: true }) }} /> : null}
                 <span className={styles.composerSpace} />
                 {sendButtons}
               </div>

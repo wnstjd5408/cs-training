@@ -231,9 +231,9 @@ function webProgressOf(previous: WebProgress | null, data: WebEventData): WebPro
 }
 
 // E30의 turn.web으로 진행 표시를 잇는다. 목록은 오지 않으므로 앞서 받은 것이 있으면 남긴다.
-// 정리 단계로 넘어갔으면 검색은 끝난 것이다.
+// 정리 단계로 넘어갔으면 검색은 끝난 것이다. 스트림에서 끝(done·failed·skipped)을 이미 들었으면 그 값을 지킨다.
 function webProgressAt(previous: WebProgress | null, turn: AgentTurnRead): WebProgress | null {
-  if (!turn.web || previous?.status === 'done') return previous
+  if (!turn.web || (previous !== null && previous.status !== 'searching')) return previous
   const { status } = turn.web
   if (status === 'failed' || status === 'skipped') return { status }
   if (status === 'searching' && turn.step !== 'compose') return { status }
@@ -290,6 +290,12 @@ export class AgentConversationController {
   private setPending(run: Run, patch: Partial<PendingTurn>): void {
     if (this.run !== run || this.state.pending === null) return
     this.set({ pending: { ...this.state.pending, ...patch } })
+  }
+
+  // 첫 질문은 대화를 만든(E27) 뒤에 나간다. 그 사이에 웹을 끄면 아직 보내지 않은 질문도 웹 없이 보낸다.
+  stopWeb(): void {
+    const action = this.run?.action
+    if (action && this.state.pending?.phase === 'creating' && action.request.web_search) action.request = { ...action.request, web_search: false }
   }
 
   // 질문하기(W2·W4). 대화가 없으면 options.context로 E27을 먼저 부른다.

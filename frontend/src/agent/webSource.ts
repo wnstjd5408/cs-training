@@ -15,10 +15,14 @@ export function safeWebUrl(url: unknown): string | null {
   }
 }
 
-// 응답에 언어 값이 없어 글자로 짐작한다. 라틴 글자만 있으면 영어로 보고, 그 밖이면 언어를 표시하지 않는다.
+// 응답에 언어 값이 없어 글로 짐작한다. 라틴 글자만으로는 프랑스어·독일어도 영어가 되므로, 영어에만 흔한 낱말이 있을 때만 영어로 본다.
+// 확실하지 않으면 언어를 표시하지 않는다. 'in'·'on'·'an'처럼 다른 언어에도 있는 낱말은 넣지 않는다.
+const ENGLISH_WORDS = /\b(the|and|of|for|with|your|to|is|are|how|what|when|from|this|that)\b/i
 export function looksEnglish(...texts: (string | undefined)[]): boolean {
-  const letters = texts.join(' ').match(/\p{L}/gu) ?? []
-  return letters.length > 0 && letters.every((letter) => /[A-Za-z]/.test(letter))
+  const text = texts.join(' ')
+  const letters = text.match(/\p{L}/gu) ?? []
+  const latin = letters.filter((letter) => /[A-Za-z]/.test(letter))
+  return latin.length > letters.length * 0.9 && ENGLISH_WORDS.test(text)
 }
 
 // 검색한 날(한국 날짜, YYYY-MM-DD). 읽을 수 없는 값이면 null이다.

@@ -370,3 +370,136 @@ test('실패한 뒤 웹을 끄고 다시 시도하면 web_search를 끈 값으�
   await expect(panel.getByText('합성 답변 첫 절입니다')).toBeVisible()
   expect(await sentWeb(page)).toEqual([true, false])
 })
+
+// --- 코드 리뷰에서 더한 시험(2026-12-30) ---
+
+// 'AI 생성' 상자는 답을 만드는 중에도 보인다. 개수까지 있는 이름은 끝난 답에만 붙는다.
+const answer = (panel: Locator) => panel.getByRole('group', { name: /^AI 생성 노트 \d/ }).last()
+
+test('AC-47 추천 질문은 켜 둔 웹으로도 찾고, AC-39 새 대화로 질문은 웹을 끄고 보낸다', async ({ page }) => {
+  await login(page)
+  const panel = await openPanel(page)
+  await turnOn(panel)
+  await ask(panel)
+  await panel.getByRole('button', { name: '합성 추천 질문 하나' }).click()
+  await expect.poll(() => sentWeb(page)).toEqual([true, true])
+  await expect(panel.getByRole('button', { name: '합성 추천 질문 하나' })).toBeVisible({ timeout: 10_000 })
+  await mock(page, 'topic_check')
+  await ask(panel, '운영체제의 교착 상태는 뭐야?')
+  await expect(panel.getByRole('button', { name: '새 대화로 질문' })).toBeVisible({ timeout: 10_000 })
+  await mock(page, 'answered')
+  await panel.getByRole('button', { name: '새 대화로 질문' }).click()
+  await expect.poll(() => sentWeb(page)).toEqual([true, true, true, false])
+  await expect(chip(panel)).toHaveCount(0)
+})
+
+test('의미 확인에 답할 때도 켜 둔 웹 값을 보낸다', async ({ page }) => {
+  await login(page)
+  const panel = await openPanel(page)
+  await turnOn(panel)
+  await mock(page, 'clarify')
+  await ask(panel)
+  const option = panel.getByRole('button', { name: '합성 뜻 하나' })
+  await expect(option).toBeVisible({ timeout: 10_000 })
+  await mock(page, 'answered')
+  await option.click()
+  await expect.poll(() => sentWeb(page)).toEqual([true, true])
+})
+
+for (const on of [true, false]) {
+  test(`같은 질문 다시 하기는 지금 스위치 값(${on ? '켬' : '끔'})으로 보낸다`, async ({ page }) => {
+    await login(page)
+    const panel = await openPanel(page)
+    await turnOn(panel)
+    await ask(panel)
+    await expect(answer(panel)).toBeVisible({ timeout: 10_000 })
+    await page.evaluate(async () => {
+      const m = await import(/* @vite-ignore */ '/src/api/mocks/agent.ts')
+      m.revokeAgentMockSources()
+    })
+    await panel.getByRole('button', { name: /^노트 \[1\]/ }).first().click()
+    const again = panel.getByRole('button', { name: '같은 질문 다시 하기' })
+    await expect(again).toBeVisible({ timeout: 10_000 })
+    if (!on) await chip(panel).click()
+    await again.click()
+    await expect.poll(() => sentWeb(page)).toEqual([true, on])
+  })
+}
+
+for (const status of ['unavailable', 'missing'] as const) {
+  test(`켜 둔 사이 E34가 ${status}이 되면 웹을 끄고, 돌아와도 저절로 켜지지 않는다`, async ({ page }) => {
+    await login(page)
+    const panel = await openPanel(page)
+    await turnOn(panel)
+    await web(page, { status })
+    await ask(panel)
+    await expect(answer(panel)).toBeVisible({ timeout: 10_000 })
+    await expect(plus(panel)).toHaveCount(0)
+    await web(page, { status: 'available' })
+    await panel.getByRole('button', { name: '닫기', exact: true }).click()
+    await openPanel(page)
+    await expect(plus(panel)).toBeVisible()
+    await expect(chip(panel)).toHaveCount(0)
+    await expect(menu(panel)).toHaveCount(0)
+  })
+}
+
+test('메뉴를 연 사이 기능이 사라지면 포커스를 입력 칸에 두고, 돌아와도 메뉴가 저절로 열리지 않는다', async ({ page }) => {
+  await login(page)
+  const panel = await openPanel(page)
+  await expect(plus(panel)).toBeVisible()
+  await web(page, { status: 'unavailable' })
+  await plus(panel).click()
+  await expect(plus(panel)).toHaveCount(0)
+  await expect(input(panel)).toBeFocused()
+  await web(page, { status: 'available' })
+  await panel.getByRole('button', { name: '닫기', exact: true }).click()
+  await openPanel(page)
+  await expect(plus(panel)).toBeVisible()
+  await expect(menu(panel)).toHaveCount(0)
+})
+
+test('다시 넣기 확인 카드 위에 + 메뉴를 열면 Esc는 메뉴부터 닫는다', async ({ page }) => {
+  await login(page)
+  const panel = await openPanel(page)
+  await mock(page, 'answered', 2000)
+  await ask(panel)
+  await panel.getByRole('button', { name: '중단', exact: true }).click()
+  const reinsert = panel.getByRole('button', { name: '중단한 질문 다시 넣기' })
+  await expect(reinsert).toBeVisible({ timeout: 10_000 })
+  await input(panel).fill('쓰던 글')
+  await reinsert.click()
+  const cancel = panel.getByRole('button', { name: '취소', exact: true })
+  await expect(cancel).toBeVisible()
+  const reads = () => page.evaluate(async () => {
+    const m = await import(/* @vite-ignore */ '/src/api/mocks/agent.ts')
+    return m.agentMockWebStatusReads()
+  })
+  const before = await reads()
+  await plus(panel).click()
+  await expect(toggle(panel)).toBeFocused()
+  await expect.poll(reads).toBeGreaterThan(before)
+  await page.keyboard.press('Escape')
+  await expect(menu(panel)).toHaveCount(0)
+  await expect(cancel).toBeVisible()
+  await expect(plus(panel)).toBeFocused()
+})
+
+test('인용 버튼의 누르는 영역은 글줄(26px)을 넘지 않는다', async ({ page }) => {
+  await login(page)
+  const panel = await openPanel(page)
+  await turnOn(panel)
+  await ask(panel)
+  const pill = answer(panel).getByRole('button', { name: /^노트 \[1\]/ }).first()
+  await expect(pill).toBeVisible({ timeout: 10_000 })
+  expect(await pill.evaluate((el) => parseFloat(getComputedStyle(el, '::after').height))).toBeLessThanOrEqual(26)
+})
+
+test('영어로 확인된 글만 영어로 본다', async ({ page }) => {
+  await page.goto('/login')
+  const result = await page.evaluate(async (titles) => {
+    const m = await import(/* @vite-ignore */ '/src/agent/webSource.ts')
+    return titles.map((title: string) => m.looksEnglish(title))
+  }, ['Edit attributes for your load balancer', 'A delay of 5 μs is added to the request', 'Configurer un groupe de cibles', 'Panoramica del bilanciamento del carico', 'Einrichten eines Load Balancers', '로드 밸런서 for the web', ''])
+  expect(result).toEqual([true, true, false, false, false, false, false])
+})

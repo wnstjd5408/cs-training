@@ -20,17 +20,20 @@ export function webLimitOf(status: WebSearchStatus | null | undefined): WebLimit
 }
 
 // source는 대화를 가진 객체(controller)다. 대화 주인이 바뀌면(다른 노트, 다시 로그인) 앞의 상태를 버리고 다시 묻는다.
-export function useWebSearch(source: object, enabled: boolean, onLimit: (reason: WebLimitReason) => void): {
+// onLost: 웹을 더 쓸 수 없게 됐다. 한도면 그 까닭을, 기능이 사라졌으면(unavailable·404·로그인 끊김) null을 준다.
+export function useWebSearch(source: object, enabled: boolean, onLost: (reason: WebLimitReason | null) => void): {
   web: WebSearch | null
   refresh: (afterTurn: string | null) => void
 } {
   const [held, setHeld] = useState<{ source: object; web: WebSearch } | null>(null)
   const last = useRef(0)
-  const latest = useRef(onLimit)
+  const latest = useRef({ onLost, source })
   useEffect(() => {
-    latest.current = onLimit
+    latest.current = { onLost, source }
   })
   const refresh = useCallback((afterTurn: string | null) => {
+    // 앞 대화의 질문이 뒤늦게 끝나며 부른 것이면 버린다. 지금 대화가 받을 상태를 밀어내지 않게 한다.
+    if (latest.current.source !== source) return
     last.current += 1
     const at = last.current
     readWebSearchStatus().then(
@@ -38,11 +41,15 @@ export function useWebSearch(source: object, enabled: boolean, onLimit: (reason:
         if (last.current !== at) return
         setHeld(usable(status) ? { source, web: { status, afterTurn } } : null)
         const limit = webLimitOf(status)
-        if (limit) latest.current(limit)
+        if (limit) latest.current.onLost(limit)
+        else if (!usable(status)) latest.current.onLost(null)
       },
       (error: unknown) => {
         // 이미 아는 상태가 있으면 잠깐의 실패로 스위치를 없애지 않는다. 기능이 사라졌거나(404) 세션이 끝났으면 버린다.
-        if (last.current === at && (isApiError(error, 'not_found') || isApiError(error, 'login_required'))) setHeld(null)
+        if (last.current === at && (isApiError(error, 'not_found') || isApiError(error, 'login_required'))) {
+          setHeld(null)
+          latest.current.onLost(null)
+        }
       },
     )
   }, [source])

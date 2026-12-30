@@ -8,9 +8,9 @@
 .citation:hover { background: var(--surface-300); }
 .citation:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
-/* 웹도 함께 찾은 답변의 인용(F6-24c): '노트 [1]'·'웹 [2]' 알약. 보이는 크기는 두고 터치 목표만 위아래로 넓힌다. */
+/* 웹도 함께 찾은 답변의 인용(F6-24c): '노트 [1]'·'웹 [2]' 알약. 보이는 크기는 두고 터치 목표만 글줄(26px) 안에서 넓힌다. 더 넓히면 아랫줄 인용이 윗줄 인용을 가린다. */
 .webCitation { position: relative; display: inline-flex; align-items: center; gap: 3px; padding: 0 var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--surface-100); color: var(--ink); font: inherit; font-size: 12px; line-height: 18px; font-weight: 600; vertical-align: middle; white-space: nowrap; cursor: pointer; }
-.webCitation::after { content: ''; position: absolute; inset: -12px 0; }
+.webCitation::after { content: ''; position: absolute; inset: -3px 0; }
 /* 본문 링크의 밑줄(NoteBody .body a)보다 앞서게 한다 */
 a.webCitation.webCitation { text-decoration: none; }
 .webCitation:hover { background: var(--surface-300); }
