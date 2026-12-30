@@ -16,7 +16,7 @@
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -95,6 +95,11 @@ _OPEN, _CLOSE = "<<<", ">>>"
 def _data(text: str) -> str:
     """자료 구역의 경계 표시(<<< >>>)를 자료 안에서 흉내 내지 못하게 바꾼다(spec 8절 프롬프트 주입)."""
     return text.replace(_OPEN, "‹‹‹").replace(_CLOSE, "›››")
+
+
+def _web_data(text: str) -> str:
+    """웹 글의 [1]을 (1)로 바꾼다. 모델이 옮겨 적으면 근거 1번의 인용으로 읽히기 때문이다. 저장하는 글은 바꾸지 않는다."""
+    return re.sub(r"\[(\d+)\]", r"(\1)", _data(text))
 
 
 def _cut(text: str, limit: int) -> str:
@@ -238,8 +243,8 @@ def build_prompt(data: PromptInput) -> str:
     if web:
         parts.append(_block("근거 문단", "\n\n".join(paragraphs) or "(없음)"))
         excerpts = [
-            f"[{number}] 제목: {_data(_cut(paragraph.title, MAX_SOURCE_TITLE_CHARS))}\n"
-            f"{_data(_cut(paragraph.text, MAX_WEB_EXCERPT_CHARS))}"
+            f"[{number}] 제목: {_web_data(_cut(paragraph.title, MAX_SOURCE_TITLE_CHARS))}\n"
+            f"{_web_data(_cut(paragraph.text, MAX_WEB_EXCERPT_CHARS))}"
             for number, paragraph in enumerate(web, start=len(documents) + 1)
         ]
         parts.append(_block("웹 자료", "\n\n".join(excerpts)))
@@ -338,6 +343,21 @@ def citations(text: str) -> set[int]:
     """본문의 인용 번호 [n]. 코드 블록과 인라인 코드 안의 [0] 같은 글자는 인용으로 보지 않는다."""
     stripped = _INLINE_CODE.sub(" ", _FENCED.sub("\n", text))
     return {int(number) for number in _CITATION.findall(stripped)}
+
+
+_CODE_OR_CITATION = re.compile(rf"{_FENCED.pattern}|{_INLINE_CODE.pattern}| ?{_CITATION.pattern}", re.DOTALL)
+
+
+def without_citations(text: str, refs: Collection[int]) -> str:
+    """본문에서 refs의 인용 번호와 그 앞의 빈칸 하나를 뺀다. citations처럼 코드 안의 [0] 같은 글자는 그대로 둔다."""
+    if not refs:
+        return text
+
+    def replace(match: re.Match[str]) -> str:
+        number = match[match.re.groups]
+        return "" if number is not None and int(number) in refs else match[0]
+
+    return _CODE_OR_CITATION.sub(replace, text)
 
 
 def _clean(value: Any, limit: int, reason: str, *, required: bool = True) -> str | None:

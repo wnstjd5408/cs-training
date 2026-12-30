@@ -79,6 +79,7 @@ from app.agent_output import (
     parse_output,
     source_rows,
     usable_paragraphs,
+    without_citations,
 )
 from app.agent_quiz_material import make_quiz_material
 from app.agent_retrieval import Paragraph, RetrievalContext, Retriever, get_retriever
@@ -257,6 +258,7 @@ def _answer_text(result: dict[str, Any]) -> str | None:
     """이전 대화 문맥에 넣을 답 요약. 설명 본문이 있는 결과와 의미 확인, 근거 없음 안내를 쓴다.
 
     근거 없음 턴도 질문은 대화의 흐름이다. 빼면 "그 방식"이 그보다 앞의 답을 가리키게 된다(MEG-275 4-C 리뷰).
+    웹 출처의 인용 번호([6]~[8])는 뺀다. 웹이 없는 다음 질문에서 모델이 따라 쓰면 근거 범위를 벗어난다(MEG-389).
     """
     if result.get("state") == "clarify":
         return result["clarify"]["prompt"]
@@ -264,7 +266,8 @@ def _answer_text(result: dict[str, Any]) -> str | None:
         return NO_EVIDENCE_CONTEXT
     sections = result.get("sections")
     if isinstance(sections, list) and sections:
-        return "\n".join(section.get("body", "") for section in sections if isinstance(section, dict))
+        web = {source["ref"] for source in result.get("sources") or [] if source.get("source_kind") == "web"}
+        return "\n".join(without_citations(section.get("body", ""), web) for section in sections if isinstance(section, dict))
     return None
 
 
@@ -1118,7 +1121,11 @@ def prepare_turn(
     topic = access.conversation.get("topic_label") or ""
     try:
         if web_plan is not None:
-            supabase.request_agent_turn_web(user.user_id, turn_id)
+            try:
+                supabase.request_agent_turn_web(user.user_id, turn_id)
+            except (SupabaseUnavailable, SupabaseConfigError) as error:
+                # 실행 중에 searching으로 보이지 않을 뿐이다. 턴을 끝낼 때 agent_finish_turn이 web_requested도 적는다.
+                logger.warning("stage=web turn_id=%s request_mark_failed=%s", turn_id, type(error).__name__)
         limiter.check(AI_AGENT, f"user:{user.user_id}")
         # Q4 상한을 모두 채운 최대 예약액으로 남은 한도를 본다. 예약은 하지 않는다(spec E29 3단계).
         spec = CALL_SPECS[KIND_AGENT]

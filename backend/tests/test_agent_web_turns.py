@@ -22,6 +22,7 @@ from app.agent_output import (
     correction_allowed,
     max_prompt_chars,
     max_prompt_tokens,
+    without_citations,
 )
 from app.agent_retrieval import WIKI_ENV, FixedRetriever, NoEvidenceRetriever, Paragraph
 from app.agent_web_search import WEB_SEARCH_ENV, WebSearchFailed, get_web_search
@@ -82,7 +83,7 @@ class WebFake(TurnFake):
         self.searches: dict[str, dict] = {}
         self.used_today = 0
         self.used_month = 0
-        self.reserve_down = self.record_down = False
+        self.request_down = self.reserve_down = self.record_down = False
         self.writers: set[str] = set()
         self.counts: list[tuple] = []
 
@@ -92,6 +93,8 @@ class WebFake(TurnFake):
 
     def request_agent_turn_web(self, user_id, turn_id):
         self._db("request_agent_turn_web")
+        if self.request_down:
+            raise SupabaseUnavailable("down")
         self.turns[turn_id]["web_requested"] = True
 
     def reserve_web_search(self, user_id, turn_id, daily_limit, monthly_limit, cost_usd):
@@ -125,13 +128,15 @@ class WebFake(TurnFake):
     def finish_agent_turn(self, payload):
         changed = super().finish_agent_turn(payload)
         if changed and payload.get("p_web_status") is not None:
-            self.turns[payload["p_turn_id"]].update(web_status=payload["p_web_status"], web_reason=payload["p_web_reason"])
+            self.turns[payload["p_turn_id"]].update(
+                web_requested=True, web_status=payload["p_web_status"], web_reason=payload["p_web_reason"])
         return changed
 
 
 @pytest.fixture
 def fake(monkeypatch):
     monkeypatch.setenv(WEB_SEARCH_ENV, "1")
+    monkeypatch.setenv("AI_AUTH_MODE", "task_role")
     return make_fake(monkeypatch, WebFake)
 
 
@@ -278,6 +283,46 @@ def test_titles_and_extracts_cannot_close_the_data_block_and_are_never_logged(cl
     assert "stage=web" in caplog.text and "SECRET" not in caplog.text
 
 
+def test_numbers_in_brackets_in_the_web_text_are_not_citations_in_the_prompt_only(client, fake, bedrock, search):
+    search.results = [raw(1, title="Title [1]", text=f"{TEXT} See [1], [12] and [[2]] [note].")]
+    bedrock.replies = [citing(3)]
+    parsed = events(ask(client, fake.conversation(A), body=web_body()))
+    block = bedrock.prompts[0].split("<<<웹 자료 시작>>>")[1].split("<<<웹 자료 끝>>>")[0]
+    assert block == f"\n[3] 제목: Title (1)\n{TEXT} See (1), (12) and [(2)] [note].\n"
+    # 저장하고 보여 주는 글은 받은 그대로다.
+    [stored] = fake.sources
+    [shown] = parsed[-1][1]["result"]["sources"]
+    for source in (stored, shown):
+        assert source["title"] == "Title [1]" and source["excerpt"] == f"{TEXT} See [1], [12] and [[2]] [note]."
+    assert web_events(parsed)[-1]["results"][0]["title"] == "Title [1]"
+
+
+def test_an_earlier_web_answer_enters_the_next_prompt_without_its_web_markers(client, fake, bedrock):
+    cid = fake.conversation(A)
+    body = "노트 [1] 웹 [3], 함께 [2][4]. `a[3]`\n```\nb[4]\n```\n끝 [3]"
+    bedrock.replies = [bedrock_reply(answer_json(sections=[{"body": body}])), citing(1)]
+    first = events(ask(client, cid, body=web_body()))[-1][1]
+    assert first["result"]["sections"][0]["body"] == body
+    second = events(ask(client, cid, body=web_body("다음 질문", web_search=False)))[-1][1]
+    assert second["status"] == "completed"
+    assert "답 1: 노트 [1] 웹, 함께 [2]. `a[3]`\n```\nb[4]\n```\n끝\n" in bedrock.prompts[1]
+
+
+def test_an_earlier_answer_without_web_sources_enters_the_prompt_as_it_was(client, fake, bedrock):
+    cid = fake.conversation(A)
+    body = "노트 [1]  [2] `x[1]` 끝"
+    bedrock.replies = [bedrock_reply(answer_json(sections=[{"body": body}])), citing(1)]
+    for text in ("첫 질문", "다음 질문"):
+        events(ask(client, cid, body=web_body(text, web_search=False)))
+    assert f"답 1: {body}\n" in bedrock.prompts[1]
+
+
+def test_only_the_given_citations_are_removed():
+    assert without_citations("a [6] b[7], [8][1] [06] [66]", {6, 7, 8}) == "a b,[1] [66]"
+    text = "a [6]  b"
+    assert without_citations(text, set()) is text
+
+
 # --- AC-2: 검색하지 않는 여섯 경우 ---
 
 
@@ -388,6 +433,32 @@ def test_a_db_error_around_the_search_does_not_fail_the_turn(client, fake, searc
         assert search.queries == [] and turn["web"]["status"] == "failed"
     else:
         assert [r["status"] for r in fake.searches.values()] == ["reserved"]
+
+
+def test_a_failed_request_mark_does_not_fail_the_turn(client, fake, search, caplog):
+    """web_requested를 먼저 적지 못해도 답하고, 끝낼 때 agent_finish_turn이 함께 적는다."""
+    fake.request_down = True
+    seen = []
+    search.during = lambda: seen.append(get(client, f"/api/ai/turns/{last_turn(fake)['id']}").json())
+    cid = fake.conversation(A)
+    with caplog.at_level(logging.WARNING, logger="app"):
+        turn = events(ask(client, cid, body=web_body()))[-1][1]
+    assert turn["status"] == "completed" and turn["web"]["status"] == "not_found"
+    assert last_turn(fake)["web_requested"] is True and len(search.queries) == 1
+    assert "request_mark_failed=SupabaseUnavailable" in caplog.text
+    # 적지 못한 동안에는 searching으로 읽히지 않는다.
+    assert seen[0]["status"] == "running" and seen[0]["web"] is None
+
+
+def test_a_turn_stopped_before_its_web_status_is_saved_after_a_failed_mark(client, fake, search, bedrock):
+    fake.request_down = True
+    search.during = lambda: cancel(client, last_turn(fake)["id"])
+    cid = fake.conversation(A)
+    turn = events(ask(client, cid, body=web_body()))[-1][1]
+    assert turn["status"] == "cancelled" and turn["web"] is None and bedrock.calls == 0
+    assert not last_turn(fake).get("web_requested")
+    assert [r["status"] for r in fake.searches.values()] == ["ok"]
+    assert get(client, f"/api/ai/conversations/{cid}").json()["turns"] == [turn]
 
 
 def test_a_turn_stopped_before_the_reservation_is_not_searched(fake, store, bedrock, search, monkeypatch):
@@ -594,6 +665,15 @@ def test_the_status_is_unavailable_without_reading_counts(client, fake, monkeypa
     monkeypatch.setenv(WIKI_ENV, wiki)
     assert status_of(client).json() == {"available": False, "reason": "unavailable"}
     assert fake.counts == []
+
+
+def test_a_deployment_without_the_task_role_neither_reserves_nor_counts(client, fake, search, monkeypatch):
+    monkeypatch.setenv("AI_AUTH_MODE", "api_key")
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "synthetic")
+    assert status_of(client).json() == {"available": False, "reason": "unavailable"} and fake.counts == []
+    turn = events(ask(client, fake.conversation(A), body=web_body()))[-1][1]
+    assert turn["status"] == "completed" and turn["web"] == {"status": "skipped", "reason": "unavailable"}
+    assert search.queries == [] and fake.searches == {} and "reserve_web_search" not in fake.calls
 
 
 def test_the_status_needs_a_login(client):
