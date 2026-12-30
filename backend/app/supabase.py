@@ -13,7 +13,8 @@ import logging
 import os
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from math import ceil
 from dataclasses import dataclass
@@ -1054,8 +1055,8 @@ class SupabaseClient:
     # 응답과 가림 판정에 쓰는 열만 읽는다. 원장·실행 기록 열(ledger_id·model_id 등)과 출처 원문(paragraph_snapshot)은 읽지 않는다.
     _AGENT_TURN_COLUMNS = (
         "id,conversation_id,seq,question_kind,question_text,preset,from_turn_id,status,failure,step,"
-        "paragraph_count,result,lease_expires_at,created_at,finished_at,"
-        "ai_turn_sources(ref,source_kind,source_id,cited_revision,title,section,excerpt)"
+        "paragraph_count,result,lease_expires_at,created_at,finished_at,web_requested,web_status,web_reason,"
+        "ai_turn_sources(ref,source_kind,source_id,cited_revision,title,section,excerpt,url)"
     )
 
     def create_agent_conversation(self, fields: dict[str, Any]) -> dict[str, Any] | None:
@@ -1246,6 +1247,76 @@ class SupabaseClient:
     def finish_agent_turn(self, payload: dict[str, Any]) -> bool:
         """E29 10단계: agent_finish_turn(조건부 전이). running이던 턴을 바꿨으면 True, 이미 끝났거나 없으면 False다."""
         return self.rpc("agent_finish_turn", payload) is True
+
+    def request_agent_turn_web(self, user_id: str, turn_id: str) -> None:
+        """E29: 웹 검색을 켠 질문이라고 턴에 적는다(MEG-389). 선점 바로 뒤에 부른다. running인 턴만 바꾼다."""
+        response = self._db_request(
+            "PATCH",
+            "/ai_turns",
+            params={
+                "id": f"eq.{uuid.UUID(turn_id)}",
+                "user_id": f"eq.{uuid.UUID(user_id)}",
+                "status": "eq.running",
+            },
+            json={"web_requested": True},
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
+        )
+        if response.status_code not in (200, 204):
+            raise SupabaseConfigError(f"ai_turns web status {response.status_code}")
+
+    def reserve_web_search(
+        self, user_id: str, turn_id: str, daily_limit: int, monthly_limit: int, cost_usd: Decimal
+    ) -> str:
+        """웹 검색 1회를 예약한다(ai_web_reserve). reserved일 때만 검색을 보낸다."""
+        return self.rpc(
+            "ai_web_reserve",
+            {
+                "p_user_id": user_id,
+                "p_turn_id": turn_id,
+                "p_user_daily_limit": daily_limit,
+                "p_monthly_limit": monthly_limit,
+                "p_cost_usd": str(cost_usd),
+            },
+        )
+
+    def finish_web_search(
+        self, turn_id: str, status: str, result_count: int | None, kept_count: int | None, now_iso: str
+    ) -> None:
+        """예약한 검색의 결과를 적는다. reserved인 행만 바꾸므로 끝난 기록을 덮어쓰지 않는다."""
+        response = self._db_request(
+            "PATCH",
+            "/ai_web_searches",
+            params={"turn_id": f"eq.{uuid.UUID(turn_id)}", "status": "eq.reserved"},
+            json={
+                "status": status,
+                "result_count": result_count,
+                "kept_count": kept_count,
+                "finished_at": now_iso,
+            },
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
+        )
+        if response.status_code not in (200, 204):
+            raise SupabaseConfigError(f"ai_web_searches finish status {response.status_code}")
+
+    def count_web_searches(self, first_day: date, end_day: date, user_id: str | None = None) -> int:
+        """한국 날짜가 first_day 이상 end_day 미만인 검색 수(E34). user_id가 없으면 전체를 센다.
+
+        행을 받아 세지 않고 Content-Range의 전체 수를 쓴다. PostgREST가 한 번에 주는 행 수에는 상한이 있다.
+        """
+        params = {
+            "select": "turn_id",
+            "and": f"(kst_date.gte.{first_day.isoformat()},kst_date.lt.{end_day.isoformat()})",
+            "limit": "1",
+        }
+        if user_id is not None:
+            params["user_id"] = f"eq.{uuid.UUID(user_id)}"
+        response = self._db_request(
+            "GET", "/ai_web_searches", params=params, headers={**self._db_headers(), "Prefer": "count=exact"}
+        )
+        total = response.headers.get("Content-Range", "").rpartition("/")[2]
+        if response.status_code not in (200, 206) or not total.isdigit():
+            raise SupabaseConfigError(f"ai_web_searches count status {response.status_code}")
+        return int(total)
 
     def exclude_agent_selections(self, conversation_id: str, selection_ids: list[str], now_iso: str) -> None:
         """E29 exclude_selection_ids: 대화의 선택 문맥을 이번 턴부터 뺀다. 이미 뺀 선택은 그대로 둔다."""
