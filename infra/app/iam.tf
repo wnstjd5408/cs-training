@@ -12,6 +12,8 @@ locals {
   regional_fm_arn = "arn:aws:bedrock:${var.bedrock_region}::foundation-model/${var.bedrock_model_id}"
   global_fm_arn   = "arn:aws:bedrock:::foundation-model/${var.bedrock_model_id}"
   titan_arn       = "arn:aws:bedrock:${var.home_region}::foundation-model/${var.nrag_embedding_model_id}"
+  # AWS가 소유한 웹 검색 도구다. 리전은 도쿄로 고정한다(PRD D14). 앱도 코드의 상수로 도쿄만 부른다.
+  web_search_arn = "arn:aws:bedrock-agentcore:ap-northeast-1:aws:tool/web-search.v1"
 
   deploy_environment = { for e in var.environments : e => "app-deploy-${e}" }
 
@@ -179,6 +181,13 @@ resource "aws_iam_role_policy" "task" {
         Action    = "bedrock:InvokeModel"
         Resource  = local.titan_arn
         Condition = { StringEquals = { "aws:RequestedRegion" = var.home_region } }
+      },
+      # CS Agent 웹 검색(MEG-388). 켜고 끄는 것은 CS_AGENT_WEB_SEARCH_ENABLED가 맡는다.
+      {
+        Sid      = "AgentWebSearch"
+        Effect   = "Allow"
+        Action   = "bedrock-agentcore:InvokeWebSearch"
+        Resource = local.web_search_arn
       },
     ]
   })

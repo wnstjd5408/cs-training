@@ -400,10 +400,11 @@ run "stg_only_by_default" {
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_role_policy.task["stg"].policy).Statement : s.Sid] == ["InferenceProfile", "RegionalModel", "GlobalModel", "NragDataApiQuery", "NragQuerySecret", "NragTitanEmbedding"] && alltrue([
+    condition = [for s in jsondecode(aws_iam_role_policy.task["stg"].policy).Statement : s.Sid] == ["InferenceProfile", "RegionalModel", "GlobalModel", "NragDataApiQuery", "NragQuerySecret", "NragTitanEmbedding", "AgentWebSearch"] && alltrue([
       for s in jsondecode(aws_iam_role_policy.task["stg"].policy).Statement : s.Effect == "Allow" && s.Resource != "*" && (
         s.Sid == "NragDataApiQuery" ? s.Action == "rds-data:ExecuteStatement" && s.Resource == data.aws_rds_cluster.nrag.arn :
         s.Sid == "NragQuerySecret" ? s.Action == "secretsmanager:GetSecretValue" && s.Resource == data.aws_secretsmanager_secret.nrag_reader["stg"].arn :
+        s.Sid == "AgentWebSearch" ? s.Action == "bedrock-agentcore:InvokeWebSearch" && s.Resource == "arn:aws:bedrock-agentcore:ap-northeast-1:aws:tool/web-search.v1" :
         s.Sid == "InferenceProfile" ? s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:ap-northeast-2:000000000000:inference-profile/global.openai.gpt-6-luna" && s.Condition == { StringEquals = { "aws:RequestedRegion" = "ap-northeast-2" } } :
         s.Sid == "RegionalModel" ? s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:ap-northeast-2::foundation-model/openai.gpt-6-luna" && s.Condition == { StringEquals = {
           "aws:RequestedRegion"         = "ap-northeast-2"
@@ -416,7 +417,7 @@ run "stg_only_by_default" {
         s.Action == "bedrock:InvokeModel" && s.Resource == "arn:aws:bedrock:ap-northeast-2::foundation-model/amazon.titan-embed-text-v2:0" && s.Condition == { StringEquals = { "aws:RequestedRegion" = "ap-northeast-2" } }
       )
     ])
-    error_message = "The task role may only call Bedrock (region-bound), query NRAG with its own reader secret, and nothing else."
+    error_message = "The task role may only call Bedrock (region-bound), query NRAG with its own reader secret, call the Tokyo web search tool, and nothing else."
   }
 
   assert {
@@ -681,6 +682,34 @@ run "reject_blank_image_storage_in_prd" {
   }
 
   expect_failures = [var.app_settings]
+}
+
+run "web_search_flag_reaches_the_backend" {
+  command = apply
+
+  variables {
+    app_settings = {
+      stg = {
+        SUPABASE_URL                = "https://stg.example.supabase.co"
+        NOTE_IMAGE_BUCKET           = "stg-notes"
+        GLOSSARY_IMAGE_BUCKET       = "stg-glossary"
+        AI_DAILY_BUDGET_USD         = "1"
+        AI_MONTHLY_BUDGET_USD       = "10"
+        AI_INPUT_USD_PER_MTOK       = "1"
+        AI_OUTPUT_USD_PER_MTOK      = "2"
+        AUTH_PROVIDER               = "supabase"
+        IMAGE_STORAGE               = "supabase"
+        CS_AGENT_WEB_SEARCH_ENABLED = "1"
+      }
+    }
+  }
+
+  assert {
+    condition = contains([
+      for c in jsondecode(aws_ecs_task_definition.app["stg"].container_definitions) : c.environment if c.name == "backend"
+    ][0], { name = "CS_AGENT_WEB_SEARCH_ENABLED", value = "1" })
+    error_message = "The backend must receive CS_AGENT_WEB_SEARCH_ENABLED from app_settings."
+  }
 }
 
 run "image_storage_reaches_the_backend" {
