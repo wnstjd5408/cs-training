@@ -134,12 +134,27 @@ $env:NOTION_IMPORT_TEST_CONTAINER = "sql-test"
 $env:EMPHASIS_TEST_CONTAINER = "sql-test"
 $env:NOTE_WRITE_TEST_CONTAINER = "sql-test"
 uv run pytest tests/integration -q
+$env:SQL_TEST_SCHEMA = "aurora"   # 같은 시험을 Aurora 스키마(db/migrations/)에서 실행
+uv run pytest tests/integration -q
+Remove-Item Env:SQL_TEST_SCHEMA
 docker stop sql-test
 ```
 
+첫 실행은 `supabase/migrations/`를 적용하고, 두 폴더의 구조가 같은지도 비교합니다. 비교가 실패하면 [db/README.md](../db/README.md)의 "비교 시험이 실패할 때"를 봅니다.
+
 시험 하나만 돌리려면 해당 파일의 환경변수 하나만 설정하면 됩니다. 예를 들어 AI 원장 시험은 `AI_LEDGER_TEST_CONTAINER`만 설정하고 `tests/integration/test_ai_ledger_sql.py`를 실행합니다.
 
-**pg_cron 예약 시험 (로컬 전용)**: 일반 PostgreSQL에는 `pg_cron`이 없어서 CS Agent 대화 정리 예약(`agent-purge-expired`)은 Supabase Postgres 이미지로 따로 확인합니다. 이 시험은 CI가 모으지 않으므로 파일 경로를 직접 넘깁니다. 실행법은 `tests/integration/agent_purge_cron_local.py` 맨 위 설명에 있습니다.
+**PostgREST 시험**: 앱의 DB 메서드 전부를 실제 PostgREST에 붙여 확인합니다(MEG-364). `POSTGREST_CLIENT_TEST`를 `1`로 설정해야 실행되고, 설정하지 않으면 건너뜁니다. 컨테이너를 미리 띄울 필요는 없지만 Docker가 켜져 있어야 합니다. 꺼져 있으면 시험이 실패합니다. 시험이 `meg364-`로 시작하는 컨테이너 두 개를 만들고 끝나면 지웁니다.
+
+```powershell
+$env:POSTGREST_CLIENT_TEST = "1"
+uv run pytest tests/integration/test_postgrest_client.py -q
+Remove-Item Env:POSTGREST_CLIENT_TEST
+```
+
+`supabase.py`, `ai_ledger.py`, `rate_limit.py`에 DB 메서드를 더하면 이 파일에도 그 메서드를 부르는 시험을 더합니다. 빠뜨리면 마지막 시험이 메서드 이름을 알려 주며 실패합니다. 그래서 `-k`로 일부만 고르면 마지막 시험은 실패하는 것이 정상입니다. DB 요청은 `_db_request`, `_select`, `rpc`로만 보냅니다. `/rest/v1` 경로를 직접 쓰면 단위 시험 `tests/test_db_rest_settings.py`가 실패합니다.
+
+**pg_cron 예약 시험 (로컬 전용)**: 일반 PostgreSQL에는 `pg_cron`이 없어서 CS Agent 대화 정리 예약(`agent-purge-expired`)은 Supabase Postgres 이미지로 따로 확인합니다. 이 시험은 CI가 모으지 않으므로 파일 경로를 직접 넘깁니다. 실행법은 `tests/integration/agent_purge_cron_local.py`(Supabase용)와 `tests/integration/aurora_purge_cron_local.py`(Aurora용) 맨 위 설명에 있습니다.
 
 **방법 2. 직접 설치한 PostgreSQL 17 (psql로 직접 확인)**
 

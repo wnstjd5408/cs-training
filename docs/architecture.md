@@ -49,8 +49,8 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 
 1. 브라우저(React)는 FastAPI(`/api`)만 부른다. 브라우저에는 Supabase 키도 AI 키도 두지 않는다. (결정)
 2. FastAPI는 Supabase DB에 secret key(`service_role`)로 접근한다. 여러 문장을 한 트랜잭션으로 묶어야 하는 원자 작업(한도 예약, 퀴즈 선점, 노트·사전 무효화, 삭제 작업 기록)은 SQL 함수로 만들고 `service_role`에만 EXECUTE를 준다. 나머지 읽기·쓰기는 REST로 한다. (결정)
-3. AI는 FastAPI가 Amazon Bedrock(Converse API)으로 부른다. 인증은 `AI_AUTH_MODE`로 `oidc`(기본)와 `api_key`(대체)를 고른다. AI 자격증명도 FastAPI에만 있다. (결정, D-056)
-4. 노트 이미지는 비공개 버킷에 두고 FastAPI가 읽기 권한을 확인한 뒤 서명 URL을 내준다. (결정) 사전 이미지 버킷은 공개 읽기이고, 사전 읽기(E06)가 공개 주소를 내준다. (결정, Q7, 2026-11-02) 앱이 도는 동안 두 버킷에 쓰는 것은 FastAPI뿐이다. 예외는 5번의 가져오기 스크립트로, 노트와 노트 이미지를 한 번 기록한다.
+3. AI는 FastAPI가 Amazon Bedrock(Converse API)으로 부른다. 인증은 `AI_AUTH_MODE`로 `oidc`(기본)와 `api_key`(대체)를 고른다. AI 자격증명도 FastAPI에만 있다. (결정, D-056) AWS(ECS)에서 실행할 때는 `task_role`을 쓴다(결정, D-082)
+4. 노트 이미지는 비공개 버킷에 두고 FastAPI가 읽기 권한을 확인한 뒤 서명 URL을 내준다. (결정) 사전 이미지 버킷은 공개 읽기이고, 사전 읽기(E06)가 공개 주소를 내준다. (결정, Q7, 2026-11-02) 저장소는 `IMAGE_STORAGE`로 Supabase Storage(기본)와 S3 중에서 고른다. S3에서는 두 버킷이 모두 비공개이고, 사전 이미지도 5분 서명 URL로 내준다. 서명은 태스크 역할로 FastAPI 안에서 한다. (결정, 2026-12-16, MEG-336·MEG-350. 아직 S3를 켠 환경은 없다) 앱이 도는 동안 두 버킷에 쓰는 것은 FastAPI뿐이다. 예외는 두 가지다. 5번의 가져오기 스크립트가 노트와 노트 이미지를 한 번 기록한다. S3로 옮기거나 되돌릴 때는 사람이 이미지 이전 스크립트(MEG-352)로 두 저장소 사이에서 파일을 복사한다. 절차는 [인프라 가이드](../infra/README.md)의 "이미지 S3 이전·대조" 절에 있다.
 5. Notion은 처음 한 번만 쓴다. 운영자가 로컬에서 가져오기 스크립트를 실행하고, 그 뒤로는 앱이 노트의 원본이다. 실시간 동기화는 하지 않는다. 가져오기가 끝나면 Notion 통합 공유를 해제하고 가져오기 전용 키를 폐기한다. (결정) 스크립트는 DB에 노트를, 노트 이미지 버킷에 이미지를 쓴다. 이때 쓰는 Supabase 자격증명은 가져오기 전용 secret key다. 운영자 로컬 환경변수에만 두고, 가져오기가 끝나면 폐기하며, 복구 모드로 다시 실행할 때 새로 발급한다. 별도 키를 발급할 수 있는지는 가져오기 구현 때 확인한다. (결정, D-070)
 
 **신뢰 경계**
@@ -82,9 +82,13 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 - 역할과 활성 여부는 DB `profiles` 표가 원본이다. 사용자가 고칠 수 있는 값(`user_metadata` 등)으로 권한을 판단하지 않는다. 로그인이 필요한 모든 요청에서 `is_active`를 DB로 확인한다.
 - 공개 읽기에 비활성 계정의 세션이 붙어 오면 비로그인으로 취급한다.
 - 세션 쿠키는 `HttpOnly`·`Secure`·`SameSite=Lax`다. 상태를 바꾸는 요청(POST·PUT·PATCH·DELETE)은 `Origin` 헤더가 앱 주소일 때만 받고, 헤더가 없으면 거부한다(CSRF 방어). (제안)
-- 세션 쿠키는 Supabase 액세스 토큰과 리프레시 토큰 두 개다. 액세스 토큰이 만료되면 FastAPI가 갱신하고, 세션은 로그인부터 7일 고정이다(만료 시각은 서명해 브라우저가 늘릴 수 없다). 로그인·갱신 때 사용자 IP를 `Sb-Forwarded-For`로 넘기므로 Supabase 프로젝트의 Auth IP Address Forwarding을 켜야 Auth의 IP별 제한이 서버 IP 하나에 몰리지 않는다. (결정, MEG-63)
+- 세션 쿠키는 인증 공급자(지금은 모든 환경이 Supabase Auth)의 액세스 토큰과 리프레시 토큰 두 개다. 액세스 토큰이 만료되면 FastAPI가 갱신하고, 세션은 로그인부터 7일 고정이다(만료 시각은 `SESSION_SIGNING_KEY`로 서명해 브라우저가 늘릴 수 없다. 값이 없으면 `SUPABASE_SECRET_KEY`로 서명한다, MEG-353. Cognito에서는 대신하지 않는다, MEG-360). Supabase Auth에서는 로그인·갱신 때 사용자 IP를 `Sb-Forwarded-For`로 넘기므로 Supabase 프로젝트의 Auth IP Address Forwarding을 켜야 Auth의 IP별 제한이 서버 IP 하나에 몰리지 않는다. (결정, MEG-63)
+- 인증 호출 여섯 가지(로그인, 토큰 갱신, 세션 폐기, 사용자 확인, 계정 생성, 계정 삭제)는 `backend/app/auth_provider.py`의 `AuthProvider` 인터페이스로 부른다. 구현은 Supabase Auth와 Cognito(`backend/app/cognito_auth.py`) 두 개이고 `AUTH_PROVIDER`로 고른다. **Cognito를 켠 환경은 아직 없고, 실제 사용자 풀로 확인하지도 않았다.** 세션 폐기는 액세스·리프레시 토큰을 함께 받는다. Supabase 구현은 액세스 토큰으로, Cognito 구현은 리프레시 토큰으로 그 세션만 끊는다. `profiles`와 요청 수 제한 카운터는 이 인터페이스에 없고 DB 호출(`backend/app/supabase.py`)에 남는다. (MEG-357, MEG-360, MEG-303)
+- Cognito에서 앱의 사용자 ID는 토큰의 `sub`다. 앱은 액세스 토큰의 발급자와 클라이언트 ID가 설정한 풀·클라이언트와 같은지 보고, `GetUser`로 토큰이 살아 있는지 확인한다. 계정이 없거나 토큰이 끝났다는 답일 때만 세션 쿠키를 지운다. 호출 한도·장애(503)와 설정 오류(500)에서는 쿠키를 남긴다. (MEG-360)
+- 새로 발급하는 비밀번호는 8자 이상이고 문자 종류는 강제하지 않는다. UTF-8 72바이트 상한은 그대로다. 두 공급자에 똑같이 적용하고, 이미 쓰는 비밀번호에는 적용하지 않는다. (결정, 2026-12-23, MEG-303)
 - GET은 상태를 바꾸거나 AI를 부르지 않는다. 열람 기록과 퀴즈 생성은 POST로만 받는다.
-- 로그인 실패는 계정·IP별로 제한한다. 공개 읽기와 서명 URL 발급에도 사용자(비로그인은 IP)별 분당 상한을 두고, 넘으면 429를 돌려준다. 카운터는 DB 표(`rate_limit_counters`)와 SQL 함수(`rate_limit_hit`)로 센다. 키는 secret key로 서명한 해시라 이메일·IP 원문을 남기지 않고, 클라이언트 IP는 소켓 주소를 쓰되 Vercel 위에서만 Vercel이 넣는 헤더를 믿는다. 로그인 실패 제한은 비밀번호를 확인하기 전에 먼저 세고 성공하면 되돌려(`rate_limit_release`) 동시 시도가 한도를 넘어 검증까지 가지 못하게 한다. Vercel Hobby 방화벽은 규칙이 프로젝트당 1개이고 세는 키가 IP·JA4뿐이라 사용자·계정별 제한을 맡지 못한다. (결정, MEG-62; 숫자는 제안, 시험 뒤)
+- 로그인 실패는 계정·IP별로 제한한다. 공개 읽기와 서명 URL 발급에도 사용자(비로그인은 IP)별 분당 상한을 두고, 넘으면 429를 돌려준다. 카운터는 DB 표(`rate_limit_counters`)와 SQL 함수(`rate_limit_hit`)로 센다. 키는 세션 쿠키와 같은 서명 키로 만든 해시라 이메일·IP 원문을 남기지 않고, 클라이언트 IP는 소켓 주소를 쓰되, Vercel 위에서는 Vercel이 넣는 헤더를, `APP_ENV`가 `stg`·`prd`일 때는 로드밸런서가 `X-Forwarded-For` 맨 끝에 덧붙인 주소를 믿는다(MEG-339). 앱이 로드밸런서의 요청만 받고, 로드밸런서가 기본값(append, 포트 붙이지 않음)이며, nginx가 이 헤더를 바꾸지 않을 때에만 맞다. 헤더가 없거나 잘못되면 모두 한 묶음으로 세고, 값 없이 오류 로그를 남긴다. 로그인 실패 제한은 비밀번호를 확인하기 전에 먼저 세고 성공하면 되돌려(`rate_limit_release`) 동시 시도가 한도를 넘어 검증까지 가지 못하게 한다. Vercel Hobby 방화벽은 규칙이 프로젝트당 1개이고 세는 키가 IP·JA4뿐이라 사용자·계정별 제한을 맡지 못한다. (결정, MEG-62; 숫자는 제안, 시험 뒤)
+- 요청 본문은 전체 5 MiB까지 받는다(`backend/app/middleware.py`, MEG-339). 넘으면 413 `payload_too_large`다. 길이 헤더가 없으면 앱이 본문을 읽으며 세므로, 본문을 읽지 않는 요청(GET 등)은 막지 않고 본문을 버린다. Vercel은 그보다 작은 4.5MB에서 먼저 막는다. 운영 이미지는 uvicorn 기본 접근 로그를 끄고, 앱이 경로 틀·상태·시간만 남긴다.
 - 모든 `/api` 응답에 `Cache-Control: private, no-store`를 붙인다. 같은 주소가 역할에 따라 다른 내용을 주기 때문이다. (결정, 2026-10-23)
 - 즐겨찾기(E08, `PUT /api/favorites/{term_id}`, `backend/app/favorites.py`)는 로그인한 사용자만 쓴다(방문자·비활성 계정 401). 본문 `favorited`(불리언만)로 추가·해제를 모두 맡고 응답은 바뀐 뒤의 `term_id`·`is_favorite`이다. 사용자 id는 세션에서만 꺼내고 본문에 다른 키를 넣으면 422다. 추가하면 오늘(KST) `favorite_events` 한 건을 먼저 넣고 `favorites`를 넣으며 둘 다 기본 키 충돌은 무시한다. 해제하면 `favorites`만 지우고 `favorite_events`는 남긴다(해제해도 그날 퀴즈 후보에 남는다, D-043). 둘을 한 트랜잭션으로 묶는 SQL 함수는 없고, 중간에 실패하면 이력만 남은 상태가 되지만 같은 요청을 다시 보내면 이어서 끝난다. 이미 즐겨찾기한 용어에 `true`를, 즐겨찾기가 아닌 용어에 `false`를 보내도 200이다. `terms`에 없거나 경로 id 모양이 틀린 용어는 `true`·`false` 모두 404이고 쓰기 제한(분당 30회)을 용어 확인보다 먼저 센다. (MEG-89)
 - 신고는 그 용어의 현재 유효한 공유 AI 설명과 자기 퀴즈 문항에만 할 수 있다. 저장하지 않는 1회용 설명은 신고 대상이 아니다.
@@ -96,6 +100,8 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 ## 4. 데이터 모델 요약
 
 표·열·제약의 원본은 `supabase/migrations/`의 마이그레이션 SQL이다. 아래는 역할 요약이다.
+
+Aurora로 옮길 스키마는 `db/migrations/`에 따로 있고 아직 원격에 적용하지 않았다. 구조를 바꾸는 PR은 두 폴더를 함께 고치며, 허용 목록에 없는 차이는 CI가 막는다. Aurora에서는 RLS 대신 환경별 역할(`cs_api_<env>` 등)의 권한으로 접근을 막는다. 규칙과 역할은 [db/README.md](../db/README.md)를 따른다. (MEG-355) 적용·복원·대조는 사람이 일회성 Fargate 작업(`infra/db-job/`)으로 실행한다. (MEG-363) Supabase 데이터를 사용자 ID를 바꿔 옮기고 대조하는 명령도 이 작업에 있다. 실제로 옮긴 적은 없다. (MEG-365) 덤프는 옮기는 동안에만 만드는 환경별 비공개 S3 버킷을 거치고, 작업은 자기 환경의 파일을 읽기만 한다. 기본은 꺼져 있고 아직 만들지 않았다. (MEG-370)
 
 **보안 기본값:** 모든 표에 RLS를 켜고 `anon`·`authenticated` 권한을 회수한다. 앱이 도는 동안에는 FastAPI(`service_role`)만 접근한다. 처음 한 번 실행하는 가져오기 스크립트도 노트를 기록한다(자격증명은 2절 5번). 원자 작업 SQL 함수와 남은 스키마 보강은 별도 스키마 PR에서 만들고, AI는 원격 DB에 쓰지 않으므로 병합 뒤 사람이 적용한다(D-008).
 
@@ -128,7 +134,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 - 노트 읽기(E05)는 사전 용어 전체를 `id` 기준 키셋 페이지네이션(쪽당 1,000개 = PostgREST `max_rows`, 최대 50쪽)으로 읽어 1,000개를 넘는 사전에서도 뒤쪽 용어가 빠지지 않는다. 쪽당 크기는 서버 최대 행 이하로 두면 안 되므로 `supabase/config.toml`의 `max_rows`를 1,000보다 줄이면 안 된다. 읽기 횟수는 용어 수에 따라 늘어나므로(1,000개마다 1회, 꽉 찬 마지막 쪽 뒤에 끝 확인 1회) 규모가 크게 늘면 캐시를 따로 검토한다. 50쪽(5만 개)을 꽉 채우고도 사전 용어가 더 남아 있으면 일부만 주지 않고 오류 로그와 함께 500으로 낸다(정확히 5만 개에서 끝나면 정상). (MEG-141)
 - 처음 가져온 뒤에는 앱의 노트가 원본이다. 가져오기를 다시 실행해도 이미 있는 노트는 덮어쓰지 않고 건너뛴다. 빠진 이미지만 채우므로 중간에 실패해도 다시 실행하면 이어서 끝난다.
 - 가져오기 스크립트의 이미지 보안(제안): Notion 파일 호스트 허용 목록과 https만 받고, 사설·루프백 주소와 리다이렉트는 거부한다(SSRF 차단). 내려받은 파일은 PNG·WebP로 다시 인코딩하고 SVG와 알 수 없는 형식은 거부한다. 파일 크기와 화소 수에 상한을 둔다.
-- 노트·사전 이미지를 지우면 같은 트랜잭션에서 `storage_delete_jobs`에 삭제 작업을 넣고, Storage 객체 삭제는 그 뒤에 시도한다. 실패한 작업은 다음 운영자 삭제 요청 때 다시 시도한다. (제안)
+- 노트·사전 이미지를 지우면 같은 트랜잭션에서 `storage_delete_jobs`에 삭제 작업을 넣고, Storage 객체 삭제는 그 뒤에 시도한다. 실패한 노트 이미지 작업은 다음 노트 삭제 요청 때 다시 시도한다. 사전 이미지 작업은 `pending`으로 남고 자동으로 다시 시도하지 않는다. S3가 일부만 지우면 지운 작업과 지우지 못한 작업을 나눠 기록한다(MEG-350). (제안)
 - 서명 URL은 노트를 읽을 때마다 새로 짧은 유효 시간으로 발급한다. 노트를 비공개로 바꾼 뒤에도 이미 발급된 URL은 유효 시간 동안 열릴 수 있다. 이 한계는 받아들이는 위험으로 기록했다. (제안)
 - 예시·시드에는 합성 데이터만 쓴다. 실제 노트 본문은 저장소에 넣지 않는다(PRD AC-10).
 
@@ -201,7 +207,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 ## 7. 배포 · 복구 원칙
 
 - **환경·자동화 가이드:** Production(`main`)과 Staging(`staging` 브랜치의 Preview), 환경변수 분리와 헬스체크 절차는 [배포 가이드](deployment-guide.md)를 따른다. 제품 테스트 CI·인프라 CD와 원격 필수 검사 연결 절차는 [GitHub Actions 가이드](github-actions.md)에서 구분한다. 문서에 적힌 목표 절차를 실제 설정 완료로 해석하지 않는다.
-- **배포 대상:** Vercel 한 프로젝트에 React 화면과 FastAPI(`/api` 함수)를 함께 둔다. 함수 지역은 도쿄(hnd1)다. 비밀값은 Vercel 환경변수에 둔다. (결정, D-033)
+- **배포 대상:** 운영과 stg는 2026-12-29부터 AWS ECS에서 돈다(MEG-368, MEG-369, [AWS 앱 배포](app-deploy.md)). 아래는 PR 미리보기에 남은 Vercel 구성이다. Vercel 한 프로젝트에 React 화면과 FastAPI(`/api` 함수)를 함께 둔다. 함수 지역은 도쿄(hnd1)다. 비밀값은 Vercel 환경변수에 둔다. (결정, D-033)
 - **배포 구성:** 루트 `vercel.json`의 Services(Beta)로 `frontend/`(Vite)와 `backend/`(FastAPI, `app.main:app`)를 함께 빌드한다. `/api` 요청은 경로를 보존해 백엔드로 보내고 나머지는 프론트로 보낸다. 프론트의 깊은 경로는 `index.html`로 연결한다. 프로젝트 생성·미리보기 검증은 MEG-111에서 추적한다.
 - **헬스체크:** 인증 없이 `GET /api/health`가 `200 {"status":"ok"}`와 `Cache-Control: private, no-store`를 반환한다. API 서버 응답 여부만 확인하며 DB·Auth·AI를 호출하거나 연결 상태를 보장하지 않는다. 이 경로는 해당 서비스의 비밀값 없이 동작한다. 기존 `/health`는 호환용이며 새 호출은 `/api/health`를 쓴다. 로컬 Vite 프록시도 경로를 바꾸지 않는다. (결정, MEG-112)
 - **연결 확인 화면:** `/dev/foundation`에서 실제 백엔드 응답을 확인한다(`VITE_API_MOCK` 미설정 또는 `false`). 가짜 응답 모드의 `ok`는 서버 연결 증거가 아니다. 미구현 제품 API의 오류는 헬스체크 결과와 별개다. 화면에서 `/api`를 부르는 방법(`apiFetch`, 오류 구분, 가짜·실제 응답 전환, 로그인 상태)은 [README의 "프런트에서 API 부르기"](../README.md)를 따른다.
@@ -218,14 +224,17 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 
 ## 8. 외부 의존성 · 환경변수
 
-변수 이름과 용도만 적는다. 값(키·역할 ARN·프로젝트 주소)은 이 문서에도 저장소에도 두지 않는다. 로컬은 git이 무시하는 `backend/.env`, 배포는 Vercel 환경변수에 둔다. 이름 목록의 원본은 [`backend/.env.example`](../backend/.env.example)과 [`frontend/.env.example`](../frontend/.env.example)이다. 값이 빈 줄은 설정하지 않은 것으로 본다.
+변수 이름과 용도만 적는다. 값(키·역할 ARN·프로젝트 주소)은 이 문서에도 저장소에도 두지 않는다. 로컬은 git이 무시하는 `backend/.env`, 배포는 Vercel 환경변수에 둔다. 이름 목록의 원본은 [`backend/.env.example`](../backend/.env.example)과 [`frontend/.env.example`](../frontend/.env.example)이다. 값이 빈 줄은 설정하지 않은 것으로 본다(예외는 `APP_ENV`와, `APP_ENV`가 `stg`·`prd`일 때의 `SESSION_SIGNING_KEY`다. 둘은 빈 값이면 앱이 시작하지 않는다).
 
 **외부 의존성**
 
 | 의존성 | 용도 | 연결 방식 | 환경변수 |
 |---|---|---|---|
 | Supabase | DB(Postgres)와 이미지 버킷 | FastAPI가 secret key로 REST와 SQL 함수를 부른다(2절 2번) | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` |
-| Amazon Bedrock | AI 설명·퀴즈·꼬리 질문(Converse API) | `oidc`(기본)는 요청의 Vercel OIDC 토큰을 STS 임시 자격증명으로 바꿔 서명한다. `api_key`(대체)는 장기 API 키를 Bearer로 보낸다. 절차는 [ai-credentials.md](ai-credentials.md) | `AI_AUTH_MODE`, `AWS_ROLE_ARN`, `AWS_BEARER_TOKEN_BEDROCK`, `BEDROCK_REGION`, `BEDROCK_MODEL_ID` |
+| PostgREST | DB를 부르는 REST 서버. `DB_REST_URL`과 `DB_REST_JWT`를 넣었을 때만 쓴다(켠 환경 없음, MEG-364) | FastAPI가 고정 JWT로 부르고 PostgREST가 토큰의 역할로 Postgres에 접속한다. Supabase 키는 보내지 않는다. 시험은 v16.8로 한다 | `DB_REST_URL`, `DB_REST_JWT` |
+| Amazon S3 | 이미지 버킷. `IMAGE_STORAGE=s3`일 때만 쓴다(켠 환경 없음) | FastAPI가 태스크 역할의 자격증명으로 서명 URL을 만들고 올리기·지우기를 부른다. 서울 리전만 쓴다 | `IMAGE_STORAGE`, `NOTE_IMAGE_BUCKET`, `GLOSSARY_IMAGE_BUCKET` |
+| Amazon Cognito | 로그인 계정. `AUTH_PROVIDER=cognito`일 때만 쓴다(켠 환경 없음) | 로그인·계정 생성·계정 삭제는 FastAPI가 태스크 역할의 자격증명으로 서명해 부른다. 사용자 확인·토큰 갱신·세션 폐기는 토큰으로 인가하므로 서명하지 않는다 | `AUTH_PROVIDER`, `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID` |
+| Amazon Bedrock | AI 설명·퀴즈·꼬리 질문(Converse API) | `oidc`(기본)는 요청의 Vercel OIDC 토큰을 STS 임시 자격증명으로 바꿔 서명한다. `api_key`(대체)는 장기 API 키를 Bearer로 보낸다. `task_role`(ECS 예정)은 태스크 역할의 자격증명으로 서명한다. 절차는 [ai-credentials.md](ai-credentials.md) | `AI_AUTH_MODE`, `AWS_ROLE_ARN`, `AWS_BEARER_TOKEN_BEDROCK`, `BEDROCK_REGION`, `BEDROCK_MODEL_ID` |
 | Notion | 노트 처음 한 번 가져오기. 앱이 도는 동안은 부르지 않는다(2절 5번) | 운영자 로컬의 가져오기 스크립트가 읽기 전용 통합 토큰으로 허용한 데이터베이스만 읽는다. 스크립트는 아직 없다(MEG-85) | `NOTION_TOKEN`, `NOTION_DATABASE_ID` |
 | Vercel | React 화면과 FastAPI 함수 호스팅, OIDC 토큰 발급, 환경변수 보관 | 배포 대상(7절). OIDC 토큰은 요청에 실려 오며 환경변수가 아니다 | 없음 |
 
@@ -235,28 +244,38 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 |---|---|---|---|
 | `SUPABASE_URL` | Supabase 프로젝트 주소 | 필수 | 백엔드(로컬·Vercel) |
 | `SUPABASE_SECRET_KEY` | 백엔드 전용 secret key. RLS를 우회하므로 프런트엔드·로그·URL에 넣지 않는다 | 필수. 용도별로 키를 따로 만든다 | 백엔드(로컬·Vercel) |
+| `DB_REST_URL`·`DB_REST_JWT` | DB 요청을 보낼 PostgREST 주소와 그 서버가 확인하는 JWT(MEG-364). 인증과 이미지는 이 값을 따르지 않는다 | 선택. 둘 다 비우면 DB는 `SUPABASE_URL`의 `/rest/v1`이다. 하나만 넣거나 모양이 틀리면 어느 환경에서든 앱이 시작하지 않는다. 주소에는 경로 앞부분까지 적는다(직접 띄운 PostgREST는 경로가 없다). `http`는 `127.0.0.1`·`localhost`에만 쓸 수 있고 로컬은 예외다. JWT는 비밀값이다. PostgREST의 `db-max-rows`는 1,000이어야 한다. 이보다 작으면 사전 용어가 빠진다 | 백엔드(선택) |
+| `SESSION_SIGNING_KEY` | 세션 쿠키의 만료 시각 서명과 속도 제한 키 해시에 쓰는 백엔드 전용 비밀값(MEG-353). 환경마다 다르게 만든다 | 없거나 비우면 `SUPABASE_SECRET_KEY`를 쓴다. `APP_ENV`가 `stg`·`prd`일 때 변수가 있는데 비었거나 32자보다 짧으면 앱이 시작하지 않는다. Vercel·로컬은 길이를 검사하지 않는다. `AUTH_PROVIDER=cognito`면 어느 환경에서든 필수이고(32자 이상) `SUPABASE_SECRET_KEY`로 대신하지 않는다. 값을 바꾸면 옛 리프레시 쿠키가 거절돼 다시 로그인해야 하고 속도 제한도 새로 센다. ECS에 연결하는 순서는 [인프라 가이드](../infra/README.md)의 "앱 기반" 5단계를 따른다 | 백엔드(ECS, 로컬·Vercel은 선택) |
 | `NOTE_IMAGE_BUCKET` | 노트 이미지 비공개 버킷 이름. 노트 읽기(E05)가 이 버킷의 서명 URL을 발급한다 | 이미지가 있는 노트를 읽을 때만 필요하다. 비어 있거나 영문·숫자·`.`·`_`·`-` 밖의 글자가 있으면 그 요청이 500이다. 이름이 틀려도 Storage가 오류를 주지 않아 이미지만 빠지고 `stage=storage ... unsigned_images` ERROR 로그가 남는다(MEG-73) | 백엔드(로컬·Vercel) |
 | `GLOSSARY_IMAGE_BUCKET` | 사전 이미지 공개 읽기 버킷 이름. 사전 읽기(E06)가 이 버킷의 공개 주소를 만든다(발급 요청 없음) | 이미지가 있는 용어를 읽을 때만 필요하다. 비어 있거나 영문·숫자·`.`·`_`·`-` 밖의 글자가 있으면 그 요청이 500이다. 버킷이 공개가 아니거나 이름이 틀리면 주소만 열리지 않는다(MEG-75) | 백엔드(로컬·Vercel) |
+| `IMAGE_STORAGE` | 이미지 저장소 `supabase`·`s3`(MEG-350). 바꿀 때는 위 두 버킷 이름도 그 저장소의 버킷으로 함께 바꾼다 | 로컬·Vercel은 비우면 `supabase`. `APP_ENV`가 `stg`·`prd`면 필수이고, 비우면 앱이 시작하지 않는다. 다른 값이면 어느 환경에서든 시작하지 않는다. ECS의 `s3`는 Terraform이 stg에서만 받고 prd는 막는다(MEG-359). 버킷 이름이 저장소와 맞지 않아도 plan이 멈춘다. `s3`는 ECS 태스크 역할의 자격증명을 쓰고, 자격증명을 얻지 못하면 이미지가 있는 요청이 503이다. S3는 파일이 없거나 버킷 이름이 틀려도 서명 URL을 내주므로 `unsigned_images` 로그가 남지 않고 이미지를 열 때 실패한다. S3 오류는 `stage=storage s3 ...` 로그에 오류 코드만 남긴다 | 백엔드(ECS 필수, 로컬·Vercel 선택) |
+| `AUTH_PROVIDER` | 인증 공급자 `supabase`·`cognito`(MEG-360) | 로컬·Vercel은 비우면 `supabase`. `APP_ENV`가 `stg`·`prd`면 필수이고, 비우면 앱이 시작하지 않는다. 다른 값이면 어느 환경에서든 시작하지 않는다. ECS의 `cognito`는 Terraform이 아직 막는다(MEG-354). DB가 Supabase인 동안 켜면 새 사용자 ID에 맞는 프로필이 없어 모든 로그인이 401이다. Cognito 오류는 `stage=auth cognito ...` 로그에 오류 코드만 남긴다 | 백엔드(ECS 필수, 로컬·Vercel 선택) |
+| `COGNITO_REGION`·`COGNITO_USER_POOL_ID`·`COGNITO_CLIENT_ID` | Cognito 리전, 사용자 풀 ID, 앱 클라이언트 ID | `AUTH_PROVIDER=cognito`면 모두 필수이고, 비었거나 모양이 틀리면 앱이 시작하지 않는다. 앞뒤 공백은 떼고 쓴다. 풀 ID는 리전으로 시작해야 한다. `supabase`면 읽지 않는다 | 백엔드(ECS, Cognito를 켤 때) |
 | `NOTION_TOKEN` | 가져오기 전용 읽기 통합 토큰 | 가져오기 때만. 끝나면 폐기한다(2절 5번) | 운영자 로컬 |
 | `NOTION_DATABASE_ID` | 가져올 노트 데이터베이스 | 가져오기 때만 | 운영자 로컬 |
-| `AI_AUTH_MODE` | Bedrock 인증 방식 `oidc` 또는 `api_key` | 비우면 `oidc`. 다른 값은 오류 | 백엔드(로컬·Vercel) |
+| `AI_AUTH_MODE` | Bedrock 인증 방식 `oidc`·`api_key`·`task_role` | 비우면 `oidc`. 다른 값은 오류. `APP_ENV`가 `stg`·`prd`면 `oidc`로는 시작하지 않는다(MEG-340) | 백엔드(로컬·Vercel·ECS 예정) |
 | `AWS_ROLE_ARN` | `oidc` 모드가 맡을 IAM 역할 | `oidc`에서 필수 | 백엔드(Vercel) |
 | `AWS_BEARER_TOKEN_BEDROCK` | `api_key` 모드의 장기 API 키. 만료 30일 | `api_key`에서 필수. 평소에는 비워 둔다 | 백엔드(Vercel, 대체 경로를 쓰는 동안만) |
-| `BEDROCK_REGION` | Bedrock 호출 리전 | 비우면 `ap-northeast-1` | 백엔드(선택) |
+| `BEDROCK_REGION` | Bedrock 호출 리전 | ECS는 Terraform이 `ap-northeast-2`를 넣는다. 비우면 `ap-northeast-1` | 백엔드(선택) |
 | `BEDROCK_MODEL_ID` | 호출할 모델 ID. 응답에 내보내지 않는다(5절) | 비우면 `global.openai.gpt-6-luna` | 백엔드(선택) |
 | `AI_DAILY_BUDGET_USD`·`AI_MONTHLY_BUDGET_USD` | AI 하루 전체·월 예산(USD). 한 사용자의 하루 몫은 하루 예산의 50%다 | AI를 부르는 요청에서 필수. 양의 숫자가 아니면 예약 전에 500이고 AI를 부르지 않는다. 금액은 공개 저장소에 쓰지 않는다(2026-11-02 결정, MEG-86) | 백엔드(Vercel·AI를 시험하는 로컬) |
 | `AI_INPUT_USD_PER_MTOK`·`AI_OUTPUT_USD_PER_MTOK` | 모델의 입력·출력 100만 토큰당 단가(USD). 예약액과 정산액 계산에 쓴다. 정산할 때 프롬프트 캐시 토큰도 입력에 넣어 센다. 캐시 읽기는 입력 단가, 캐시 쓰기는 입력 단가의 1.25배다. 예약액은 그대로 입력 추정 × 입력 단가다(MEG-275 4-A) | 위와 같다. 모델을 바꾸면 같이 바꾼다 | 백엔드(Vercel·AI를 시험하는 로컬) |
-| `ALLOWED_ORIGINS` | 상태를 바꾸는 요청(POST·PUT·PATCH·DELETE)의 `Origin`으로 받을 출처 목록(쉼표로 구분, `scheme://host[:port]`만). CORS 허용 출처도 같은 값이다 | 비우면 `http://localhost:5173`. `*`·경로가 든 값은 시작할 때 거부한다. 운영(`VERCEL_ENV=production`)에서 비우면 앱이 시작하지 않는다 | 백엔드(로컬·Vercel) |
+| `APP_ENV` | Vercel 밖에서 앱이 도는 환경. `local`·`stg`·`prd`(MEG-338). `stg`·`prd`는 `ALLOWED_ORIGINS`(https만), Supabase 주소·키, 이미지 버킷 두 개, 이미지 저장소(`IMAGE_STORAGE`), 인증 공급자(`AUTH_PROVIDER`), AI 예산·단가(양수), AI 인증 설정이 모두 있어야 시작한다 | 변수가 없으면 `local`이다. 다른 변수와 달리 **빈 값도 오류**이고, 모르는 값이면 앱이 시작하지 않는다. 운영 이미지(`backend/Dockerfile` prod 단계)는 빈 값을 넣어 두므로 실행할 때 반드시 정한다. `VERCEL`·`VERCEL_ENV`와 함께 있으면 `local`만 되고, 그 밖의 값은 시작을 막는다. 그래서 Vercel에는 넣지 않고, ECS에는 Vercel 변수를 옮기지 않는다 | 백엔드(로컬·ECS 예정) |
+| `ALLOWED_ORIGINS` | 상태를 바꾸는 요청(POST·PUT·PATCH·DELETE)의 `Origin`으로 받을 출처 목록(쉼표로 구분, `scheme://host[:port]`만). CORS 허용 출처도 같은 값이다 | 비우면 `http://localhost:5173`. `*`·경로가 든 값은 시작할 때 거부한다. Vercel 운영(`VERCEL_ENV=production`)과 `APP_ENV`가 `stg`·`prd`인 곳에서 비우면 앱이 시작하지 않는다 | 백엔드(로컬·Vercel) |
+| `MAINTENANCE_MODE` | 전환용 점검 모드(MEG-356). 켜면 `/api/health`를 뺀 모든 `/api` 요청이 DB·인증·AI·이미지 저장소를 부르지 않고 503 `maintenance`를 받는다. 정적 화면과 `/health`는 그대로 나온다. 세션 쿠키는 지우지 않는다 | 비우거나 `0`·`false`·`no`·`off`면 꺼짐, `1`·`true`·`yes`·`on`이면 켜짐(대소문자·앞뒤 공백 무시). 다른 값이면 어느 환경에서든 앱이 시작하지 않는다. 시작할 때 한 번 읽으므로 켜고 끌 때마다 새 배포가 필요하다. 새 배포가 떠도 옛 배포가 받아 둔 요청은 끝까지 가고 DB에 쓴다. ECS에서 켜려면 `infra/app`의 `app_settings` 허용 목록에 이 이름이 먼저 있어야 한다. 절차는 [배포 가이드](deployment-guide.md#전환용-점검-모드-meg-356) | 백엔드(Vercel·ECS, 전환일에만) |
 | `CS_AGENT_DISABLED` | CS Agent "AI에게 질문"의 노출 중단 플래그(spec Q11, MEG-236). 켜면 E27(새 대화)과 E29(질문)가 503 `service_unavailable`이다. E28·E30·E32 읽기와 E31 중단은 그대로 동작한다 | 비우거나 `0`·`false`·`no`·`off`(대소문자·앞뒤 공백 무시)면 꺼짐. 그 밖의 값은 모두 켜짐(잘못 쓴 값도 막는 쪽). 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-노출-중단-meg-236) | 백엔드(Vercel, 끌 때만) |
 | `CS_AGENT_WIKI_ENABLED` | CS Agent 위키 플래그(MEG-252). 켜면 E27 `origin: wiki`를 받고, 위키에서 연 대화를 열고, E29 근거 검색을 노트 임시 검색에서 위키(사전 항목) 검색으로 바꾼다. 꺼져 있으면 지금 동작(E27 `origin: wiki` 422, 노트 검색)이다. 켜는 것은 MEG-253에서 사람이 정한다 | `1`·`true`·`yes`·`on`(대소문자·앞뒤 공백 무시)일 때만 켜짐. 비우거나 그 밖의 값은 꺼짐(잘못 쓴 값이 위키 경로를 열지 않는 쪽). 켜기 전에 T4a 마이그레이션(MEG-249)이 그 환경 DB에 있어야 한다. 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-위키-플래그-meg-252) | 백엔드(Vercel, 켤 때만) |
+| `CS_AGENT_NOTE_HYBRID_ENABLED` | CS Agent 노트 의미 검색 플래그(MEG-306). 켜면 E29 노트 근거 검색을 키워드(`note-keyword-v1`)에서 하이브리드(`note-hybrid-v1`)로 바꾼다. 질문 원문만 서울 Titan V2로 임베딩하고, Aurora(Data API)에서 받은 의미 후보를 키워드 후보와 합친다. 의미 검색이 3초 안에 끝나지 않거나 실패하면 키워드 결과로 답하고 `note-hybrid-v1:fallback`을 기록한다. 응답 모양은 바뀌지 않는다 | `1`·`true`·`yes`·`on`(대소문자·앞뒤 공백 무시)일 때만 켜짐. 비우거나 그 밖의 값은 꺼짐. `CS_AGENT_WIKI_ENABLED`가 켜져 있으면 위키 검색이 이기고 이 플래그는 무시한다. `AI_AUTH_MODE`가 `oidc`·`task_role`일 때만 AWS를 부른다(`api_key`면 키워드로 대체). PR 미리보기 배포에서는 AWS를 부르지 않는다. 바꾼 뒤 새 배포가 필요하다. 절차는 [배포 가이드](deployment-guide.md#cs-agent-노트-의미-검색-플래그-meg-306) | 백엔드(Vercel, 켤 때만) |
+| `NRAG_CLUSTER_ARN`·`NRAG_SECRET_ARN`·`NRAG_DATABASE`·`NRAG_REGION` | 노트 의미 검색이 읽는 Aurora PostgreSQL(pgvector)의 클러스터 ARN, 그 환경 질의 시크릿(reader, SELECT만) ARN, DB 이름(`nrag_stg`·`nrag_prd`), 리전(`ap-northeast-2`). FastAPI가 RDS Data API로 질의하고, 같은 리전의 Titan V2로 질문을 임베딩한다(MEG-306) | 노트 의미 검색 플래그를 켠 환경에서 네 값이 모두 필요하다. 하나라도 비면 AWS를 부르지 않고 키워드로 대체한다. ARN에는 계정 ID가 들어 있어 저장소에 쓰지 않는다. 값을 구하는 법은 [인프라 가이드](../infra/README.md)의 "NRAG 앱·동기화 권한" 절 | 백엔드(Vercel) |
 | `VITE_API_MOCK` | 가짜 응답과 실제 API 전환 | `true`일 때만 가짜 응답. 나머지는 같은 출처의 `/api`로 요청한다. `VITE_` 값에는 비밀값을 넣지 않는다 | 프런트엔드(빌드 시) |
 | `VITE_CS_AGENT_DISABLED` | 화면이 아는 CS Agent 노출 중단 플래그(MEG-259, MEG-239 결정 1·2). 켜면 노트 선택 버튼이 기존 "AI 설명"(E09)이고 "AI에게 질문" 패널과 이름을 보이지 않는다. 꺼지면 "AI에게 질문"이다. 값과 관계없이 E27·E29가 503을 돌려주면 그 탭을 새로 고칠 때까지 새 질문 입구를 닫는다 | 값 규칙은 `CS_AGENT_DISABLED`와 같다. 환경마다 백엔드 `CS_AGENT_DISABLED`와 같은 값으로 둔다. 빌드할 때 들어가므로 바꾼 뒤 새 배포가 필요하다 | 프런트엔드(빌드 시, Vercel) |
 | `VITE_CS_AGENT_WIKI_ENABLED` | 화면이 아는 CS Agent 위키 플래그(MEG-254 결정 2). 켜면 위키 출처에서 '용어 시트 열기'로 연 용어 시트에 'AI에게 질문'이 생기고, 누르면 E27 `origin: wiki`로 대화를 만든다. 꺼져 있으면 그 버튼이 없다. 값과 관계없이 E27 `origin: wiki`가 422·503을 돌려주면 그 탭을 새로 고칠 때까지 위키 질문 입구를 닫는다 | 값 규칙은 `CS_AGENT_WIKI_ENABLED`와 같다. 환경마다 백엔드 `CS_AGENT_WIKI_ENABLED`와 같은 값으로 둔다. 빌드할 때 들어가므로 바꾼 뒤 새 배포가 필요하다 | 프런트엔드(빌드 시, Vercel, 켤 때만) |
 | `VERCEL`·`VERCEL_ENV`·`VERCEL_TARGET_ENV`·`VERCEL_GIT_COMMIT_REF` | Vercel 시스템 환경변수. 직접 넣지 않는다. AI 호출 허용 판정(운영·staging Preview·로컬만)과 운영 판정(`ALLOWED_ORIGINS` 필수)에 쓴다 | Vercel이 런타임에 넣는다. 프로젝트 설정의 시스템 환경변수 노출이 켜져 있어야 한다. Vercel 위인데 `VERCEL_ENV`가 없으면 AI를 막는다(MEG-120, [ai-credentials.md](ai-credentials.md)) | 백엔드(Vercel) |
 
 - 백업 워크플로(`DB Backup`, 7절)는 앱 환경변수가 아니라 GitHub `db-backup` Environment의 비밀값을 쓴다. `SUPABASE_DB_URL`(세션 풀러 연결 문자열, DB 덤프용), `SUPABASE_URL`·`SUPABASE_SECRET_KEY`(이미지 백업용, 백업 전용 키), `AWS_ROLE_ARN`·`BACKUP_BUCKET`(S3 업로드)이고, 변수는 `GLOSSARY_IMAGE_BUCKET`·`NOTE_IMAGE_BUCKET`이다. 앱이 도는 동안 FastAPI 밖에서 DB를 읽는 예외다(D-072). 설정은 [인프라 가이드](../infra/README.md)의 "DB·이미지 백업" 절을 따른다.
+- 노트 동기화 워크플로(`NRAG Sync`, MEG-306)도 앱 환경변수가 아니라 GitHub `nrag-sync-stg`·`nrag-sync-prd` Environment의 값을 쓴다. 비밀값은 `AWS_ROLE_ARN`(동기화 역할)·`NRAG_CLUSTER_ARN`·`NRAG_SECRET_ARN`(그 환경의 writer 시크릿)이고, 변수는 `NRAG_DATABASE`(`nrag_stg`·`nrag_prd`)·`NRAG_REGION`(`ap-northeast-2`)·`NRAG_NOTES_API_URL`(공개 노트 API를 부를 앱 주소)이다. staging 앱 주소에는 Vercel 배포 보호가 걸려 있어 `nrag-sync-stg`에만 비밀값 `NRAG_NOTES_BYPASS_TOKEN`(Vercel Protection Bypass for Automation 값)을 둔다. 동기화는 이 값을 노트 API 요청의 `x-vercel-protection-bypass` 헤더로만 보낸다. 예약 실행은 저장소 변수 `NRAG_SYNC_SCHEDULE`(`stg`·`prd`·`stg,prd`)에 적힌 환경만 돌고, 비어 있으면 돌지 않는다. 동기화는 FastAPI의 공개 읽기 API(E04·E05)로 공개 노트만 읽으므로 DB를 직접 읽는 예외가 아니다. 서울 Aurora `nrag_chunk`에는 키·해시·벡터만 쓰고 노트 원문은 넣지 않는다. 읽는 코드는 `backend/nrag_sync/`이고 실행·승인 절차는 [동기화 안내](../backend/nrag_sync/README.md)를 따른다.
 - 가져오기 스크립트가 DB·버킷에 쓸 때 쓰는 가져오기 전용 secret key의 변수 이름은 아직 없다. 가져오기 구현(MEG-85)에서 정한다. (미정, D-070)
-- 코드가 환경변수를 읽는 곳은 현재 `backend/app/bedrock.py`(AI 설정), `backend/app/ai_ledger.py`(AI 예산·단가), `backend/app/config.py`(허용 출처), `backend/app/agent.py`(CS Agent 노출 중단), `backend/app/agent_retrieval.py`(CS Agent 위키 플래그), `backend/app/supabase.py`(Supabase 주소·secret key·노트·사전 이미지 버킷), `frontend/src/api/source.ts`(가짜/실제 전환), `frontend/src/agent/availability.ts`(CS Agent 노출 중단의 화면 쪽 값)다. `VITE_API_BASE_URL`은 사용하지 않는다. Notion 변수는 가져오기 구현 때 읽는다.
+- 코드가 환경변수를 읽는 곳은 현재 `backend/app/bedrock.py`(AI 설정), `backend/app/ai_ledger.py`(AI 예산·단가), `backend/app/config.py`(허용 출처·이미지 저장소 선택·DB 주소와 JWT), `backend/app/signing.py`(세션 서명 키), `backend/app/agent.py`(CS Agent 노출 중단), `backend/app/agent_retrieval.py`(CS Agent 위키 플래그·노트 의미 검색 플래그), `backend/app/agent_hybrid_search.py`(노트 의미 검색의 `NRAG_*`), `backend/app/supabase.py`(Supabase 주소·secret key·노트·사전 이미지 버킷), `frontend/src/api/source.ts`(가짜/실제 전환), `frontend/src/agent/availability.ts`(CS Agent 노출 중단의 화면 쪽 값)다. `VITE_API_BASE_URL`은 사용하지 않는다. Notion 변수는 가져오기 구현 때 읽는다.
 
 ## 9. 아직 정하지 않은 것
 

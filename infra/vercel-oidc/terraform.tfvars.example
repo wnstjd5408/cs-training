@@ -5,3 +5,7 @@ owner = "OWNER"
 
 # Vercel 팀 URL의 슬러그(vercel.com/<여기>/...). 프로젝트 Settings → Security → Secure backend access with OIDC federation의 Team 모드 URL과 같다.
 vercel_team_slug = "TEAM-SLUG"
+
+# MEG-306 NRAG 질의 권한(nrag.tf). 기본값 true는 infra/nrag-aurora의 클러스터·시크릿이 있어야 plan이 된다.
+# Aurora를 아직 만들지 않았거나 이미 지웠으면 false로 둔다.
+# nrag_enabled = false

@@ -1,4 +1,4 @@
-import { apiFetch } from '../api/client.ts'
+import { CLIENT_ERROR_CODES, apiFetch, isApiError } from '../api/client.ts'
 import type { MeResponse, Role } from '../api/types.ts'
 import type { AuthState } from './authContext.ts'
 
@@ -19,7 +19,9 @@ export async function loadAuthState(): Promise<AuthState> {
     // 로그인했다고 했는데 역할이 계약에 없으면 잘못된 응답이다. 임의의 역할로 두지 않고 상태를 받지 못한 것으로 둔다.
     if (!isRole(me.role)) return FAILED
     return { status: 'ready', role: me.role, displayName: me.display_name ?? null }
-  } catch {
+  } catch (error) {
+    if (isApiError(error, 'maintenance')) return { ...FAILED, failure: 'maintenance' }
+    if (isApiError(error, CLIENT_ERROR_CODES.networkError) || isApiError(error, CLIENT_ERROR_CODES.unexpectedResponse)) return { ...FAILED, failure: 'unreachable' }
     return FAILED
   }
 }

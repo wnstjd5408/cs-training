@@ -5,6 +5,8 @@
 !app/**
 !evals/
 !evals/*.py
+!scripts/__init__.py
+!scripts/stg_rehearsal.py
 app/**/__pycache__
 app/**/*.pyc
 **/.env*

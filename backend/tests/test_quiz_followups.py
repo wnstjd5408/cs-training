@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from app import quiz, quiz_answers, quiz_followups, session
 from app.ai_explain import AiRuntime, get_ai_runtime
 from app.ai_ledger import AiLimitReached, Reservation
-from app.bedrock import AiConfigError
+from app.bedrock import AiConfigError, BedrockSettings
 from app.common import install_common_layer
 from app.quiz_followups import STALE_SLOT_SECONDS, parse_question
 from app.rate_limit import AI_FOLLOWUP
@@ -268,6 +268,13 @@ def test_the_first_request_returns_the_question_and_stores_it_in_the_reserved_sl
     assert len(store.reserve_calls) == 1 and store.reserve_calls[0]["kind"] == "followup"
     assert store.reserve_calls[0]["key"].startswith(f"{MEMBER}:followup:") and store.reserve_calls[0]["key"].endswith(":1")
     assert store.settled == [(1, "usage")]
+
+
+def test_task_role_mode_needs_no_request_token(client, bedrock, settings):
+    settings["value"] = BedrockSettings(auth_mode="task_role")
+
+    assert followup(client, FRESH).json()["question"] == QUESTION
+    assert bedrock.calls == 1
 
 
 def test_two_followups_then_the_third_request_is_409_followup_limit_reached(client, fake, bedrock):

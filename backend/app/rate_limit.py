@@ -14,6 +14,7 @@ from fastapi import Depends, Request
 from app.auth import SessionUser, get_session_user
 from app.errors import ApiError
 from app.net import client_ip
+from app.signing import keyed_hash
 from app.supabase import SupabaseClient, get_supabase
 
 
@@ -46,6 +47,8 @@ AI_FOLLOWUP = RateRule("ai_followup", 10, 60)
 AI_AGENT_READ = RateRule("ai_agent_read", 120, 60)
 # CS Agent 질문 E29(MEG-236, CS Agent spec v0.2 2.2). 사용자당 60초에 10회다. 원장 한도와 별개다. 숫자는 제안값이다.
 AI_AGENT = RateRule("ai_agent", 10, 60)
+# 즐겨찾기 목록 E33(MEG-380). 다른 읽기와 한도를 나눠 쓰지 않게 따로 둔다. 숫자는 임시다.
+FAVORITES_READ = RateRule("favorites_read", 120, 60)
 
 
 @dataclass(frozen=True)
@@ -111,7 +114,7 @@ class RateLimiter:
 
 
 def get_rate_limiter(supabase: SupabaseClient = Depends(get_supabase)) -> RateLimiter:
-    return RateLimiter(SupabaseCounterStore(supabase), supabase.keyed_hash)
+    return RateLimiter(SupabaseCounterStore(supabase), keyed_hash)
 
 
 def rate_limited(rule: RateRule):

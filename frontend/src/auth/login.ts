@@ -25,23 +25,30 @@ export function landingPath(role: Role): string {
 // 화면이 고르는 실패 종류. 문구는 서버 message가 아니라 code로 고른다(API spec 1.4.6).
 //  - credentials: 계정 없음·비밀번호 오류·비활성 계정이 모두 401 invalid_credentials로 온다(구분하지 않는다)
 //  - rate_limited: 429. 짧은 시간에 너무 많이 시도했다
+//  - origin_blocked: 403 origin_not_allowed. 서버가 허용하지 않는 주소(예: PR 미리보기 배포)에서 보낸 요청이다. 다시 시도해도 같으므로 따로 알린다(MEG-330)
 //  - unavailable: 그 밖(네트워크 실패, 5xx, 형식이 다른 응답 등)
-export type LoginFailure = { kind: 'credentials' } | { kind: 'rate_limited'; retryAfterSeconds?: number } | { kind: 'unavailable' }
+export type LoginFailure =
+  | { kind: 'credentials' }
+  | { kind: 'rate_limited'; retryAfterSeconds?: number }
+  | { kind: 'origin_blocked' }
+  | { kind: 'unavailable' }
 
 export function classifyLoginFailure(error: unknown): LoginFailure {
   if (isApiError(error, 'invalid_credentials')) return { kind: 'credentials' }
   if (isApiError(error, 'rate_limited')) return { kind: 'rate_limited', retryAfterSeconds: error.retryAfterSeconds }
+  if (isApiError(error, 'origin_not_allowed')) return { kind: 'origin_blocked' }
   return { kind: 'unavailable' }
 }
 
 // 로그인(E01) 직후 로그인 상태를 확인한 결과. 이동은 확인된 상태일 때만 한다.
 //  - ok: E03이 로그인 상태와 역할을 확인했다. 이 역할로 이동한다
-//  - 그 밖: E03을 받지 못했거나(네트워크 오류·503), 쿠키가 적용되지 않아 비로그인으로 읽혔다. 이동하지 않고 안내한다
-export type LoginConfirmation = { ok: true; role: Role } | { ok: false }
+//  - 그 밖: E03을 받지 못했거나(네트워크 오류·503), 쿠키가 적용되지 않아 비로그인으로 읽혔다. 이동하지 않고 안내한다. 점검 응답이면 maintenance가 true다
+export type LoginConfirmation = { ok: true; role: Role } | { ok: false; maintenance?: true }
 
 // refresh()는 E03이 실패해도 예외를 던지지 않고 status가 'error'인 상태를 돌려준다. 완료를 성공으로 보지 않고 상태를 확인한다.
 export async function confirmLogin(refresh: () => Promise<AuthState>): Promise<LoginConfirmation> {
   const state = await refresh()
+  if (state.failure === 'maintenance') return { ok: false, maintenance: true }
   if (state.status !== 'ready' || state.role === 'visitor') return { ok: false }
   return { ok: true, role: state.role }
 }

@@ -175,6 +175,8 @@ def load_environment() -> None:
         if not values.get(name):
             raise SetupError('Local environment is incomplete.')
         os.environ[name] = values[name]
+    # 셸에 다른 도구용 APP_ENV가 있어도 로컬로 실행한다(MEG-338).
+    os.environ['APP_ENV'] = 'local'
     # Product HTTP clients also stay off inherited corporate/remote proxies in this process.
     for name in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'):
         os.environ.pop(name, None)

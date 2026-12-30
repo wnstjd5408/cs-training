@@ -42,7 +42,7 @@ def configure() -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('setup', 'up', 'down', 'stop'))
+    parser.add_argument('command', choices=('setup', 'up', 'prod', 'down', 'stop'))
     parser.add_argument('--base-port', type=int, default=55320, help='Only for a new setup')
     args = parser.parse_args()
     try:
@@ -51,7 +51,7 @@ def main() -> None:
         if args.command == 'setup' and not local.LOCAL.exists():
             local.prepare(args.base_port)
         local.config()
-        if args.command in ('setup', 'up'):
+        if args.command in ('setup', 'up', 'prod'):
             print('Starting this worktree Supabase; existing data is preserved.', flush=True)
             local.cli('start', '-x', 'realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor')
             if args.command == 'setup' and not (local.LOCAL / '.env').exists():
@@ -59,11 +59,18 @@ def main() -> None:
                 local.check()
             configure()
             print('Building and starting Compose apps; first build may take several minutes.', flush=True)
-            invoke('up', '--build', '--detach', '--wait', '--wait-timeout', '120')
-            print('PASS: apps healthy at http://localhost:5173; verify real login separately.')
+            if args.command == 'prod':
+                # Production-stage images (MEG-331) beside the dev apps; same Supabase, port 8080.
+                invoke('--profile', 'prod', 'up', '--build', '--detach', '--wait', '--wait-timeout', '180',
+                       'backend-prod', 'frontend-prod')
+                print('PASS: production images healthy at http://localhost:8080; verify real login separately.')
+            else:
+                invoke('up', '--build', '--detach', '--wait', '--wait-timeout', '120')
+                print('PASS: apps healthy at http://localhost:5173; verify real login separately.')
         else:
             # Does not require Auth/DB to be reachable and never removes DB volumes.
-            invoke('down')
+            # The prod profile is included so its containers are stopped too.
+            invoke('--profile', 'prod', 'down')
             if args.command == 'stop':
                 local.cli('stop')
                 print('Apps and this worktree Supabase stopped; database data retained.')

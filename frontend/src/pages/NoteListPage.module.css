@@ -1,7 +1,7 @@
 .page { max-width: 560px; min-height: 100svh; margin-inline: auto; }
 .heading { margin: 0; padding: var(--space-6) var(--space-4) var(--space-3); font-size: 24px; line-height: 32px; }
 .filters { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-4) var(--space-4); }
-.quiz { padding: 0 var(--space-4) var(--space-4); }
+.quiz { display: flex; gap: var(--space-6); padding: 0 var(--space-4) var(--space-4); }
 .link { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); font-size: 14px; line-height: 22px; font-weight: 600; }
 .notes { border-top: 1px solid var(--surface-300); }
 .message { padding: var(--space-4); }
@@ -19,3 +19,28 @@
   .toolbar .filters, .toolbar .quiz { padding: 0; }
   .quiz { flex-shrink: 0; }
 }
+
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+/* 사이드바가 있는 폭(1200px 이상, MEG-374·MEG-380). useSidebarLayout의 값과 같아야 한다.
+   사이드바(248px)는 창 왼쪽 끝에 붙고, 목록은 최대 800px로 창 가운데에 둔다. 창이 좁으면 사이드바의 선에서 48px 띄운다.
+   설명 패널(480px)이 열리면 목록의 왼쪽 선은 그대로 두고 폭만 줄인다. */
+@media (min-width: 1200px) {
+  .layout { --side: 248px; --left: max(296px, (100% - 800px) / 2); --right: 24px; display: flex; align-items: stretch; min-height: calc(100svh - var(--app-header-height)); }
+  .sidebarClosed { --side: 0px; --left: max(24px, (100% - 800px) / 2); }
+  .panelOpen { --right: 504px; }
+  .main { flex: none; box-sizing: border-box; width: min(800px, 100% - var(--left) - var(--right)); max-width: none; margin: 0 0 0 calc(var(--left) - var(--side)); padding: var(--space-8) 0; }
+  .titleRow { display: flex; align-items: flex-start; gap: var(--space-4); }
+  .titleRow .heading { flex: 1 1 0; min-width: 0; padding: 0 0 var(--space-3); overflow-wrap: anywhere; }
+  .notes > a { padding-inline: 0; }
+  .message { padding-inline: 0; }
+}
+
+/* 설명을 연 채 창을 1200px보다 줄였을 때 패널에 가리지 않게 한다 */
+@media (min-width: 1024px) and (max-width: 1199.98px) {
+  .panelOpen .main { margin: 0 504px 0 24px; }
+}
+
+/* 제목 줄의 높이를 바꾸지 않고 44px 누르는 영역을 둔다(위아래 여백 음수). 긴 과목 이름은 링크 왼쪽에서 줄을 바꾼다. */
+.closedLinks { display: flex; flex-shrink: 0; gap: var(--space-6); margin: -8px 0; }
+.closedLink { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 44px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 15px; line-height: 24px; font-weight: 600; text-decoration: none; cursor: pointer; }
