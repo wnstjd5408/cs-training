@@ -4,9 +4,10 @@
   infra/nrag-db/의 SQL 파일 하나를 RDS Data API로 문장마다 실행한다(MEG-306 A6). 사람이 실행한다.
 
 .DESCRIPTION
-  - 줄 전체가 주석(--)인 줄을 빼고, 줄 끝의 세미콜론으로 문장을 나눈다. 문장 안에 세미콜론이나 줄 끝 주석을 쓰지 않는다.
+  - 줄 전체가 주석(--)인 줄을 빼고, 줄 끝의 세미콜론으로 문장을 나눈다. 줄 끝의 세미콜론만 문장을 끝내므로 DO 블록은 한 줄로 쓴다. 줄 끝 주석은 쓰지 않는다.
   - 연속 공백을 한 칸으로 줄인다. 문자열 리터럴 안의 공백도 줄어드니 공백이 의미 있는 리터럴을 쓰지 않는다.
   - -Environment를 주면 -Database는 postgres 또는 nrag_<env>만 받는다.
+  - 원본 DB의 클러스터 SQL(db/migrations/cluster/)도 이 스크립트로 적용한다. -File에 상대 경로를 준다(MEG-363).
   - 보내기 전에 -ClusterArn이 -Owner의 <owner>-nrag-aurora인지, -SecretArn이 그 클러스터의 마스터 시크릿인지 확인한다(nrag-target.ps1).
   - {{env}}를 -Environment 값으로 바꾼다. 파일에 {{env}}가 있는데 -Environment가 없으면 실행하지 않는다.
   - 문장마다 따로 보낸다(트랜잭션 없이 자동 커밋). 실패하면 그 자리에서 멈춘다. 앞 문장은 이미 적용됐다.

@@ -1,4 +1,4 @@
-"""E08 즐겨찾기 추가·해제 (MEG-89). 가짜 Supabase로 네트워크 없이 돈다. 데이터는 모두 합성이다.
+"""E08 즐겨찾기 추가·해제 (MEG-89)와 E33 즐겨찾기 목록 (MEG-380). 가짜 Supabase로 네트워크 없이 돈다. 데이터는 모두 합성이다.
 
 실제 로컬 DB(기본 키·외래 키 제약, 날짜 열)에서의 동작은 docs/backend-local-guide.md 8절 순서로 따로 확인한다.
 여기서는 권한·검사 순서·응답 모양·멱등성·KST 날짜·사용자 분리·중간 실패 뒤 재시도를 본다.
@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from app import favorites, session
 from app.common import install_common_layer
-from app.rate_limit import WRITE
+from app.rate_limit import FAVORITES_READ, WRITE
 from app.supabase import SupabaseConfigError, SupabaseUnavailable, get_supabase
 from support import FakeSupabase, cookie, origin
 
@@ -38,6 +38,13 @@ class FakeFavoritesSupabase(FakeSupabase):
     writes: list[str] = field(default_factory=list)
     # favorites 삽입만 실패하는 장애(이력은 이미 들어간 뒤)
     favorites_write_down: bool = False
+    # E33이 돌려줄 행(사용자별). 정렬과 조인은 실제 PostgREST 시험(integration/test_postgrest_client.py)이 본다.
+    favorite_rows: dict[str, list[dict]] = field(default_factory=dict)
+
+    def list_favorites(self, user_id: str) -> list[dict]:
+        if self.down:
+            raise SupabaseUnavailable("down")
+        return self.favorite_rows.get(user_id, [])
 
     def favorite_term(self, user_id: str, term_id: int, study_date: str) -> bool:
         if self.down:
@@ -303,3 +310,58 @@ def test_database_misconfiguration_is_a_500_without_details(client, fake):
     response = put(client, TERM, {"favorited": True})
     assert_error(response, 500, "internal_error")
     assert "secret-detail" not in response.text
+
+
+# --- E33 즐겨찾기 목록 (MEG-380) ---
+
+
+def favorite_row(term_id: int, label: str, created_at: str) -> dict:
+    return {"created_at": created_at, "terms": {"id": term_id, "label": label, "glossary_entries": {"term_id": term_id}}}
+
+
+def get_list(client, token: str | None = "a-token"):
+    return client.get("/api/favorites", headers=cookie(token) if token else {})
+
+
+def test_list_returns_only_the_session_users_terms_in_the_given_order(client, fake):
+    fake.favorite_rows = {
+        A: [favorite_row(OTHER_TERM, "합성 B", "2026-10-23T05:30:00.123456+00:00"),
+            favorite_row(TERM, "합성 A", "2026-10-22T23:59:59+09:00")],
+        B: [favorite_row(MISSING, "남의 용어", "2026-10-23T05:30:00+00:00")],
+    }
+    response = get_list(client)
+    assert response.status_code == 200
+    assert response.json() == {"favorites": [
+        {"term": {"id": OTHER_TERM, "label": "합성 B"}, "favorited_at": "2026-10-23T05:30:00Z"},
+        {"term": {"id": TERM, "label": "합성 A"}, "favorited_at": "2026-10-22T14:59:59Z"},
+    ]}
+    assert response.headers["cache-control"] == "private, no-store"
+    assert [item["term"]["id"] for item in get_list(client, "b-token").json()["favorites"]] == [MISSING]
+    # 목록을 보는 것만으로는 아무것도 기록하지 않는다.
+    assert fake.view_inserts == [] and fake.writes == []
+
+
+def test_list_is_empty_without_favorites(client):
+    assert get_list(client).json() == {"favorites": []}
+
+
+@pytest.mark.parametrize("token", [None, "inactive-token", "unknown-token"])
+def test_list_requires_an_active_login(client, fake, token):
+    fake.favorite_rows = {INACTIVE: [favorite_row(TERM, "합성 A", "2026-10-22T00:00:00+00:00")]}
+    assert_error(get_list(client, token), 401, "login_required")
+
+
+def test_list_has_its_own_limit_per_user(client):
+    for _ in range(FAVORITES_READ.limit):
+        assert get_list(client).status_code == 200
+    assert_error(get_list(client), 429, "rate_limited")
+    assert get_list(client, "b-token").status_code == 200
+    assert put(client, TERM, {"favorited": True}).status_code == 200
+
+
+def test_list_answers_503_while_the_database_is_down(client, fake, monkeypatch):
+    def down(user_id):
+        raise SupabaseUnavailable("down")
+
+    monkeypatch.setattr(fake, "list_favorites", down)
+    assert get_list(client).status_code == 503

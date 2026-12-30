@@ -111,9 +111,9 @@ variable "github_subject_repository" {
 }
 
 variable "bedrock_region" {
-  description = "생성 모델을 부르는 리전. infra/vercel-oidc의 같은 변수, 앱 BEDROCK_REGION과 같아야 한다."
+  description = "생성 모델을 부르는 리전. ECS 백엔드의 BEDROCK_REGION과 태스크 역할 권한에 함께 쓴다. Vercel용 infra/vercel-oidc의 값과는 따로다."
   type        = string
-  default     = "ap-northeast-1"
+  default     = "ap-northeast-2"
 }
 
 variable "bedrock_model_id" {
@@ -126,6 +126,24 @@ variable "nrag_embedding_model_id" {
   description = "노트 의미 검색의 질문 임베딩 모델. infra/vercel-oidc·nrag-sync와 같아야 한다."
   type        = string
   default     = "amazon.titan-embed-text-v2:0"
+}
+
+# PostgREST 컨테이너의 스위치(MEG-364). 비어 있으면 태스크 정의에 아무것도 더하지 않는다.
+# 켜면 그 환경의 앱이 Supabase가 아니라 Aurora(cs_<env>)를 쓴다. 데이터를 옮기기 전에 켜지 않는다(infra/README.md "PostgREST 컨테이너").
+variable "postgrest_image_tags" {
+  description = "PostgREST를 켤 환경과 이미지 태그(이미지를 만든 커밋의 전체 SHA 40자). 예: { stg = \"<SHA>\" }"
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition     = alltrue([for env in keys(var.postgrest_image_tags) : contains(var.environments, env)])
+    error_message = "postgrest_image_tags의 키는 environments에 있는 환경이어야 한다."
+  }
+
+  validation {
+    condition     = alltrue([for tag in values(var.postgrest_image_tags) : can(regex("^[0-9a-f]{40}$", tag))])
+    error_message = "postgrest_image_tags의 값은 커밋 SHA 40자로 쓴다."
+  }
 }
 
 # 환경마다 다르고 비밀이 아닌 백엔드 설정. 금액·버킷 이름은 공개하지 않으므로 tfvars로만 넘긴다.
@@ -149,10 +167,19 @@ variable "app_settings" {
           "AI_DAILY_BUDGET_USD", "AI_MONTHLY_BUDGET_USD", "AI_INPUT_USD_PER_MTOK", "AI_OUTPUT_USD_PER_MTOK",
           "CS_AGENT_DISABLED", "CS_AGENT_WIKI_ENABLED", "CS_AGENT_NOTE_HYBRID_ENABLED", "IMAGE_STORAGE",
           "AUTH_PROVIDER", "COGNITO_REGION", "COGNITO_USER_POOL_ID", "COGNITO_CLIENT_ID",
+          "MAINTENANCE_MODE",
         ], k)
       ])
     ])
     error_message = "app_settings에는 허용한 이름만 쓴다(variables.tf 참고). 비밀값은 앱 시크릿에 넣는다."
+  }
+
+  # 전환용 점검 모드 스위치(MEG-356). 선택 값이고, 없으면 컨테이너에 넣지 않는다. 앱은 true·yes 등도 받지만 여기서는 하나로 정한다.
+  validation {
+    condition = alltrue([
+      for env, settings in var.app_settings : contains(["", "0", "1"], lookup(settings, "MAINTENANCE_MODE", ""))
+    ])
+    error_message = "MAINTENANCE_MODE는 비우거나 0(꺼짐), 1(켜짐)만 쓴다."
   }
 
   # 앱이 받는 값과 같다(backend/app/config.py image_storage). 없거나 빈 값은 아래 필수 값 검사가 막는다.
@@ -163,15 +190,8 @@ variable "app_settings" {
     error_message = "IMAGE_STORAGE는 supabase 또는 s3다(소문자)."
   }
 
-  # s3는 S3 버킷과 태스크 역할 권한(infra/app-images, MEG-349)을 적용한 환경에서만 받는다. 지금은 stg뿐이다(MEG-359).
-  # prd에 infra/app-images를 적용하면 여기에 prd를 더한다.
-  validation {
-    condition = alltrue([
-      for env, settings in var.app_settings : trimspace(lookup(settings, "IMAGE_STORAGE", "")) != "s3" || contains(["stg"], env)
-    ])
-    error_message = "IMAGE_STORAGE = \"s3\"는 stg에서만 쓴다. prd는 이미지 버킷(infra/app-images)을 만든 뒤 허용한다."
-  }
-
+  # s3는 두 환경 모두 받는다(MEG-367). 그 환경의 버킷과 태스크 역할 권한(infra/app-images)을 먼저 적용해야 한다.
+  # 버킷이 실제로 있는지는 여기서 보지 않는다. 이름은 아래에서 자기 환경 것인지 본다.
   # 저장소와 버킷 이름을 함께 바꾸게 한다. 한쪽만 바꾸면 앱은 시작하지만 이미지가 모두 깨진다.
   # S3 버킷 이름은 infra/app-images/main.tf의 local.buckets 규칙과 같아야 한다(owner도 같은 값).
   validation {
@@ -184,27 +204,69 @@ variable "app_settings" {
     error_message = "IMAGE_STORAGE가 s3면 NOTE_IMAGE_BUCKET은 <owner>-cs-learning-note-images-<env>, GLOSSARY_IMAGE_BUCKET은 <owner>-cs-learning-glossary-images-<env>여야 한다(infra/app-images의 bucket_names 출력)."
   }
 
+  # 다른 환경의 S3 버킷 이름도 막는다.
   validation {
     condition = alltrue([
       for env, settings in var.app_settings : trimspace(lookup(settings, "IMAGE_STORAGE", "")) != "supabase" || alltrue([
         for k in ["NOTE_IMAGE_BUCKET", "GLOSSARY_IMAGE_BUCKET"] : !contains([
-          "${var.owner}-cs-learning-note-images-${env}", "${var.owner}-cs-learning-glossary-images-${env}",
+          for pair in setproduct(["note", "glossary"], ["stg", "prd"]) : "${var.owner}-cs-learning-${pair[0]}-images-${pair[1]}"
         ], trimspace(lookup(settings, k, "")))
       ])
     ])
     error_message = "IMAGE_STORAGE가 supabase인데 버킷 이름이 S3 이미지 버킷이다. 되돌릴 때는 버킷 이름 두 개도 Supabase 버킷으로 함께 바꾼다."
   }
 
-  # AUTH_PROVIDER는 필수다(MEG-360). 이름이 아예 없으면 아래 필수 값 검사가 막고, 여기서는 적은 값을 본다. COGNITO_* 세 개는 선택 값이다.
-  # cognito는 Aurora 전환 전까지 여기서 막는다. DB가 Supabase일 때 켜면 새 사용자 ID에 맞는 프로필이 없어
-  # 모든 로그인이 401이 된다(MEG-303 설계 7절). 풀 ID와 클라이언트 ID는 infra/app-auth의 output에서 얻는다.
+  # AUTH_PROVIDER는 필수다(MEG-360). 이름이 아예 없으면 아래 필수 값 검사가 막고, 여기서는 적은 값을 본다.
   # 공백을 떼지 않고 비교한다. 이 값은 그대로 컨테이너에 들어가므로, 앞뒤 공백이 붙은 값을 통과시키면
   # 앱이 값을 엄격히 비교할 때 태스크가 시작하지 못한다.
   validation {
     condition = alltrue([
-      for env, settings in var.app_settings : lookup(settings, "AUTH_PROVIDER", "supabase") == "supabase"
+      for env, settings in var.app_settings : contains(["supabase", "cognito"], lookup(settings, "AUTH_PROVIDER", "supabase"))
     ])
-    error_message = "AUTH_PROVIDER는 지금 supabase만 쓴다(빈 값·앞뒤 공백·대문자 없이). cognito는 Aurora 전환 뒤에 허용한다."
+    error_message = "AUTH_PROVIDER는 supabase 또는 cognito다(빈 값·앞뒤 공백·대문자 없이)."
+  }
+
+  # cognito는 그 환경의 DB가 Aurora일 때(PostgREST를 켰을 때)만 받는다(MEG-367). DB가 Supabase일 때 켜면
+  # 새 사용자 ID에 맞는 프로필이 없어 모든 로그인이 401이 된다(MEG-303 설계 7절).
+  validation {
+    condition = alltrue([
+      for env, settings in var.app_settings : lookup(settings, "AUTH_PROVIDER", "supabase") != "cognito" || contains(keys(var.postgrest_image_tags), env)
+    ])
+    error_message = "AUTH_PROVIDER = \"cognito\"는 그 환경의 postgrest_image_tags(Aurora)도 함께 켰을 때만 쓴다."
+  }
+
+  # cognito면 COGNITO_* 세 개가 모두 있어야 한다. supabase면 선택 값이고 앱이 읽지 않는다.
+  # 풀 ID와 클라이언트 ID는 infra/app-auth의 output에서 얻는다. 자기 환경 것인지는 ecs.tf의 풀 조회가 본다.
+  validation {
+    condition = alltrue([
+      for env, settings in var.app_settings : lookup(settings, "AUTH_PROVIDER", "supabase") != "cognito" || (
+        lookup(settings, "COGNITO_REGION", "") == var.home_region &&
+        can(regex("^${var.home_region}_[0-9A-Za-z]+$", lookup(settings, "COGNITO_USER_POOL_ID", ""))) &&
+        can(regex("^[0-9A-Za-z_+]+$", lookup(settings, "COGNITO_CLIENT_ID", "")))
+      )
+    ])
+    error_message = "AUTH_PROVIDER가 cognito면 COGNITO_REGION(home_region과 같은 값), COGNITO_USER_POOL_ID(<리전>_로 시작), COGNITO_CLIENT_ID를 공백 없이 넣는다."
+  }
+
+  # 운영에는 AWS와 Supabase를 섞지 않는다(MEG-302 분할안 v4). prd는 S3, Cognito, PostgREST를 모두 켜거나 모두 끈다.
+  # 모두 끈 상태는 리소스를 처음 만들 때 필요해서 받는다. 그 상태로 첫 배포를 하지 않는지는 사람이 확인한다
+  # (docs/app-deploy.md "prd를 켤 때"). stg는 하나씩 켜 보는 시험이 있어 제외한다.
+  validation {
+    condition = !contains(var.environments, "prd") || length(distinct([
+      trimspace(lookup(lookup(var.app_settings, "prd", {}), "IMAGE_STORAGE", "")) == "s3",
+      lookup(lookup(var.app_settings, "prd", {}), "AUTH_PROVIDER", "") == "cognito",
+      contains(keys(var.postgrest_image_tags), "prd"),
+    ])) == 1
+    error_message = "prd는 IMAGE_STORAGE = \"s3\", AUTH_PROVIDER = \"cognito\", postgrest_image_tags의 prd를 모두 켜거나 모두 끈다. 운영에 AWS와 Supabase를 섞지 않는다."
+  }
+
+  # stg와 prd가 같은 Supabase 프로젝트를 쓰지 못하게 한다(MEG-367). 호스트만 소문자로 비교한다.
+  # 두 주소를 서로 바꿔 넣은 것은 알 수 없다. 자기 환경의 프로젝트인지는 사람이 확인한다.
+  validation {
+    condition = length(distinct([
+      for env, settings in var.app_settings : try(regex("^(?:[a-z]+://)?([^/:?#]+)", lower(trimspace(settings["SUPABASE_URL"])))[0], env)
+    ])) == length(var.app_settings)
+    error_message = "stg와 prd의 SUPABASE_URL이 같다. 환경마다 자기 Supabase 프로젝트를 쓴다."
   }
 
   # 앱은 stg·prd에서 아래 값이 없으면 시작하지 않는다(backend/app/config.py REQUIRED_WHEN_DEPLOYED).

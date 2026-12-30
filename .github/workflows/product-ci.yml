@@ -139,8 +139,12 @@ jobs:
           echo 'PostgreSQL did not become ready' >&2
           exit 1
       # Applies supabase/migrations/ and compares it with db/migrations/ (test_aurora_*).
+      # test_postgrest_client.py always uses db/migrations/, so only backend-sql-aurora runs it.
       - name: All SQL integration tests
-        run: uv run --no-sync pytest tests/integration --junitxml=sql-results.xml -q
+        run: >-
+          uv run --no-sync pytest tests/integration
+          --ignore=tests/integration/test_postgrest_client.py
+          --junitxml=sql-results.xml -q
       - name: Require executed SQL tests without skips
         run: uv run --no-sync python scripts/check_test_report.py sql-results.xml
       - name: Remove disposable PostgreSQL
@@ -161,6 +165,7 @@ jobs:
         working-directory: backend
     env:
       SQL_TEST_SCHEMA: aurora
+      POSTGREST_CLIENT_TEST: "1"
       AI_LEDGER_TEST_CONTAINER: product-ci-postgres
       GLOSSARY_SQL_TEST_CONTAINER: product-ci-postgres
       NOTION_IMPORT_TEST_CONTAINER: product-ci-postgres
@@ -187,7 +192,8 @@ jobs:
           done
           echo 'PostgreSQL did not become ready' >&2
           exit 1
-      - name: Existing SQL tests on the Aurora schema
+      # test_postgrest_client.py (MEG-364) starts and removes its own PostgreSQL and PostgREST containers.
+      - name: Existing SQL tests and PostgREST client tests on the Aurora schema
         run: >-
           uv run --no-sync pytest tests/integration
           --ignore=tests/integration/test_aurora_schema_sql.py
@@ -226,7 +232,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30 # 시험은 13~15분이다. 브라우저 설치가 드물게 8분까지 걸려 여유를 둔다(MEG-373).
     defaults:
       run:
         working-directory: frontend

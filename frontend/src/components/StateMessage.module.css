@@ -12,6 +12,11 @@
   font-weight: 600;
 }
 
+/* 코드가 옮긴 포커스다. 누를 수 있는 것이 아니라 링을 그리지 않는다 */
+.title:focus {
+  outline: none;
+}
+
 .description {
   margin: 0 0 var(--space-3);
   font-size: 14px;

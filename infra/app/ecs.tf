@@ -2,6 +2,7 @@
 #
 # 한 태스크에 컨테이너 두 개를 둔다. nginx(frontend 이미지, 8080)가 화면을 내보내고 /api/*와 /health를
 # 같은 태스크의 FastAPI(backend 이미지, 127.0.0.1:8000)로 넘긴다.
+# var.postgrest_image_tags에 적은 환경에는 PostgREST(127.0.0.1:3000)를 하나 더 두고, 앱의 DB 요청을 그쪽으로 보낸다(MEG-364).
 #
 # 서비스가 쓰는 태스크 정의 버전과 태스크 수는 배포 워크플로(분할안 6번)만 바꾼다. Terraform은 처음 만들 때만 정하고
 # 그 뒤 차이는 무시한다(lifecycle.ignore_changes). Terraform이 환경변수 등을 바꾸면 같은 패밀리에 새 버전을 만들 뿐이고,
@@ -44,6 +45,21 @@ locals {
   # 그래서 이름을 더할 때는 시크릿에 값을 먼저 넣고 apply한 뒤 배포한다(infra/README.md "앱 기반" 5단계).
   backend_secret_keys  = ["SUPABASE_SECRET_KEY", "SESSION_SIGNING_KEY"]
   frontend_secret_keys = { stg = ["SITE_PASSWORD", "SITE_BYPASS_TOKEN"], prd = [] }
+
+  # PostgREST(MEG-364, MEG-327 설계 4.2절). 아래 값은 모두 127.0.0.1에서만 쓴다. 포트를 등록하거나 보안 그룹에 열지 않는다.
+  postgrest_envs       = toset(keys(var.postgrest_image_tags))
+  postgrest_port       = 3000
+  postgrest_admin_port = 3001
+
+  # 켠 환경의 백엔드에만 더하는 값. 앱은 둘 중 하나만 있으면 시작하지 않으므로 컨테이너와 함께 켜고 끈다.
+  # DB_REST_URL을 app_settings로 받지 않는 까닭도 같다.
+  postgrest_backend_env = { for env in local.postgrest_envs : env => {
+    DB_REST_URL = "http://127.0.0.1:${local.postgrest_port}"
+  } }
+  postgrest_backend_secret_keys = { for env in local.postgrest_envs : env => ["DB_REST_JWT"] }
+
+  # AUTH_PROVIDER = "cognito"인 환경(MEG-367). 기본은 비어 있다.
+  cognito_envs = toset([for env in var.environments : env if try(var.app_settings[env].AUTH_PROVIDER, "") == "cognito"])
 }
 
 # ---------------------------------------------------------------------------
@@ -142,6 +158,50 @@ data "aws_secretsmanager_secret" "nrag_reader" {
   name = "${var.owner}-nrag-reader-${each.key}"
 }
 
+# PostgREST(MEG-364): 저장소와 실행 역할 권한은 infra/app-postgrest가, 시크릿은 infra/nrag-aurora가 만든다. 켠 환경에서만 찾는다.
+# 이미지를 올리지 않은 태그로 켜면 여기서 plan이 멈춘다.
+data "aws_ecr_image" "postgrest" {
+  for_each = local.postgrest_envs
+
+  repository_name = "${local.name}-${each.key}-postgrest"
+  image_tag       = var.postgrest_image_tags[each.key]
+}
+
+data "aws_secretsmanager_secret" "db_authenticator" {
+  for_each = local.postgrest_envs
+
+  name = "${var.owner}-cs-db-authenticator-${each.key}"
+}
+
+# Cognito(MEG-367): ID만 봐서는 어느 환경의 풀인지 알 수 없다. cognito를 켠 환경에서만 풀과 클라이언트를 찾아
+# 이름이 infra/app-auth/main.tf의 규칙(<owner>-cs-app-<env>, <owner>-cs-app-<env>-backend)과 다르면 plan을 멈춘다.
+data "aws_cognito_user_pool" "app" {
+  for_each = local.cognito_envs
+
+  user_pool_id = var.app_settings[each.key].COGNITO_USER_POOL_ID
+
+  lifecycle {
+    postcondition {
+      condition     = self.name == "${local.name}-${each.key}"
+      error_message = "${each.key}의 COGNITO_USER_POOL_ID가 이 환경의 사용자 풀이 아니다(infra/app-auth의 user_pool_ids 출력에서 ${each.key} 값을 쓴다)."
+    }
+  }
+}
+
+data "aws_cognito_user_pool_client" "app" {
+  for_each = local.cognito_envs
+
+  user_pool_id = var.app_settings[each.key].COGNITO_USER_POOL_ID
+  client_id    = var.app_settings[each.key].COGNITO_CLIENT_ID
+
+  lifecycle {
+    postcondition {
+      condition     = self.name == "${local.name}-${each.key}-backend"
+      error_message = "${each.key}의 COGNITO_CLIENT_ID가 이 환경의 앱 클라이언트가 아니다(infra/app-auth의 client_ids 출력에서 ${each.key} 값을 쓴다)."
+    }
+  }
+}
+
 # ---------------------------------------------------------------------------
 # 태스크 정의·서비스
 # ---------------------------------------------------------------------------
@@ -162,8 +222,8 @@ resource "aws_ecs_task_definition" "app" {
     cpu_architecture        = "X86_64"
   }
 
-  container_definitions = jsonencode([
-    {
+  container_definitions = jsonencode(concat([
+    merge({
       name      = "backend"
       image     = "${aws_ecr_repository.app["${each.key}-backend"].repository_url}:bootstrap"
       essential = true
@@ -172,10 +232,12 @@ resource "aws_ecs_task_definition" "app" {
       portMappings = []
 
       environment = [
-        for k, v in merge(lookup(var.app_settings, each.key, {}), local.fixed_backend_env[each.key]) : { name = k, value = v }
+        for k, v in merge(
+          lookup(var.app_settings, each.key, {}), local.fixed_backend_env[each.key], lookup(local.postgrest_backend_env, each.key, {})
+        ) : { name = k, value = v }
       ]
       secrets = [
-        for k in local.backend_secret_keys : { name = k, valueFrom = "${aws_secretsmanager_secret.app[each.key].arn}:${k}::" }
+        for k in concat(local.backend_secret_keys, lookup(local.postgrest_backend_secret_keys, each.key, [])) : { name = k, valueFrom = "${aws_secretsmanager_secret.app[each.key].arn}:${k}::" }
       ]
 
       healthCheck = {
@@ -199,7 +261,10 @@ resource "aws_ecs_task_definition" "app" {
           awslogs-stream-prefix = "backend"
         }
       }
-    },
+      },
+      # PostgREST가 DB에 붙은 뒤에 앱을 시작한다. 끌 때는 ECS가 순서를 거꾸로 해서 앱이 먼저 끝난다.
+      { for k, v in { dependsOn = [{ containerName = "postgrest", condition = "HEALTHY" }] } : k => v if contains(local.postgrest_envs, each.key) }
+    ),
     {
       name      = "frontend"
       image     = "${aws_ecr_repository.app["${each.key}-frontend"].repository_url}:bootstrap"
@@ -237,7 +302,68 @@ resource "aws_ecs_task_definition" "app" {
         }
       }
     },
-  ])
+    ], [
+    # PostgREST(MEG-364): 켠 환경에만 있다. 이미지는 db/postgrest/Dockerfile이고 사람이 올린다.
+    for env in local.postgrest_envs : {
+      name  = "postgrest"
+      image = "${local.account_id}.dkr.ecr.${var.home_region}.amazonaws.com/${data.aws_ecr_image.postgrest[env].repository_name}:${data.aws_ecr_image.postgrest[env].image_tag}"
+
+      # 죽으면 태스크 전체를 바꾼다. 앱은 PostgREST 없이는 503만 준다.
+      essential    = true
+      portMappings = []
+
+      # 접속 정보는 libpq 변수로 준다. 접속 문자열을 만들지 않으므로 비밀번호에 특수문자가 있어도 깨지지 않는다.
+      environment = [for k, v in {
+        PGHOST        = data.aws_rds_cluster.nrag.endpoint
+        PGDATABASE    = "cs_${env}"
+        PGUSER        = "cs_authenticator_${env}"
+        PGSSLMODE     = "verify-full"
+        PGSSLROOTCERT = "/rds-ca.pem" # db/postgrest/Dockerfile
+
+        PGRST_SERVER_HOST       = "127.0.0.1" # 관리 포트도 이 주소를 따른다
+        PGRST_SERVER_PORT       = tostring(local.postgrest_port)
+        PGRST_ADMIN_SERVER_PORT = tostring(local.postgrest_admin_port)
+
+        # 익명 역할(PGRST_DB_ANON_ROLE)은 두지 않는다. 토큰이 없는 요청은 401이다.
+        PGRST_DB_SCHEMAS   = "public"
+        PGRST_OPENAPI_MODE = "disabled"
+        PGRST_DB_MAX_ROWS  = "1000" # 줄이면 사전 용어가 오류 없이 빠진다
+
+        # 풀 10개에 스키마 변경 알림용 연결 1개를 더해 태스크마다 11개를 쓴다. 대기 3초는 앱의 읽기 제한 5초보다 짧아야 한다.
+        PGRST_DB_POOL                     = "10"
+        PGRST_DB_POOL_ACQUISITION_TIMEOUT = "3"
+
+        # 기본값 error는 5xx가 난 요청의 주소와 조회 조건(사용자 ID 등)을 남긴다. crit도 시작과 접속 실패는 남긴다.
+        PGRST_LOG_LEVEL = "crit"
+      } : { name = k, value = v }]
+
+      secrets = [
+        { name = "PGPASSWORD", valueFrom = "${data.aws_secretsmanager_secret.db_authenticator[env].arn}:password::" },
+        { name = "PGRST_JWT_SECRET", valueFrom = "${aws_secretsmanager_secret.app[env].arn}:PGRST_JWT_SECRET::" },
+      ]
+
+      # --ready는 DB가 끊겨도 실패한다. 잠깐 끊겼다고 태스크를 바꾸지 않도록 30초 간격으로 10번(약 5분, ECS의 최대 횟수) 봐준다.
+      # 프로세스가 죽으면 이 확인과 상관없이 essential이 바로 태스크를 바꾼다. 첫 확인이 30초 뒤라 배포가 그만큼 길어진다.
+      healthCheck = {
+        command  = ["CMD", "/bin/postgrest", "--ready"]
+        interval = 30
+        timeout  = 5
+        retries  = 10
+      }
+
+      stopTimeout            = 120
+      readonlyRootFilesystem = true
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.app[env].name
+          awslogs-region        = var.home_region
+          awslogs-stream-prefix = "postgrest"
+        }
+      }
+    } if env == each.key
+  ]))
 
   tags = {
     Environment = each.key
@@ -264,7 +390,9 @@ resource "aws_ecs_service" "app" {
     rollback = false
   }
 
-  health_check_grace_period_seconds = 60
+  # PostgREST를 켠 환경은 세 컨테이너가 차례로 시작해 ALB가 정상으로 볼 때까지 80초쯤 걸릴 수 있다(MEG-364, 계산값).
+  # 60초면 그 전에 태스크가 바뀔 수 있어 늘린다. 이 값만 바꾸면 새 배포는 생기지 않는다.
+  health_check_grace_period_seconds = contains(local.postgrest_envs, each.key) ? 180 : 60
 
   # 사람 결정 3: 공인 IP가 있는 앱 전용 서브넷. 들어오는 연결은 보안 그룹이 ALB에서 온 것만 받는다.
   network_configuration {

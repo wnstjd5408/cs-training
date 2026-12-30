@@ -25,8 +25,8 @@ async function expectColumnBesidePanel(page: Page, sheet: Locator) {
   const article = await box(page.locator('article'))
   const rect = await box(sheet)
   expect(article.x + article.width).toBeLessThanOrEqual(rect.x)
-  expect(Math.round(article.width)).toBeLessThanOrEqual(720)
-  expect(Math.round(article.width)).toBeGreaterThanOrEqual(690)
+  expect(Math.round(article.width)).toBeLessThanOrEqual(640)
+  expect(Math.round(article.width)).toBeGreaterThanOrEqual(620)
   expect(Math.abs(article.x - (rect.x - article.width) / 2)).toBeLessThanOrEqual(2)
 }
 
@@ -50,7 +50,7 @@ test.describe('PC 폭 용어 패널', () => {
     expect(await page.evaluate(() => document.body.style.overflow)).not.toBe('hidden')
   })
 
-  test('패널이 열려도 본문은 패널에 가려지지 않고 남은 영역의 가운데에 놓인다(열 x 40~760)', async ({ page }) => {
+  test('패널이 열려도 본문은 패널에 가려지지 않고 남은 영역의 가운데에 놓인다(열 x 80~720)', async ({ page }) => {
     await page.goto('/notes/11')
     await term(page).click()
     await expect(panel(page)).toBeVisible()

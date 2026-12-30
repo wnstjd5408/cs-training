@@ -155,10 +155,9 @@ resource "aws_lb_listener_rule" "app" {
   }
 }
 
-# prd 주소(도메인 루트)는 전환 전까지 Vercel을 가리키게 둔다(사람 결정 2). 그 레코드는 전환 이슈(분할안 9번)에서 다룬다.
-# 여기서는 stg 주소만 ALB에 연결한다.
+# 환경별 주소를 ALB에 연결한다. prd는 도메인 루트다(MEG-369에서 전환).
 resource "aws_route53_record" "app" {
-  for_each = { for e in local.envs : e => e if e != "prd" }
+  for_each = toset(local.envs)
 
   zone_id = aws_route53_zone.main.zone_id
   name    = local.hostnames[each.key]

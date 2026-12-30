@@ -28,8 +28,10 @@ AWS 계정의 비용 경보, 감사 로그, 감사 이벤트 알림을 Terraform
 | `nrag-aurora/` | VPC `<owner>-nrag-aurora`(사설 서브넷 2개, 이 폴더에서는 규칙을 두지 않는 보안 그룹), Aurora PostgreSQL Serverless v2 클러스터 `<owner>-nrag-aurora`·writer 1대·파라미터 그룹, 시크릿 `<owner>-nrag-{reader,writer}-{stg,prd}`, ACU 경보·SNS 토픽 `<owner>-nrag-aurora-alerts`, 원본 DB 로그인 역할 시크릿 `<owner>-cs-db-{owner,authenticator,backup}-{stg,prd}`, AWS Backup 볼트·계획 `<owner>-nrag-aurora-weekly`와 역할 `<owner>-nrag-aurora-backup` | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-306, 원본 DB 준비는 MEG-358). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. DB 안의 스키마는 `nrag-db/`. "NRAG Aurora" 절 참고 |
 | `nrag-sync/` | IAM 역할 `<owner>-nrag-sync-stg`·`<owner>-nrag-sync-prd`(GitHub OIDC)와 동기화 정책 | 글로벌(조회·호출 리전 ap-northeast-2) | 새로 만듦(MEG-306). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "NRAG 앱·동기화 권한" 절 참고 |
 | `app/` | `nrag-aurora` VPC 안의 인터넷 게이트웨이·공개 서브넷 4개·보안 그룹 3개(ALB·앱·DB 작업)와 Aurora 5432 규칙 4개, Route 53 호스팅 영역, ACM 인증서, ALB `<owner>-cs-app`, ECR `<owner>-cs-app-<env>-{backend,frontend}`, ECS 클러스터·서비스, 로그 그룹, 시크릿 `<owner>-cs-app-<env>`, IAM 역할 `<owner>-cs-app-<env>-{execution,task,deploy}` | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-345). **시간 과금.** 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 기반" 절 참고 |
+| `db-job/` | 일회성 DB 작업(마이그레이션 적용·복원·대조): ECR·작업 정의 `<owner>-cs-db-job-<env>`, 로그 그룹, IAM 역할 `<owner>-cs-db-job-<env>-execution`, `app/`의 DB 작업 보안 그룹에 더하는 443 아웃바운드 규칙. 데이터를 옮기는 동안에만 만드는 덤프 버킷과 읽기 역할(MEG-370, 기본 꺼짐) | ap-northeast-2(역할은 글로벌) | 새로 만듦(MEG-363). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "일회성 DB 작업" 절 참고 |
 | `app-images/` | 이미지 버킷 `<owner>-cs-learning-{note,glossary}-images-<env>`(공개 차단·SSE-S3·TLS 강제·버전 관리·14일 보관), `app/` 태스크 역할에 붙이는 이미지 권한 정책 `app-images` | ap-northeast-2(정책은 글로벌) | 새로 만듦(MEG-349). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 이미지 버킷" 절 참고 |
 | `app-auth/` | Cognito 사용자 풀 `<owner>-cs-app-<env>`(Essentials, 자체 가입 끔, 삭제 보호), 앱 클라이언트 `<owner>-cs-app-<env>-backend`(비밀 없음), `app/` 태스크 역할에 붙이는 Cognito 권한 정책 `app-auth`, 계정 가져오기 로그 그룹과 역할 `<owner>-cs-app-<env>-user-import` | ap-northeast-2(역할과 정책은 글로벌) | 새로 만듦(MEG-354, 가져오기는 MEG-361). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "앱 인증 사용자 풀" 절 참고 |
+| `app-postgrest/` | PostgREST 이미지 저장소 ECR `<owner>-cs-app-<env>-postgrest`, `app/` 실행 역할에 붙이는 이미지·DB 비밀번호 읽기 정책 `app-postgrest` | ap-northeast-2(정책은 글로벌) | 새로 만듦(MEG-364). 상태 파일이 따로이고 사람이 로컬에서 적용한다. "PostgREST 컨테이너" 절 참고 |
 
 `imports.tf`의 `import` 블록이 콘솔 리소스를 상태로 가져온다. 가져온 리소스는 `plan`에서 변경·삭제가 0건이어야 한다.
 
@@ -632,18 +634,19 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
 - **5432 경계:** 클러스터 보안 그룹은 앱 태스크 보안 그룹(`<owner>-cs-app-app`)과 일회성 DB 작업 보안 그룹(`<owner>-cs-app-db-job`)에서 오는 TCP 5432만 받는다. CIDR로는 열지 않는다. 두 그룹은 나가는 5432도 클러스터 보안 그룹으로만 연다.
 - **규칙을 `app/`에 둔 까닭:** `app/`은 이미 `nrag-aurora/`의 VPC와 클러스터를 이름으로 조회한다. `nrag-aurora/`가 앱 보안 그룹을 조회하면 두 폴더가 서로를 먼저 적용해야 하는 관계가 된다. 그래서 클러스터 쪽 인바운드 규칙까지 `app/`이 갖는다. `nrag-aurora/main.tf`의 클러스터 보안 그룹에는 인라인 규칙을 넣지 않는다. 넣으면 `app/`이 더한 규칙을 지운다.
 - **보안 그룹 설명 문구:** 클러스터 보안 그룹의 설명은 `no inbound, Data API only`인 채로 둔다. 이름이나 설명을 바꾸면 Terraform이 그룹을 새로 만들려고 한다.
-- **DB 작업 보안 그룹:** 그룹과 5432 규칙만 여기서 만든다. 이 그룹을 쓰는 작업 정의, 이미지·로그·시크릿용 443 규칙은 3번 이슈가 더한다. 쓰는 태스크가 없는 동안 과금은 없다.
+- **DB 작업 보안 그룹:** 그룹과 5432 규칙만 여기서 만든다. 이 그룹을 쓰는 작업 정의, 이미지·로그·시크릿용 443 규칙은 `db-job/`이 더한다("일회성 DB 작업" 절). 쓰는 태스크가 없는 동안 과금은 없다.
 - **환경 구분:** 앱 보안 그룹은 stg와 prd가 함께 쓴다. 보안 그룹으로는 환경을 나누지 못하고, DB 역할과 DB 접속 권한이 나눈다(`db/README.md`).
 - **시크릿을 읽는 쪽:** 이 변경은 어느 역할에도 읽기 권한을 주지 않는다. 권한은 쓰는 이슈가 준다.
 
   | 시크릿 | DB 역할 | 읽을 쪽(예정) |
   |---|---|---|
-  | `<owner>-cs-db-owner-<env>` | `cs_owner_<env>` | 일회성 DB 작업의 실행 역할(3번, 마이그레이션 적용) |
+  | `<owner>-cs-db-owner-<env>` | `cs_owner_<env>` | 일회성 DB 작업의 실행 역할(`db-job/`, 마이그레이션 적용과 복원) |
   | `<owner>-cs-db-authenticator-<env>` | `cs_authenticator_<env>` | 앱 실행 역할 `<owner>-cs-app-<env>-execution`(4번, PostgREST 컨테이너) |
-  | `<owner>-cs-db-backup-<env>` | `cs_backup_<env>` | 일회성 DB 작업의 실행 역할(3번, 덤프와 대조) |
+  | `<owner>-cs-db-backup-<env>` | `cs_backup_<env>` | 일회성 DB 작업의 실행 역할(`db-job/`, 대조) |
 
-  값은 사람이 넣는다. DB 역할을 만든 뒤(`db/migrations/cluster/00_roles.sql`) 비밀번호를 정해야 하므로 넣는 절차는 3번 이슈에서 정한다. Terraform은 시크릿 값을 만들지 않아 상태 파일에 비밀번호가 남지 않는다.
+  값은 사람이 넣는다. DB 역할을 만든 뒤(`db/migrations/cluster/00_roles.sql`) 비밀번호를 정한다. 넣는 절차는 "일회성 DB 작업" 절의 준비 2단계다. Terraform은 시크릿 값을 만들지 않아 상태 파일에 비밀번호가 남지 않는다.
 - **백업 역할 권한:** AWS 관리형 정책 `AWSBackupServiceRolePolicyForBackup`을 붙인다. 이 정책은 리소스를 좁히지 않는다. 백업 대상은 계획의 대상 지정이 클러스터 ARN 하나로 정한다. 복원 정책은 붙이지 않았다. 복원 시험은 7번 이슈에서 한다.
+- **복원:** 복원 시험과 손상 복구는 [Aurora 복원](../docs/aurora-restore.md)을 따른다. 시험 절차와 2026-12-28 stg 시험 결과는 [Aurora 복원 시험](../docs/aurora-restore-drill.md)에 있다.
 - **비용(추정):** 시크릿 6개 약 USD 2.4, 백업 저장 공간 USD 1 미만(DB 5GB 이하 가정)으로 월 약 USD 3~4가 늘어난다. 보안 그룹·규칙·볼트·계획은 과금이 없다. 실제 금액은 적용 뒤 청구서에서 확인한다.
 - **시험:** `nrag-aurora/tests/backup.tftest.hcl`과 `app/tests/boundaries.tftest.hcl`의 `aurora_port_boundaries`가 모의 공급자로 확인한다. AWS를 부르지 않는다. 실제 plan에 교체가 없는지와 백업 작업이 성공하는지는 아래 절차에서 사람이 확인한다.
 - **시험의 한계:** 규칙 경계는 `.tf` 파일의 리소스 수와 참조 수를 세어 확인한다. 기존 규칙을 지우면서 같은 종류의 규칙을 더하고 개수를 맞추면 통과한다. 모의 공급자라서 `app/`이 클러스터 보안 그룹을 틀린 이름으로 조회해도 통과한다. 실제 규칙은 아래 7단계의 조회로만 확인된다. 그 주 백업이 실패하면 남는 백업은 7개가 된다. 실패 알림은 아직 없다.
@@ -693,7 +696,7 @@ foreach ($e in 'stg', 'prd') { ./apply.ps1 -File 90_verify.sql -Environment $e -
    $master  = terraform output -raw master_secret_arn
    aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql "SHOW shared_preload_libraries" --query "records[0][0].stringValue" --output text
    ```
-   마지막 명령의 결과에 `pg_cron`이 있어야 한다. 확장 설치(`CREATE EXTENSION pg_cron`)와 예약은 `db/migrations/cluster/02_purge_schedule.sql`이 하고, 3번 이슈에서 적용한다.
+   마지막 명령의 결과에 `pg_cron`이 있어야 한다. 확장 설치(`CREATE EXTENSION pg_cron`)와 예약은 `db/migrations/cluster/02_purge_schedule.sql`이 하고, "일회성 DB 작업" 절에서 적용한다.
 5. **노트 검색이 그대로 되는지 확인한다(AC-3).**
    ```powershell
    cd ..\nrag-db
@@ -779,6 +782,414 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 ```
 
 영구 삭제는 뒤에서 비동기로 끝난다(AWS DeleteSecret 문서). 1)을 다시 실행해 목록에서 사라진 것을 본 뒤에 같은 이름으로 다시 만든다.
+
+## 일회성 DB 작업 (MEG-363)
+
+사설망에 있는 Aurora에 마이그레이션을 적용하고, 덤프를 복원하고, 표를 대조하는 Fargate 작업이다. 사람이 필요할 때 `run-task`로 한 번씩 실행한다. 설계는 MEG-327 "Aurora 이전 설계 보고서 v1" 4.3절과 6절 3번이다. **이미지 push, apply, 실행은 사람이 승인한 뒤에 한다.** 배포 워크플로는 이 작업을 실행하지 않고, 배포 역할에는 그럴 권한도 없다.
+
+**구성**
+
+| 무엇 | 어디 |
+|---|---|
+| 이미지와 명령(`status`·`migrate`·`restore`·`verify`) | `db/Dockerfile`, `db/job/db-job.sh`. 명령과 규칙은 [db/README.md](../db/README.md) |
+| ECR `<owner>-cs-db-job-<env>`, 작업 정의(같은 이름), 로그 그룹 `/ecs/<owner>-cs-db-job-<env>`(30일), 실행 역할 `<owner>-cs-db-job-<env>-execution` | `db-job/` |
+| 보안 그룹 `<owner>-cs-app-db-job`과 5432 규칙 | `app/`(MEG-358). `db-job/`은 나가는 443 규칙 하나만 더한다 |
+| DB·역할·예약을 만드는 SQL(`db/migrations/cluster/`)과 비밀번호 설정 | `nrag-db/apply.ps1`, `nrag-db/set-password.ps1` |
+
+- **폴더를 나눈 까닭:** `app/`에 두면 앱을 적용할 때 이 변경이 plan에 섞인다. 따로 두면 앱을 건드리지 않고 만들고 지울 수 있다.
+- **시크릿:** 실행 역할은 자기 환경의 `<owner>-cs-db-owner-<env>`와 `<owner>-cs-db-backup-<env>`만 읽는다. 마스터와 `authenticator` 시크릿은 읽지 못한다. 컨테이너에는 AWS 자격증명이 없다. 데이터를 옮기는 동안에만 덤프 버킷을 읽는 태스크 역할이 붙는다("데이터 이전"의 "덤프 버킷").
+- **네트워크:** 들어오는 규칙과 포트가 없다. DB 서브넷에는 인터넷 경로가 없어 앱 서브넷에서 공인 IP로 실행하고, 이미지·시크릿·로그를 443으로 받는다.
+- **TLS:** `verify-full`로 고정했다. 이미지에 넣은 서울 리전 RDS 인증서 묶음으로 서버를 확인한다.
+- **비용(추정):** 실행하지 않을 때는 ECR 저장 공간(이미지당 약 0.2GB, USD 0.1 미만/월)뿐이다. 0.25 vCPU·0.5GB 태스크라 한 번 실행하는 비용은 1센트보다 작다.
+- **시험:** `db-job/`의 `terraform test`(모의 공급자)와 `db/tests/test_db_job.py`(로컬 PostgreSQL 17). 실제 Aurora·ECS에서는 아직 실행하지 않았다.
+
+**준비 (사람, 환경마다 한 번, 승인 뒤)**
+
+먼저 "원본 DB 준비"(MEG-358)와 `pg_cron` 재시작이 끝나 있어야 한다. PowerShell 7.3 이상, 저장소 루트에서 시작한다. 출력에는 계정 ID가 있으므로 이슈나 PR에 옮기지 않는다.
+
+1. **역할과 DB를 만든다.** `-DryRun`을 붙이면 보낼 문장만 볼 수 있다.
+   ```powershell
+   $o = "<owner>"; $e = "stg"
+   $cluster = terraform -chdir=infra\nrag-aurora output -raw cluster_arn
+   $master  = terraform -chdir=infra\nrag-aurora output -raw master_secret_arn
+   $secrets = terraform -chdir=infra\nrag-aurora output -json app_db_user_secret_arns | ConvertFrom-Json
+   $common  = @{ Environment = $e; Database = "postgres"; Owner = $o; ClusterArn = $cluster; SecretArn = $master }
+   ./infra/nrag-db/apply.ps1 -File ../../db/migrations/cluster/00_roles.sql @common
+   ./infra/nrag-db/apply.ps1 -File ../../db/migrations/cluster/01_database.sql @common
+   ```
+   두 파일은 문장마다 바로 확정되고, 다시 실행하면 "이미 있다"는 오류로 멈춘다. `[번호] 실패`가 나오면 원인을 고친 뒤, 그 문장부터 파일 순서대로 하나씩 보낸다. `{{env}}`는 환경 이름으로 바꾼다. 예:
+   ```powershell
+   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql "REVOKE CONNECT, TEMPORARY ON DATABASE cs_$e FROM PUBLIC"
+   ```
+   끝나면 다른 환경의 역할이 이 DB에 접속할 수 없는지 확인한다. `false`가 나와야 한다. `true`면 위 `REVOKE`가 빠진 것이다.
+   ```powershell
+   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $master --database postgres --sql "SELECT has_database_privilege('public', 'cs_$e', 'CONNECT')" --query "records[0][0].booleanValue"
+   ```
+2. **비밀번호를 만들어 DB와 시크릿에 넣는다.** 세 번 모두 `3/3 Data API 접속 확인`이 나와야 한다.
+   ```powershell
+   foreach ($k in 'owner', 'authenticator', 'backup') {
+     ./infra/nrag-db/set-password.ps1 -Kind $k -Environment $e -Owner $o -ClusterArn $cluster -MasterSecretArn $master -UserSecretArn $secrets."$k-$e"
+   }
+   ```
+   비밀번호를 바꿀 때도 같은 명령을 쓴다. 앱이 PostgREST로 접속하기 시작한 뒤(4번 이슈)에 `authenticator`를 바꾸면 앱을 새로 배포해야 한다.
+3. **AWS 리소스를 만든다.** `terraform.tfvars`에 `owner`와, 이미지를 만들 커밋(아래 "이미지 올리기"의 조건을 따른다)의 SHA 40자(`git rev-parse HEAD`)를 `image_tag`로 넣는다.
+   ```powershell
+   cd infra\db-job
+   Copy-Item terraform.tfvars.example terraform.tfvars
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `Plan: 7 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. ECR 1, 보관 규칙 1, 로그 그룹 1, 역할 1, 정책 1, 작업 정의 1, 443 규칙 1). 다르면 적용하지 말고 PR에 알린다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   ```
+4. **보안 그룹 규칙을 확인한다(읽기 전용).** 두 줄이 나와야 한다: 클러스터 보안 그룹으로 나가는 5432, `0.0.0.0/0`으로 나가는 443. 첫 열이 `False`(들어오는 규칙)인 줄이 있으면 실행하지 않는다.
+   ```powershell
+   $sg = (terraform output -raw network_configuration | ConvertFrom-Json).awsvpcConfiguration.securityGroups[0]
+   aws ec2 describe-security-group-rules --region ap-northeast-2 --filters "Name=group-id,Values=$sg" --query "SecurityGroupRules[].[IsEgress,IpProtocol,FromPort,ToPort,CidrIpv4,ReferencedGroupInfo.GroupId]" --output text
+   cd ..\..
+   ```
+
+**이미지 올리기 (사람, 마이그레이션이 바뀔 때마다)**
+
+이미지에는 빌드한 커밋의 `db/migrations/*.sql`이 들어 있다. **`origin/staging`에 병합된 커밋에서만 만든다.** 병합 전 파일을 적용한 뒤 리뷰에서 내용이 바뀌면 해시가 달라져 이후 `migrate`가 모두 멈춘다. 커밋하지 않은 변경도 섞이지 않아야 한다. 태그는 덮어쓸 수 없다. 저장소 루트에서 실행한다.
+
+```powershell
+$o = "<owner>"; $e = "stg"   # 새 창이면 다시 정한다
+git fetch origin staging
+if ($LASTEXITCODE) { throw "origin/staging을 가져오지 못했다." }
+git merge-base --is-ancestor HEAD origin/staging
+if ($LASTEXITCODE) { throw "origin/staging에 병합된 커밋이 아니다." }
+if (git status --porcelain db) { throw "db/에 커밋하지 않은 변경이 있다." }
+$tag  = git rev-parse HEAD
+$repo = (terraform -chdir=infra\db-job output -json ecr_repository_urls | ConvertFrom-Json).$e
+aws ecr get-login-password --region ap-northeast-2 | docker login --username AWS --password-stdin $repo.Split('/')[0]
+docker build --platform linux/amd64 --provenance=false -t "${repo}:$tag" db
+docker push "${repo}:$tag"
+```
+
+`image_tag`가 `$tag`와 다르면 `terraform.tfvars`를 고쳐 다시 apply한다. 작업 정의 하나가 교체된다(`1 to add, 0 to change, 1 to destroy`). **덤프 버킷을 켠 동안에는 plan에 `aws_s3_bucket.dump`의 삭제나 새로 만들기가 없는지 본다.** `terraform.tfvars`는 작업 폴더마다 따로 있어, `dump_environments`가 없는 폴더에서 apply하면 버킷과 파일이 함께 지워진다. 인증서 묶음의 체크섬이 달라 빌드가 멈추면 `db/Dockerfile`의 설명을 따른다.
+
+**실행 (사람)**
+
+아래 함수를 붙여 넣고 명령을 하나씩 실행한다. 태스크가 끝날 때까지 기다린 뒤 로그와 종료 코드를 보여 준다. 비밀값을 명령이나 `overrides`에 넣지 않는다. CloudTrail과 태스크 정보에 남는다. 저장소 루트에서 실행한다.
+
+```powershell
+$o = "<owner>"; $e = "stg"   # 새 창이면 다시 정한다
+
+function Invoke-DbJob([string[]] $Command) {
+  $name = (terraform -chdir=infra\db-job output -json task_families | ConvertFrom-Json).$e
+  $net  = terraform -chdir=infra\db-job output -raw network_configuration
+  $over = @{ containerOverrides = @(@{ name = "db-job"; command = $Command }) } | ConvertTo-Json -Depth 5 -Compress
+  $task = aws ecs run-task --region ap-northeast-2 --cluster "$o-cs-app" --launch-type FARGATE --task-definition $name `
+    --network-configuration $net --overrides $over --query "tasks[0].taskArn" --output text
+  if ($LASTEXITCODE -or $task -eq 'None') { throw "작업을 시작하지 못했다." }
+  aws ecs wait tasks-stopped --region ap-northeast-2 --cluster "$o-cs-app" --tasks $task   # 최대 10분
+  $waited = $LASTEXITCODE
+  aws logs get-log-events --region ap-northeast-2 --log-group-name "/ecs/$name" --log-stream-name "job/db-job/$($task.Split('/')[-1])" `
+    --start-from-head --query "events[].message" --output json | ConvertFrom-Json
+  if ($waited) { throw "10분 안에 끝나지 않았다. 다시 실행하지 말고 ECS 콘솔에서 태스크 상태를 본다." }
+  aws ecs describe-tasks --region ap-northeast-2 --cluster "$o-cs-app" --tasks $task --query "tasks[0].[containers[0].exitCode,stoppedReason]" --output text
+}
+
+Invoke-DbJob status    # 남은 파일을 먼저 본다
+Invoke-DbJob migrate   # 끝에 "완료: 이력 N개", 종료 코드 0
+Invoke-DbJob migrate   # "적용할 파일이 없다."
+Invoke-DbJob verify    # 표 이름, 행 수, 체크섬
+```
+
+처음 `migrate`가 끝나면 7일 지난 대화를 지우는 예약을 만든다. 마지막 문장의 결과에 `agent-purge-expired-<env>` 한 행이 있고 `database`가 `cs_<env>`, `active`가 참이어야 한다. 아니면 대화가 지워지지 않고 계속 쌓인다. 새 창이면 준비 1단계에서 `$o`부터 `$common`까지 정하는 줄을 먼저 다시 실행한다(`apply.ps1` 두 줄은 빼고).
+
+```powershell
+./infra/nrag-db/apply.ps1 -File ../../db/migrations/cluster/02_purge_schedule.sql @common
+```
+
+**실패했을 때**
+
+| 보이는 것 | 할 일 |
+|---|---|
+| `이 파일의 변경은 모두 취소됐고 이력에도 없다` | 취소를 DB에서 확인한 결과다. 아직 적용되지 않은 파일이므로 PR로 고치고, 새 이미지를 올려 다시 실행한다 |
+| `변경이 일부나 전부 확정됐을 수 있다` | **다시 실행하지 않는다.** 아래 "확정됐을 수 있다고 나올 때"를 따른다 |
+| `아무것도 보내지 않았다` | DB에 접속하지 못했다. 함께 나온 원인을 고치고 다시 실행한다 |
+| `다른 실행이 먼저 적용했다` | 두 작업이 겹쳤다. `status`로 이력을 확인한다 |
+| `쓸 수 없는 것이 있다` | 아무것도 적용되지 않았다. [db/README.md](../db/README.md)의 "쓸 수 없는 것"을 보고 PR로 고친다 |
+| `적용한 뒤 내용이 바뀌었다` | 아무것도 적용되지 않았다. 파일을 되돌리고 바꿀 내용은 새 마이그레이션으로 만든다. 이력 표를 손으로 고치지 않는다(예외는 아래 절차의 4번뿐이다) |
+| `이미지에 없다` | DB보다 오래된 이미지다. 최신 커밋의 이미지를 쓴다 |
+| 로그가 없고 `stoppedReason`이 `CannotPullContainerError`·`ResourceInitializationError` | 이미지 태그, 시크릿 값, 443 규칙을 차례로 본다 |
+
+**확정됐을 수 있다고 나올 때**
+
+파일이 중간에 트랜잭션을 끝냈거나, `COMMIT` 무렵 연결이 끊긴 경우다. 원인을 확인할 때까지 `migrate`를 실행하지 않고 새 이미지도 올리지 않는다.
+
+1. **도는 작업이 없는지 본다.** ECS 콘솔에서 이 작업의 태스크가 모두 멈췄는지 확인한다. 태스크가 멈춰도 DB 세션은 잠시 남아 뒤늦게 확정할 수 있으므로 세션도 본다. `0`이 나올 때까지 기다린 뒤 2번으로 간다. `$cluster`와 `$secrets`는 준비 1단계에서 정한 값이다.
+   ```powershell
+   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $secrets."owner-$e" --database "cs_$e" --sql "SELECT count(*) FROM pg_stat_activity WHERE application_name = 'cs-db-job' AND datname = current_database()" --query "records[0][0].longValue"
+   ```
+2. **이력을 본다.** `Invoke-DbJob status`에서 그 파일이 "적용함"에 있는지 적어 둔다. 이력만으로 결론을 내리지 않는다. 이력이 없어도 일부가 남았을 수 있다.
+3. **파일이 만든 것이 DB에 있는지 모두 대조한다(읽기 전용).** 파일의 문장을 처음부터 보며 표·열·함수·권한·데이터를 하나씩 조회한다.
+   ```powershell
+   aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $secrets."owner-$e" --database "cs_$e" --sql "SELECT to_regclass('public.<표>') IS NOT NULL" --query "records[0][0].booleanValue"
+   ```
+4. **결과에 따라 처리한다.**
+
+   | 이력 | 파일이 만든 것 | 할 일 |
+   |---|---|---|
+   | 있음 | 모두 있음 | 전부 확정됐다. 그대로 두고 `status`가 정상인지 본 뒤 다음 작업을 한다 |
+   | 없음 | 하나도 없음 | 모두 취소됐다. 원인을 고치고 다시 실행한다 |
+   | 어느 쪽이든 | 일부만 있음, 또는 이력과 맞지 않음 | 멈춘다. 확인한 내용을 이슈에 적고, 남은 것을 지우고 이력 한 줄도 지우는 SQL을 만들어 사람의 승인을 받은 뒤 실행한다. 한꺼번에 취소될 수 있게 `DO` 블록 하나로 쓴다. 그다음 파일을 PR로 고쳐 새 이미지로 적용한다 |
+
+적용한 마이그레이션을 되돌리는 명령은 없다. 되돌리는 SQL을 새 마이그레이션으로 만든다.
+
+**복원의 한계:** `restore`는 `/work`에 있는 `pg_dump -Fc --data-only --schema=public` 파일을 읽는다. `restore`는 버킷에서 파일을 받지 않으므로 Fargate에서는 아직 쓸 수 없고, 로컬 시험으로만 확인했다. 버킷에서 받는 명령은 `load`와 `verify <파일>`뿐이다. Supabase 데이터는 `restore`가 아니라 아래 "데이터 이전"으로 옮긴다.
+
+**되돌리기:** 실행 중인 태스크가 없는지 보고 "정리(삭제) 방법" 7단계의 `db-job/` 부분을 따른다. DB에 적용한 내용은 남는다.
+
+### 데이터 이전 (MEG-365)
+
+> **아직 실제로 실행한 적이 없다.** 파일은 전용 비공개 S3 버킷에 암호화해 잠깐 두고 DB 작업이 받아 간다(2026-12-28 결정, MEG-370). 코드는 있지만 **버킷과 읽기 권한을 만드는 apply는 plan과 비용을 보고 따로 승인받는다.** 지금까지는 로컬 PostgreSQL 17, 가짜 S3, 합성 데이터로만 확인했다.
+
+Supabase의 데이터를 사용자 ID를 바꿔 Aurora로 옮기고 대조한다. 사람이 승인된 전환일(또는 stg 연습일)에 순서대로 실행한다. 설계는 MEG-327 "Aurora 이전 설계 보고서 v1" 4.6절이고, 명령의 규칙은 [db/README.md](../db/README.md)의 "데이터 이전"에 있다.
+
+**시작 조건**
+
+1. Vercel 앱이 점검 모드다(MEG-356). [배포 가이드](../docs/deployment-guide.md#전환용-점검-모드-meg-356)의 "적용 확인(점검 모드)"과 "켠 뒤 기다리기"를 마쳤다. 5분은 켠 시각이 아니라 새 배포가 현재 배포가 된 때부터 센다.
+2. 이미지 삭제 작업이 남지 않았다. 권한을 거두면 처리 결과를 기록할 수 없다. Supabase에서 `select count(*) from public.storage_delete_jobs where status <> 'done';`이 0이거나, 남은 것을 어떻게 할지 정했다.
+3. Aurora에 `migrate`가 끝났고 `status`의 "남음"이 0개다. `rate_limit_counters`를 뺀 표가 모두 비어 있다.
+4. 계정 이전의 `verify --mark`가 0으로 끝나 `mapping.csv`와 `mapping-env.txt`가 있다("계정 이전"). 그 뒤로 계정을 만들거나 지우지 않았고, 전환이 끝날 때까지 하지 않는다.
+
+**파일**
+
+"계정 이전"에서 권한을 본인만으로 줄인 폴더 `backend/.account-import/<env>/`에 둔다. 저장소, 이슈, PR, 채팅에 올리지 않는다.
+
+| 파일 | 내용 | 지우는 때 |
+|---|---|---|
+| `data.dump` | `public`의 모든 데이터. 사용자 데이터가 들어 있다 | 대조가 맞고 AWS를 공개한 직후. 연습이나 이전을 중단하면 그날 |
+| `source.txt` | 표 이름, 행 수, 체크섬 | `data.dump`와 같이 |
+| `mapping.csv`, `mapping-env.txt` | 옛 ID와 새 ID, 대응표의 환경과 해시 | "계정 이전"의 표를 따른다(되돌리기 기간이 끝난 뒤) |
+| S3 버킷에 올린 사본 | 위 파일 네 개 | 대조가 맞은 직후. 연습이나 이전을 중단하면 그날("덤프 버킷"의 "지우기") |
+| Aurora의 `cs_import` 스키마 | 덤프와 대응표의 사본 | 공개한 뒤 `drop-import`로 |
+
+**덤프 버킷 (MEG-370)**
+
+데이터를 옮기는 동안에만 만들고, 끝나면 지운다. 환경마다 버킷이 하나이고 파일은 `<env>/` 아래에 둔다.
+
+- **올리기, 지우기:** `dump_admin_arns`에 든 관리자만 한다. 다른 주체와 TLS가 아닌 요청은 버킷 정책이 거부한다. 파일 이름, 크기, 시각의 목록은 막지 않으므로 S3 권한이 넓은 계정 안의 다른 사용자가 볼 수 있다.
+- **읽기:** 그 환경의 DB 작업 역할만 한다. 이 역할은 목록을 보거나 쓰거나 지울 수 없다.
+- **받는 파일:** `load`는 `data.dump`, `mapping.csv`, `mapping-env.txt`를, `verify source.txt`는 `source.txt`를 받는다. 이름은 바꿀 수 없다.
+- **자동 삭제:** 1일이 지나면 S3가 지운다. 실제로 지워지기까지 하루 넘게 더 걸릴 수 있으므로 직접 지우는 것을 대신하지 않는다.
+- **남는 위험:** 공용 실습 계정이라 IAM이나 S3 권한이 넓은 다른 관리자는 버킷 정책을 바꾸거나 DB 작업의 태스크 역할을 써서 덤프를 읽을 수 있다. 정책 변경, 역할 변경, 태스크 실행은 CloudTrail에 남지만 **파일을 읽은 기록은 남지 않는다.** 그래서 대조가 끝나면 바로 지운다.
+
+만들기 (사람이 승인한 뒤, 저장소 루트에서)
+
+1. AWS CLI가 든 이미지를 올린다. MEG-370이 병합된 커밋으로 "이미지 올리기"를 실행하고 `terraform.tfvars`의 `image_tag`를 바꾼다. 이전 이미지는 버킷에서 파일을 받지 못한다.
+2. `infra/db-job/terraform.tfvars`에 아래 두 줄을 더한다. ARN은 파일을 올리고 지울 본인의 것이다. SSO로 로그인했으면 "DB·이미지 백업" 절의 `backup_admin_arns`처럼 경로가 들어간 역할 ARN을 넣는다.
+   ```hcl
+   dump_environments = ["stg"]
+   dump_admin_arns   = ["<내 ARN>"]
+   ```
+3. 계획을 보고 적용한다.
+   ```powershell
+   cd infra\db-job
+   terraform plan "-out=plan.tfplan"
+   ```
+   DB 작업이 한 환경에만 있으면 `Plan: 10 to add, 0 to change, 1 to destroy.`가 나와야 한다. 더하는 것은 버킷과 설정 7개, 역할과 정책 2개, 새 작업 정의 1개이고, 지우는 것은 이전 작업 정의다. DB 작업이 두 환경에 있고 `image_tag`도 함께 바꾸면 다른 환경의 작업 정의도 교체되어 `11 to add, 0 to change, 2 to destroy`다. 그 밖의 리소스가 바뀌거나 지워지면 적용하지 않는다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   cd ..\..
+   ```
+4. 버킷 설정을 확인한다(읽기 전용). `$b`는 이슈, PR, 채팅에 옮기지 않는다.
+   ```powershell
+   $e = "stg"
+   $b = (terraform -chdir=infra\db-job output -json dump_bucket_names | ConvertFrom-Json).$e
+   if (-not $b) { throw "이 환경의 덤프 버킷이 없다." }
+   aws s3api get-public-access-block --bucket $b                # 네 값이 모두 true
+   aws s3api get-bucket-policy-status --bucket $b               # IsPublic이 false
+   aws s3api get-bucket-encryption --bucket $b                  # AES256
+   aws s3api get-bucket-versioning --bucket $b                  # Enabled가 나오지 않는다
+   aws s3api get-bucket-lifecycle-configuration --bucket $b     # Days 1, DaysAfterInitiation 1
+   aws s3api list-objects-v2 --bucket $b --region ap-northeast-2 --endpoint-url http://s3.ap-northeast-2.amazonaws.com   # AccessDenied여야 한다(TLS가 아닌 요청)
+   aws s3api list-objects-v2 --bucket $b --query "length(Contents || ``[]``)"      # 0
+   ```
+   DB 작업 역할의 권한도 계산해 본다. 파일마다 `GetObject`, `PutObject`, `DeleteObject` 순서로 나온다. **`allowed`는 첫 파일의 `GetObject` 하나뿐이고 나머지는 모두 `implicitDeny`여야 한다.** 이 명령은 역할의 IAM 정책만 보고 버킷 정책은 보지 않는다.
+   ```powershell
+   $o = "<owner>"; $other = if ($e -eq "stg") { "prd" } else { "stg" }
+   $role = aws iam get-role --role-name "$o-cs-db-job-$e-task" --query Role.Arn --output text
+   foreach ($key in "$b/$e/data.dump", "$o-cs-db-dump-$other/$other/data.dump") {
+     aws iam simulate-principal-policy --policy-source-arn $role --action-names s3:GetObject s3:PutObject s3:DeleteObject `
+       --resource-arns "arn:aws:s3:::$key" --query "EvaluationResults[].[EvalActionName,EvalDecision]" --output text
+   }
+   aws iam simulate-principal-policy --policy-source-arn $role --action-names s3:ListBucket `
+     --resource-arns "arn:aws:s3:::$b" --query "EvaluationResults[].[EvalActionName,EvalDecision]" --output text
+   ```
+5. **실제 덤프를 올리기 전에** 합성 파일로 DB 작업이 읽는지 본다. `verify`는 DB를 바꾸지 않는다. `Invoke-DbJob`은 "일회성 DB 작업"의 "실행"에 있는 함수다.
+   ```powershell
+   Invoke-DbJob verify, source.txt      # "받지 못했다", 종료 코드 1. 로그에 버킷 이름이 없어야 한다
+   Set-Content "$env:TEMP\source.txt" "notes|0|-"
+   aws s3 cp "$env:TEMP\source.txt" "s3://$b/$e/source.txt" --only-show-errors
+   Invoke-DbJob verify, source.txt      # "받음: source.txt". 합성 파일이라 대조는 틀리고 종료 코드는 1이다
+   aws s3 rm "s3://$b/$e/source.txt"; Remove-Item "$env:TEMP\source.txt"
+   ```
+
+지우기 (대조가 맞은 직후. 연습이나 이전을 중단하면 그날)
+
+```powershell
+$e = "stg"
+$b = (terraform -chdir=infra\db-job output -json dump_bucket_names | ConvertFrom-Json).$e
+if (-not $b) { throw "이 환경의 덤프 버킷이 없다." }
+aws s3 rm "s3://$b/$e/" --recursive
+aws s3api list-objects-v2 --bucket $b --query "length(Contents || ``[]``)"          # 0
+aws s3api list-multipart-uploads --bucket $b --query "length(Uploads || ``[]``)"    # 0. 아니면 abort-multipart-upload로 지운다. 그대로 두면 1일 뒤 자동 삭제 대상이 된다
+```
+
+리소스 정리 (이전이나 연습이 끝난 뒤)
+
+1. **위 "지우기"를 먼저 실행해 파일이 0개인지 본다.** 정리할 때는 버킷 정책이 버킷보다 먼저 지워진다. 파일이 남아 있으면 버킷이 비워질 때까지 S3 권한이 넓은 계정 안의 다른 사용자가 읽을 수 있고, 도중에 apply가 실패하면 그 상태가 이어진다.
+2. 실행 중인 DB 작업이 없는지 본다.
+3. `terraform.tfvars`에서 `dump_environments`와 `dump_admin_arns`를 지운 뒤 plan과 apply를 다시 한다. 한 환경만 켰다면 `Plan: 1 to add, 0 to change, 10 to destroy.`가 나와야 한다. **삭제 목록에 `aws_s3_bucket.dump`가 없으면 적용하지 않는다.** DB 작업, 로그, 이미지는 남는다.
+4. `aws s3api head-bucket --bucket $b`로 확인한다. `404`면 끝난 것이다. `403`이나 정상 응답이면 버킷이 남아 있다.
+
+파일을 지우는 것을 잊어도 버킷과 함께 지워지게 해 두었다(`force_destroy`). 잊었을 때의 대비일 뿐이므로 1번을 건너뛰지 않는다. `load`나 대조가 끝나기 전에 정리했다면 처음부터 다시 만들고 PC의 원본을 올린다.
+
+**실행 순서**
+
+저장소 루트의 PowerShell 7.3 이상에서 실행한다. `$env:SUPABASE_DB_URL`은 옮길 환경의 `postgres` 역할 연결 문자열이다. **어느 환경의 것인지 스크립트는 알 수 없으므로 직접 확인한다.**
+
+```powershell
+$o = "<owner>"; $e = "stg"
+$dir = "$PWD\backend\.account-import\$e"
+function Invoke-Source([string] $Command) {
+  docker run --rm -e SUPABASE_DB_URL -v "${dir}:/out" -v "$PWD\db:/db:ro" postgres:17 sh -c $Command
+  if ($LASTEXITCODE) { throw "실패했다. 다음 단계로 가지 않는다." }
+}
+function Show-LocalHash([string[]] $Names) {   # 지금 PC에 있는 파일의 sha256 앞 12자리
+  foreach ($f in $Names) { "$f $((Get-FileHash "$dir\$f").Hash.Substring(0, 12).ToLower())" }
+}
+```
+
+1. **Supabase의 쓰기를 막는다.** 결과는 `거둔 권한 수|끈 예약 수`다. 예약 수가 1 이상이어야 한다. 0이면 대화 정리 예약을 찾지 못한 것이므로 멈추고 확인한다.
+   ```powershell
+   Invoke-Source 'psql "$SUPABASE_DB_URL" -X -qAt -v ON_ERROR_STOP=1 -f /db/supabase/freeze.sql'
+   ```
+   잠금을 10초 안에 얻지 못했다는 오류가 나면 아무것도 바뀌지 않은 것이다. 잠시 뒤 다시 실행한다. 이제부터 아래 셋을 하지 않는다. 이 SQL은 이것들을 막지 못한다.
+   - `postgres` 역할로 쓰기(SQL Editor, 노트 가져오기 등)
+   - Supabase 대시보드나 API에서 Auth 계정 지우기. `public`의 그 사용자 행도 함께 지워진다
+   - 되돌리기 기간에 Supabase의 권한 바꾸기. `unfreeze.sql`이 `freeze.sql`을 실행할 때의 쓰기 권한으로 되돌린다
+2. **원본의 체크섬을 뽑는다(읽기 전용).** 표 26줄이 나와야 한다.
+   ```powershell
+   Invoke-Source 'psql "$SUPABASE_DB_URL" -X -qAt -f /db/job/checksums.sql -o /out/source.txt'
+   (Get-Content "$dir\source.txt").Count
+   ```
+3. **데이터를 덤프한다.** 옛 비밀번호 해시가 든 `auth`는 넣지 않는다. 다른 스키마가 섞인 덤프는 `load`가 거부한다.
+   ```powershell
+   Invoke-Source 'pg_dump "$SUPABASE_DB_URL" -Fc --data-only --schema=public --exclude-table-data=public.rate_limit_counters -f /out/data.dump'
+   ```
+4. **파일 네 개를 덤프 버킷에 올린다.** 버킷은 위 "덤프 버킷"에서 미리 만든다. 1일이 지나면 지워지므로 6단계까지 같은 날 끝낸다. 넘겼으면 다시 올린다. **덤프나 대응표를 새로 만들었을 때도 네 파일을 모두 다시 올린다.**
+   ```powershell
+   $b = (terraform -chdir=infra\db-job output -json dump_bucket_names | ConvertFrom-Json).$e
+   if (-not $b) { throw "이 환경의 덤프 버킷이 없다." }
+   foreach ($f in 'data.dump', 'mapping.csv', 'mapping-env.txt', 'source.txt') {
+     aws s3 cp "$dir\$f" "s3://$b/$e/$f" --only-show-errors
+     if ($LASTEXITCODE) { throw "$f 을 올리지 못했다." }
+     $size = aws s3api head-object --bucket $b --key "$e/$f" --query ContentLength --output text
+     if ($size -ne (Get-Item "$dir\$f").Length) { throw "$f 의 크기가 다르다." }
+   }
+   ```
+5. **Aurora의 대화 정리 예약을 끄고, 넣고 옮긴다.** 예약은 매일 03:00 KST에 7일 지난 대화를 지운다. `move`와 `verify` 사이에 돌면 대조가 틀린다. `$common`은 "일회성 DB 작업"의 준비 1단계에서 정한 값이고, `Invoke-DbJob`은 위 "실행"의 함수다. `$common`의 환경이 `$e`와 같은지 먼저 본다.
+   ```powershell
+   ./infra/nrag-db/apply.ps1 -File ../../db/aurora/purge-off.sql @common    # active가 false인 한 행
+   Invoke-DbJob load, data.dump, mapping.csv    # "임시 스키마에 넣었다."
+   Show-LocalHash data.dump, mapping.csv, mapping-env.txt
+   ```
+   **여기서 멈추고 `load` 로그의 `받음:` 세 줄과 `Show-LocalHash`의 값이 같은지 본다.** 다르면 새로 만든 파일을 올리지 않은 것이다. `drop-import`를 실행하고 4단계부터 다시 한다. 버킷의 옛 파일끼리는 서로 맞아 `대조 일치`까지 나오므로, 올릴 때가 아니라 지금 PC에 있는 파일과 비교해야 한다. 같으면 옮긴다.
+   ```powershell
+   Invoke-DbJob move                            # 표마다 행 수, 옮기지 않은 표, "이전 완료."
+   ```
+
+   `updated 0 rows` 오류면 예약이 아직 없는 것이다. 그대로 진행하고, 6단계 뒤에 `purge-on.sql` 대신 `db/migrations/cluster/02_purge_schedule.sql`로 예약을 만든다.
+6. **대조한다.** `대조 일치`와 종료 코드 0이 나와야 하고, `받음: source.txt`의 값도 지금 PC에 있는 파일의 값과 같아야 한다. 다르면 공개하지 않는다. **맞으면 예약을 다시 켠다.** 켜지 않으면 7일 지난 대화가 계속 쌓인다. 이전을 중단할 때도 켠다.
+   ```powershell
+   Invoke-DbJob verify, source.txt
+   Show-LocalHash source.txt                    # 로그의 "받음: source.txt"와 같은지 본다
+   ```
+   ```powershell
+   ./infra/nrag-db/apply.ps1 -File ../../db/aurora/purge-on.sql @common     # active가 true인 한 행
+   ```
+   **대조가 맞으면 버킷의 파일을 바로 지운다**("덤프 버킷"의 "지우기"). 다시 옮겨야 하면 PC의 원본을 다시 올린다.
+7. **사람이 결과를 확인하고 AWS를 공개한다.** 공개한 뒤에는 `verify`가 원본과 달라지는 것이 정상이다.
+8. **임시 스키마와 파일을 지운다.** 6단계가 끝나기 전에는 지우지 않는다. 지우면 ID를 되돌려 비교할 수 없다.
+   ```powershell
+   Invoke-DbJob drop-import
+   Remove-Item "$dir\data.dump", "$dir\source.txt"
+   ```
+   **버킷과 읽기 역할도 지운다.** "덤프 버킷"의 "리소스 정리"를 따른다.
+
+**멈췄을 때**
+
+`모두 취소됐다`가 나오면 `public`은 그대로다. 문제에는 표·열 이름과 개수만 나온다. **아래에서 덤프나 대응표를 새로 만들었으면 `load` 전에 4단계로 네 파일을 모두 다시 올린다.** 올리지 않으면 버킷의 옛 파일이 들어간다.
+
+| 보이는 것 | 할 일 |
+|---|---|
+| 파일을 올리거나 지울 때 `AccessDenied` | `dump_admin_arns`에 내 ARN이 없거나 틀렸다. `terraform.tfvars`의 ARN을 고쳐 plan과 apply를 다시 한다. plan은 버킷 정책 하나를 고치는 것(`1 to change`)이어야 한다 |
+| `… 을 버킷에서 받지 못했다` | DB에는 접속하지 않았다. 파일을 올렸는지, 1일이 지나 지워졌는지, `$e`가 맞는지 본다. 파일이 있으면 "덤프 버킷"의 apply가 끝났는지 본다. 파일이 없을 때와 권한이 없을 때를 로그로는 구분할 수 없다 |
+| `버킷에서는 … 만 받는다` | 파일 이름을 바꾸지 않고 `load, data.dump, mapping.csv`와 `verify, source.txt`로 실행한다 |
+| `/work 에 그 파일이 없다` | 버킷을 쓰지 않는 작업 정의이거나 이전 이미지다. "덤프 버킷"의 만들기 1~3단계를 확인한다 |
+| `대응표에 …`(중복, 형식, 머리글) | `mapping.csv`를 손으로 고치지 않는다. "계정 이전"의 `map`과 `verify --mark`를 다시 실행한다 |
+| `대응표는 … 환경의 것인데 …` | 다른 환경의 파일이다. `$e`, `$dir`, 올린 파일을 확인한다. 표지를 손으로 고치지 않는다 |
+| `환경 표지…가 없다`, `이 대응표의 것이 아니다` | "계정 이전"의 `verify --mark`를 다시 실행하고 4단계로 네 파일을 모두 다시 올린다 |
+| `덤프에만 있는 …`, `대상에만 있는 …` | 두 DB의 구조가 다르다. 빠진 마이그레이션을 찾아 적용하고 덤프부터 다시 한다 |
+| `임시 스키마 cs_import가 이미 있다` | 먼저 넣은 것이 맞으면 `move`로 간다. 새 덤프나 대응표로 바꾸려면 `drop-import` 뒤 `load`를 다시 한다 |
+| `대응표에 없는 사용자`, `대응표에만 있고 덤프에 없는 사용자` | 대응표와 덤프의 시점이나 환경이 다르다. 계정 이전의 `export`부터 다시 해 대응표를 만들고, **4단계로 네 파일을 모두 다시 올린 뒤** `drop-import` → `load` → `move`를 실행한다 |
+| `대상 표가 비어 있지 않다` | 이미 옮겼는지 `verify`로 먼저 확인한다. `move`가 넣은 것이면 아래 "다시 옮기기"를 따른다. 다른 행이 있으면 누가 넣었는지 찾는다. 지우는 것은 사람이 승인한다 |
+| `형식이 예상과 다른 값`, `앞부분이 그 행의 사용자와 다른 값` | 앱이 만들지 않은 원장 행이다. Supabase에서 그 행을 읽어 출처를 확인하고 이슈에 개수를 남긴다. 처리 방법은 사람이 정한다 |
+| `계정이 지워진 사용자 N명의 옛 ID` | 계정을 지우면 원장의 `user_id`는 비지만 키에는 옛 ID가 남는다. Supabase에서 아래 SQL로 N을 확인하고, 맞으면 `Invoke-DbJob move, N`으로 실행한다. 그 사람들의 ID는 아무 계정과도 이어지지 않는 임의의 값으로 바뀐다 |
+| `옛 사용자 ID가 든 행 …` | 노트 본문처럼 바꾸는 방법이 정해지지 않은 자리에 ID가 있다. 값을 읽어 보고 원본을 고칠지, 변환을 더할지 사람이 정한다 |
+| `load 뒤에 바뀐 열` | `drop-import` 뒤 덤프부터 다시 한다 |
+| `트리거나 규칙`, `시퀀스`, `서로 참조해` | 새 마이그레이션이 이 도구의 가정을 깼다. PR로 `db/job/move.sql`을 고친다 |
+| `확정됐는지 알 수 없다` | 위 "확정됐을 수 있다고 나올 때" 1단계로 도는 세션이 없는지 본 뒤 `verify`를 실행한다. 트랜잭션이 하나라 일부만 남는 경우는 없다. 행이 모두 0이면 취소된 것이므로 다시 실행하고, 행이 있으면 옮긴 것이므로 6단계로 간다. `load`였다면 다시 실행한다. 이미 들어갔으면 `이미 있다`로 멈춘다 |
+| `대조 값이 다르다` | 공개하지 않는다. `다른 표`를 이슈에 적는다. 1단계 뒤에 원본이 바뀌었는지 보려면 2단계를 다시 실행해 두 `source.txt`를 비교한다. `ai_conversations`, `ai_conversation_selections`, `ai_turns`, `ai_turn_sources`만 다르면 5단계에서 Aurora의 정리 예약을 끄지 않았는지 본다. 원인을 고친 뒤 "다시 옮기기"를 따른다 |
+| `다음 번호가 이미 있는 번호와 겹친다` | 새 행을 넣으면 번호가 겹쳐 실패한다. 공개하지 않는다. 옮긴 뒤 누가 시퀀스를 바꿨는지 확인하고 "다시 옮기기"를 따른다 |
+
+**다시 옮기기 (공개하기 전에만)**
+
+`move`가 확정된 뒤 대조가 틀렸거나, stg에서 다시 연습할 때 쓴다. **옮긴 데이터를 지우므로 사람이 승인한 뒤 실행한다. AWS를 공개한 뒤에는 쓰지 않는다.** 앱이 쓴 데이터까지 지워지고 되돌릴 수 없다.
+
+1. AWS를 공개하지 않았는지 확인한다. 이슈에 승인한 사람과 까닭을 남긴다.
+2. 환경 이름을 직접 적어 실행한다. `move`가 넣은 표를 비우고 시퀀스를 처음으로 돌린다. 마이그레이션 이력은 남는다.
+   ```powershell
+   Invoke-DbJob empty-target, stg
+   ```
+3. 같은 덤프로 다시 하면 5단계의 `move`부터 한다. 버킷의 파일을 이미 지웠으면 `verify` 전에 4단계로 다시 올린다. 덤프나 대응표를 바꾸면 **4단계로 네 파일을 모두 다시 올리고**, `Invoke-DbJob drop-import`를 실행한 뒤 `load`부터 한다. 올리지 않으면 버킷의 옛 파일이 들어가고 `대조 일치`까지 나올 수 있다. **순서를 바꾸지 않는다.** `cs_import`를 먼저 지우면 `empty-target`을 쓸 수 없다.
+
+| 보이는 것 | 할 일 |
+|---|---|
+| `move 뒤에 생기거나 고쳐진 행` | 앱이나 사람이 쓴 데이터일 수 있다. 비우지 않는다. 로그인만 해도 `rate_limit_counters`에 나온다. 어떤 행인지 확인하고 처리 방법은 사람이 정한다 |
+| `move가 넣은 기록이 없다`, `cs_import가 없다` | 이 작업이 넣은 데이터인지 알 수 없어 멈춘 것이다. 처리 방법은 사람이 정한다 |
+
+지워진 계정 수를 확인하는 SQL(Supabase, 읽기 전용):
+
+```sql
+select count(distinct left(l.idempotency_key, 36)) from public.ai_usage_ledger l
+where l.user_id is null and not exists (select from public.profiles p where p.user_id::text = left(l.idempotency_key, 36));
+```
+
+**되돌리기 (Supabase로 돌아가기)**
+
+1. AWS 앱을 점검 모드로 바꿔 쓰기를 막는다. 전환 뒤 AWS에 쌓인 기록은 Supabase로 돌아가지 않는다.
+2. Supabase의 권한과 예약을 되살린다. `t`가 나와야 한다. 오류가 나면 모두 취소되고 적어 둔 권한이 남으므로 원인을 고쳐 다시 실행한다.
+   ```powershell
+   Invoke-Source 'psql "$SUPABASE_DB_URL" -X -qAt -v ON_ERROR_STOP=1 -f /db/supabase/unfreeze.sql'
+   ```
+3. 예약이 켜졌는지 본다. `agent-purge-expired`가 `t`여야 한다.
+   ```powershell
+   Invoke-Source 'psql "$SUPABASE_DB_URL" -X -qAt -c "select jobname, active from cron.job"'
+   ```
+4. Vercel 점검 모드를 푼다. Supabase에는 옛 사용자 ID가 그대로 있어 ID를 되돌리지 않는다.
+
+`freeze.sql`은 원래 권한을 Supabase의 `cs_freeze` 스키마에 적어 둔다. 되돌리기 기간(2주)이 끝날 때까지 지우지 않는다. 연습에서는 두 SQL을 모두 실행해 본다.
+
+> **사람 결정 필요: 되돌리기 기간의 대화 보관.** `freeze.sql`이 Supabase의 정리 예약을 끄므로, 되돌리기 기간(2주) 동안 Supabase에 남은 CS Agent 대화는 7일 보관 기준을 넘긴다. 받아들일지, 따로 지울지 아직 정하지 않았다. 코드와 문서로만 확인했다.
 
 ## NRAG 앱·동기화 권한 (MEG-306)
 
@@ -921,7 +1332,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 | 묶음 | 리소스 | 비고 |
 |---|---|---|
 | 네트워크 | `<owner>-nrag-aurora` VPC 안에 인터넷 게이트웨이, ALB 서브넷 2개(`10.86.10.0/24`·`11`), 앱 서브넷 2개(`10.86.20.0/24`·`21`), 공개 라우팅 테이블, 보안 그룹 `<owner>-cs-app-alb`·`<owner>-cs-app-app` | NAT 게이트웨이 없음. 태스크가 공인 IP로 직접 나간다 |
-| 입구 | Route 53 호스팅 영역(`domain_name`), ACM 인증서(루트·`stg.` 주소), ALB `<owner>-cs-app`, 리스너 2개, 환경별 대상 그룹·규칙, `stg.` 주소 레코드 | 루트 주소(prd) 레코드는 전환 이슈(9번)에서 만든다 |
+| 입구 | Route 53 호스팅 영역(`domain_name`), ACM 인증서(루트·`stg.` 주소), ALB `<owner>-cs-app`, 리스너 2개, 환경별 대상 그룹·규칙과 주소 레코드 | 루트 주소(prd)는 2026-12-29 전환(MEG-369) 때 연결했다 |
 | 실행 | ECR `<owner>-cs-app-<env>-{backend,frontend}`, ECS 클러스터 `<owner>-cs-app`, 서비스·태스크 정의 `<owner>-cs-app-<env>`, 로그 그룹 `/ecs/<owner>-cs-app-<env>`(30일), 시크릿 `<owner>-cs-app-<env>` | 서비스는 0개로 시작한다 |
 | 역할 | `<owner>-cs-app-<env>-execution`·`-task`·`-deploy` | 배포 역할은 GitHub Environment `app-deploy-<env>`의 토큰만 받는다 |
 
@@ -931,7 +1342,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 - **배포와 Terraform의 경계:** 서비스가 쓰는 태스크 정의 버전과 태스크 수는 배포 워크플로(6번 이슈)만 바꾼다. Terraform은 둘의 차이를 무시한다. Terraform으로 환경변수를 바꾸면 새 태스크 정의 버전만 생기고, 다음 배포 때 반영된다.
 - **역할 경계:** 실행 역할은 자기 환경의 이미지·로그·앱 시크릿만 다룬다. 태스크 역할은 Bedrock 생성 모델(글로벌 추론 프로필), 서울 Titan, Data API, 자기 환경의 NRAG reader 시크릿만 쓴다. 이미지 버킷 권한은 `app-images/`가, Cognito 사용자 풀 권한은 `app-auth/`가 따로 붙인다. 배포 역할은 자기 환경의 ECR 저장소에 올리고, 자기 환경의 서비스만 바꾸고, 자기 환경의 두 역할만 넘길 수 있다. 태스크 정의 등록은 자기 환경 패밀리(`<owner>-cs-app-<env>`)에만 할 수 있고, 서비스에는 그 패밀리 버전만 올릴 수 있다. 조회·목록은 리소스를 지정할 수 없어 모든 패밀리에 열려 있다.
 - **실행 역할 신뢰:** AWS 문서 예시대로 조건 없이 `ecs-tasks.amazonaws.com`만 받는다. 태스크 역할은 이 계정 ECS 리소스(`aws:SourceAccount`·`aws:SourceArn`)로 좁힌다.
-- **app_settings:** 허용한 이름 15개만 받는다(`variables.tf`). **`AUTH_PROVIDER`는 필수다**(MEG-360). 켜진 환경에 없거나 비어 있으면 plan이 멈춘다. 이미 적용한 stg에는 아래 "`AUTH_PROVIDER`를 stg에 넣을 때"를 먼저 한다. `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`는 선택 값이고 `cognito`일 때만 앱이 읽는다. `AUTH_PROVIDER`는 지금 `supabase`만 받는다("앱 인증 사용자 풀" 절의 "앱을 Cognito로 바꿀 때", MEG-354). 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 9개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 `supabase`와 `s3`를 받는다. `s3`는 이미지 버킷과 권한(`app-images/`)을 적용한 stg에서만 받고, prd는 plan에서 막는다(MEG-359). 저장소와 버킷 이름 두 개는 함께 바꿔야 한다. `s3`인데 버킷 이름이 `<owner>-cs-learning-{note,glossary}-images-<env>`가 아니거나, `supabase`인데 버킷 이름이 그 S3 이름이면 plan이 멈춘다. 바꾸는 절차는 "stg에서 S3를 단독으로 켜 보기" 절에 있다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
+- **app_settings:** 허용한 이름 16개만 받는다(`variables.tf`). `MAINTENANCE_MODE`(전환용 점검 모드, MEG-356)는 선택 값이고 비우거나 `0`, `1`만 된다. 바꾼 값은 다음 배포부터 반영되고, MEG-356이 들어간 앱만 이 값을 읽는다. **`AUTH_PROVIDER`는 필수다**(MEG-360). 켜진 환경에 없거나 비어 있으면 plan이 멈춘다. 이미 적용한 stg에는 아래 "`AUTH_PROVIDER`를 stg에 넣을 때"를 먼저 한다. `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`는 선택 값이고 `cognito`일 때만 앱이 읽는다. `AUTH_PROVIDER`는 `supabase`와 `cognito`를 받는다. `cognito`는 그 환경의 PostgREST(`postgrest_image_tags`)를 켜고 `COGNITO_*` 세 개를 넣었을 때만 되고, 풀과 클라이언트가 그 환경 것이 아니면 plan이 멈춘다(MEG-367). **prd는 S3, Cognito, PostgREST를 모두 켜거나 모두 끈 상태만 받는다.** 운영에 AWS와 Supabase를 섞지 않기 위해서다. stg는 하나씩 켤 수 있다. stg와 prd의 `SUPABASE_URL`이 같은 호스트여도 멈춘다. 두 주소를 서로 바꿔 넣은 것은 막지 못하므로 사람이 확인한다. 이 값은 plan 출력·상태 파일·태스크 정의에 평문으로 남으므로 비밀값을 넣지 못하게 막는다. 켜진 환경마다 필수 9개가 있어야 하고, 예시의 `<...>` 값이 남으면 plan이 멈춘다. `IMAGE_STORAGE`는 `supabase`와 `s3`를 받는다. `s3`는 이미지 버킷과 권한(`app-images/`)을 적용한 환경에서만 쓴다. 적용했는지는 plan이 확인하지 않는다. 저장소와 버킷 이름 두 개는 함께 바꿔야 한다. `s3`인데 버킷 이름이 `<owner>-cs-learning-{note,glossary}-images-<env>`가 아니거나, `supabase`인데 버킷 이름이 S3 이름(어느 환경 것이든)이면 plan이 멈춘다. 바꾸는 절차는 "stg에서 S3를 단독으로 켜 보기" 절에 있다. 이미 적용한 stg에는 아래 "`IMAGE_STORAGE`를 stg에 넣을 때"를 먼저 한다(MEG-350).
 - **ARN 참조:** VPC(`Name` 태그), 클러스터, NRAG reader 시크릿, GitHub OIDC 공급자를 이름으로 찾는다. `nrag-aurora/`와 `github-oidc/`를 적용한 뒤에만 plan이 된다.
 - **시간 과금:** ALB, 실행 중인 Fargate 태스크, 공인 IPv4 주소(ALB·태스크), 호스팅 영역, 시크릿이 과금된다. stg 태스크는 쓰지 않을 때 0개로 둘 수 있다. ALB와 호스팅 영역은 0개여도 과금되므로 수업이 끝나면 "정리(삭제) 방법"대로 지운다.
 - **시험:** `tests/boundaries.tftest.hcl`이 모의 공급자로 위 경계를 확인한다. AWS를 부르지 않는다.
@@ -1012,7 +1423,7 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
    # 기본 라우팅 테이블(DB 서브넷)에 0.0.0.0/0 경로가 없어야 한다. []가 나와야 한다.
    aws ec2 describe-route-tables --region ap-northeast-2 --filters "Name=vpc-id,Values=$vpc" "Name=association.main,Values=true" --query "RouteTables[].Routes[] | [?DestinationCidrBlock=='0.0.0.0/0']"
    # 앱 보안 그룹 규칙은 3개(ALB에서 8080, 밖으로 443, 클러스터 보안 그룹으로 5432), ALB 보안 그룹 규칙은 3개(80, 443, 앱으로 8080),
-   # DB 작업 보안 그룹 규칙은 1개(클러스터 보안 그룹으로 5432)여야 한다. 5432 규칙은 MEG-358을 적용한 뒤에 있다.
+   # DB 작업 보안 그룹 규칙은 1개(클러스터 보안 그룹으로 5432)여야 한다. `db-job/`을 적용한 뒤에는 밖으로 443까지 2개다. 5432 규칙은 MEG-358을 적용한 뒤에 있다.
    foreach ($g in "$o-cs-app-app", "$o-cs-app-alb", "$o-cs-app-db-job") {
      $id = aws ec2 describe-security-groups --region ap-northeast-2 --filters "Name=group-name,Values=$g" --query "SecurityGroups[0].GroupId" --output text
      aws ec2 describe-security-group-rules --region ap-northeast-2 --filters "Name=group-id,Values=$id" --query "SecurityGroupRules[].[IsEgress,IpProtocol,FromPort,ToPort,CidrIpv4,ReferencedGroupInfo.GroupId]" --output text
@@ -1057,13 +1468,63 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 
 앱은 stg·prd에서 `AUTH_PROVIDER`가 없으면 시작하지 않는다. 빠뜨리고 병합하면 stg 자동 배포가 실패한다. 이 이름은 병합 전 `staging`의 Terraform도 받으므로 PR 브랜치가 아니라 최신 `staging`에서 적용한다. 다만 병합 전 `staging`은 이 값을 빠뜨려도 plan이 통과하므로, 2단계에서 `AUTH_PROVIDER`가 더해지는지 꼭 확인한다. 병합한 뒤에는 이 값이 없으면 `infra\app`의 모든 plan이 멈춘다.
 
-1. `infra\app`의 `terraform.tfvars`에서 `app_settings.stg`에 `AUTH_PROVIDER = "supabase"`를 넣는다. 앞뒤 공백 없이 소문자로 적는다. `cognito`는 plan이 거부한다.
+1. `infra\app`의 `terraform.tfvars`에서 `app_settings.stg`에 `AUTH_PROVIDER = "supabase"`를 넣는다. 앞뒤 공백 없이 소문자로 적는다.
 2. 위 `IMAGE_STORAGE` 절차의 3~4번과 같은 명령으로 plan을 만들고 적용한다. `aws_ecs_task_definition.app["stg"]` 교체 하나, `Plan: 1 to add, 0 to change, 1 to destroy.`가 나와야 한다(stg만일 때). 백엔드 환경변수에 `AUTH_PROVIDER`가 더해지는 것 말고 다른 변경이 있으면 적용하지 말고 PR에 알린다.
 3. PR을 병합한다. 자동 배포가 새 태스크 정의의 값을 함께 가져간다.
 
 빠뜨리고 병합했으면 최신 `staging`에서 1~2번을 하고, 실패한 배포 작업을 **Re-run failed jobs**로 다시 돌린다.
 
-**prd를 더할 때** (따로 승인받은 뒤): GitHub Environment `app-deploy-prd`를 만들어 `main`만 허용하고, `terraform.tfvars`에 `environments = ["stg", "prd"]`와 `app_settings.prd`를 넣은 뒤 plan·apply한다. 첫 배포 전에 5단계대로 prd 앱 시크릿에 값을 넣는다. 루트 주소는 전환 이슈(9번)까지 Vercel을 가리킨다.
+**prd를 더할 때** (MEG-367, 사람, 리소스 생성과 비용을 따로 승인받은 뒤)
+
+먼저 알아 둘 것:
+
+- **만들기만 하면 prd 태스크는 0개다.** 저장소 변수 `APP_DEPLOY_PRD_ENABLED`를 `true`로 바꾸고 `main`에 push가 있어야 첫 태스크가 뜬다. PR 병합으로는 리소스가 생기지 않는다. Infra CD는 `infra/` 바로 아래의 `.tf`만 다루고 아래 폴더들은 실행하지 않는다.
+- **prd를 더하면 루트 주소도 ALB에 연결된다(MEG-369).** 전환 전에는 이 레코드를 만들지 않았다. 태스크가 뜰 때까지 루트 주소는 503이다.
+- **`main` push는 Vercel 운영을 배포하지 않는다(MEG-369).** `vercel.json`이 `main`과 `staging`의 자동 배포를 모두 끈다.
+- **태스크가 뜨면 prd는 비밀번호 없이 열린다(D-083).** DNS를 바꾸기 전이라도 ALB 주소와 서비스 주소를 아는 사람은 Host를 지정해 들어올 수 있다. 배포를 켜는 시점은 따로 정한다.
+- **prd를 더한 뒤에는 `terraform.tfvars`에 prd가 없는 작업 폴더에서 apply하지 않는다.** `environments`에 prd가 빠진 폴더의 plan은 prd를 지우려 한다. destroy가 보이면 멈춘다.
+
+순서와 예상 plan(지금 stg의 plan이 폴더마다 `No changes.`일 때):
+
+| 순서 | 할 일 | 예상 plan |
+|---|---|---|
+| 1 | GitHub Environment `app-deploy-prd`를 만들고 `main`만 허용한다([AWS 앱 배포](../docs/app-deploy.md) "prd를 켤 때" 1단계). **2번보다 먼저 한다.** 규칙이 없으면 아무 브랜치나 prd 배포 역할을 쓸 수 있다 | 없음 |
+| 2 | `app/`: `environments = ["stg", "prd"]`와 `app_settings.prd`를 넣는다. 이때 `AUTH_PROVIDER`는 `supabase`로 두고 `postgrest_image_tags`에 prd를 넣지 않는다. 풀과 이미지가 아직 없어서다. `IMAGE_STORAGE`도 `supabase`로 시작한다 | `17 to add, 0 to change, 0 to destroy` |
+| 3 | `app-images/`: `environments`에 prd를 더한다 | `15 to add, 0 to change, 0 to destroy` |
+| 4 | `app-auth/`: 같다. 만든 뒤 바꿀 수 없는 설정 표를 먼저 본다 | `6 to add, 0 to change, 0 to destroy` |
+| 5 | `app-postgrest/`: 같다. 적용한 뒤 PostgREST 이미지를 prd 저장소에 올린다. "PostgREST 컨테이너" 켜는 순서 2단계의 명령에서 끝의 `.stg`를 `.prd`로 바꾼다. 이미지가 없으면 8번 plan이 멈춘다 | `3 to add, 0 to change, 0 to destroy` |
+| 6 | `db-job/`: 같다. `image_tag` 하나를 두 환경이 함께 쓰므로 바꾸지 않는다. 같은 태그의 이미지를 prd 저장소에도 올린다 | `6 to add, 0 to change, 0 to destroy` |
+| 7 | 시크릿 값을 넣는다(아래 표) | 없음 |
+| 8 | `app/`: prd의 S3, Cognito, PostgREST를 켠다. **데이터를 옮기고 대조한 뒤, 첫 배포 전에 한다** | `1 to add, 1 to change, 1 to destroy`(prd 태스크 정의 교체, prd 서비스 유예 시간 60 → 180) |
+
+**stg나 공유 리소스(ALB, 리스너, 인증서, 클러스터, 보안 그룹, 서브넷)의 교체나 삭제가 하나라도 있으면 적용하지 않는다.** `nrag-aurora/`는 바꾸지 않는다. prd 시크릿은 이미 그 폴더에 선언돼 있다.
+
+| 시크릿 | 사람이 넣는 키 | 언제 |
+|---|---|---|
+| `<owner>-cs-app-prd` | `SUPABASE_SECRET_KEY`, `SESSION_SIGNING_KEY`(5단계와 같은 방법, stg와 다른 값) | 첫 배포 전 |
+| `<owner>-cs-app-prd` | `PGRST_JWT_SECRET`, `DB_REST_JWT`("PostgREST 컨테이너" 3단계, `add_db_jwt.py prd`) | 8번 전 |
+| `<owner>-cs-db-{owner,authenticator,backup}-prd` | `username`, `password`("일회성 DB 작업" 준비 2단계, `$e = "prd"`) | `db-job`을 prd에서 쓰기 전 |
+
+8번에서 `app_settings.prd`에 넣는 값은 `terraform.tfvars.example`의 prd 예시를 따른다. 셋 가운데 일부만 켜면 plan이 멈춘다. **셋 다 끈 상태는 plan이 막지 못한다.** 그래서 첫 배포 전에 [AWS 앱 배포](../docs/app-deploy.md) "prd를 켤 때" 5번으로 태스크 정의를 확인한다. 서비스가 0개일 때 켜면 배포 스크립트의 "도는 태스크가 있으면 PostgREST를 더하지 않는다"는 검사에 걸리지 않는다(코드로 확인, 실제 환경 미검증). 첫 배포 뒤에 prd 스위치를 바꾸는 방법은 아직 정하지 않았다.
+
+전환 전에 prd를 확인하는 방법은 [AWS 앱 배포](../docs/app-deploy.md)의 "전환 전에 prd 확인하기"에 있다.
+
+**더한 prd만 되돌릴 때** (첫 배포와 데이터 이전 전): 만든 순서의 반대로 한다. 데이터가 들어간 뒤에는 이 절차를 쓰지 않는다. 모든 폴더에서 plan에 stg가 없는지 본 뒤 적용한다. PowerShell 7.3 이상에서 실행한다. 더 낮은 버전은 `-target` 안의 따옴표를 빼고 넘길 수 있다.
+
+먼저 저장소 변수 `APP_DEPLOY_PRD_ENABLED`가 `true`면 `false`로 바꾼다. 켜 둔 채 정리하면 그사이의 `main` push가 AWS prd를 운영 Supabase에 연결해 띄울 수 있다.
+
+8번까지 했다면 그다음 `app/`에서 prd의 S3, Cognito, PostgREST를 모두 끄고 버킷 이름도 Supabase 것으로 되돌려 적용한다. 그대로 두면 4번에서 이미 지운 이미지와 사용자 풀을 조회하다 plan이 실패할 수 있다.
+
+1. `db-job/`, `app-postgrest/`: prd ECR 저장소의 이미지를 콘솔에서 모두 지우고, `environments`에서 prd를 빼 적용한다(각각 `6 to destroy`, `3 to destroy`).
+2. `app-auth/`: `prevent_destroy` 때문에 그대로는 plan이 멈춘다. `main.tf`를 로컬에서만 고친다(커밋하지 않는다).
+   - `deletion_protection`을 `"INACTIVE"`로 바꾸고 prd 풀에만 적용한다. `0 to add, 1 to change, 0 to destroy`여야 한다.
+     ```powershell
+     terraform apply '-target=aws_cognito_user_pool.app["prd"]'
+     ```
+   - `git checkout -- main.tf`로 되돌린 뒤 `prevent_destroy` 블록만 지운다. `environments`에서 prd를 빼면 `0 to add, 0 to change, 6 to destroy`다. stg 풀의 변경이 보이면 멈춘다. 끝나면 `git checkout -- main.tf`를 한다.
+3. `app-images/`: prd 버킷 두 개를 콘솔에서 비우고, `prevent_destroy` 블록을 로컬에서만 지운 뒤 prd를 빼 적용한다(`15 to destroy`). 끝나면 `git checkout -- main.tf`를 한다.
+4. `app/`: prd ECR 저장소를 비우고 `environments`, `app_settings`, `postgrest_image_tags`에서 prd를 뺀다(`17 to destroy`). **루트 주소 레코드도 지워져 서비스 주소가 끊긴다.** 시크릿 `<owner>-cs-app-prd`는 7일 뒤에 지워지고, 그동안 같은 이름으로 다시 만들 수 없다.
+5. Environment `app-deploy-prd`를 지운다.
 
 **되돌리기:** "정리(삭제) 방법"의 앱 기반 단계를 따른다.
 
@@ -1111,9 +1572,9 @@ aws secretsmanager delete-secret --region ap-northeast-2 --secret-id $arn --forc
 
 **앱을 S3로 바꿀 때** (MEG-336 분할안 E, 이 폴더를 적용한 뒤)
 
-`app/variables.tf`는 stg의 `IMAGE_STORAGE = "s3"`를 받는다(MEG-359). prd는 버킷을 만들 때까지 계속 막는다. stg를 바꾸는 순서는 아래 "stg에서 S3를 단독으로 켜 보기" 절을 따른다.
+`app/variables.tf`는 `IMAGE_STORAGE = "s3"`를 받는다(stg는 MEG-359, prd는 MEG-367). 버킷 이름은 자기 환경 것이어야 한다. stg를 바꾸는 순서는 아래 "stg에서 S3를 단독으로 켜 보기" 절을 따른다.
 
-**prd를 더할 때** (따로 승인받은 뒤): `app/`의 prd를 먼저 적용하고 `environments = ["stg", "prd"]`로 바꿔 plan·apply한다. prd 앱을 S3로 바꾸려면 `app/variables.tf`에서 `s3`를 받는 환경에 prd를 더하고 `app/tests/boundaries.tftest.hcl`의 `reject_s3_image_storage_in_prd`를 고치는 PR이 먼저 필요하다.
+**prd를 더할 때** (따로 승인받은 뒤): `app/`의 prd를 먼저 적용하고 `environments = ["stg", "prd"]`로 바꿔 plan·apply한다. `15 to add, 0 to change, 0 to destroy`여야 한다. 전체 순서는 "앱 기반" 절의 "prd를 더할 때"를 따른다.
 
 **이미지는 남기고 `app/`만 지울 때:** 이 폴더가 붙인 정책이 남아 있으면 태스크 역할을 지울 수 없다. 앱 기반을 지우기 전에 정책만 뗀다.
 
@@ -1135,7 +1596,18 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 **구성**
 
 - **풀 `<owner>-cs-app-<env>`:** Essentials 요금제(월 활성 사용자 1만 명까지 무료, 공용 계정의 다른 풀과 무료 구간을 나눠 쓴다). 자체 가입을 끄고 운영자만 계정을 만든다. 계정 복구는 `admin_only`라 밖에서 재설정 메일을 보내게 할 수 없다. MFA는 끈다. 비밀번호는 8자 이상이고 문자 종류를 강제하지 않는다(사람 결정 2026-12-23). 삭제 보호와 `prevent_destroy`를 켠다.
-- **메일:** 메일 설정(`email_configuration`)과 자동 확인을 두지 않았지만, 이것만으로 메일이 안 나가는 것은 아니다. Cognito 기본 발송은 살아 있고 `AdminCreateUser`는 `MessageAction=SUPPRESS`가 없으면 초대 메일을 보낸다. 앱과 운영자가 `SUPPRESS`로 계정을 만드는 동안에만 메일이 나가지 않는다. 콘솔에서 계정을 만들 때도 초대 메일을 보내지 않도록 고른다. 앱 쪽 조건은 앱 구현 이슈(MEG-303 설계 6절 ④)의 AC로 넣는다.
+- **메일:** 메일 설정(`email_configuration`)은 두지 않았다. 그렇다고 메일이 안 나가는 것은 아니다. Cognito 기본 발송은 살아 있고 `AdminCreateUser`는 `MessageAction=SUPPRESS`가 없으면 초대 메일을 보낸다. 앱과 운영자가 `SUPPRESS`로 계정을 만드는 동안에만 메일이 나가지 않는다. 콘솔에서 계정을 만들 때도 초대 메일을 보내지 않도록 고른다. 앱 쪽 조건은 앱 구현 이슈(MEG-303 설계 6절 ④)의 AC로 넣는다.
+- **이메일 자동 확인(MEG-362):** `auto_verified_attributes = ["email"]`을 켠다. AWS 문서에 따르면 자동 확인 속성이 없는 풀에서는 CSV 계정 가져오기 작업이 시작되지 않는다([Importing users from a CSV file](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-using-import-tool-csv-header.html)). 만든 뒤에도 바꿀 수 있는 설정이라 풀을 교체하지 않는다. 켰을 때 메일이 나가는지는 아래와 같다.
+
+  | 동작 | 메일 | 근거 |
+  |---|---|---|
+  | 앱·운영자가 `AdminCreateUser`로 계정 생성(`SUPPRESS`, `email_verified=true`) | 나가지 않는다 | [AdminCreateUser](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminCreateUser.html): `SUPPRESS`면 메일을 보내지 않는다 |
+  | CSV 가져오기(`email_verified=TRUE`) | **나가지 않을 것으로 본다(미검증).** 첫 연습은 본인이 받을 수 있는 주소 한두 개로 확인한다 | 가져오기 안내 문서는 가져올 때 메일이 나가는지 적지 않는다. 문서가 말하는 메일은 비밀번호 재설정 코드뿐이고, 이 풀은 재설정이 `admin_only`다 |
+  | 운영자가 `AdminUpdateUserAttributes`로 이메일 변경 | **같은 요청에 `email_verified=true`를 넣지 않으면 확인 코드 메일이 나갈 수 있다.** 그동안 새 이메일은 확인되지 않은 상태가 된다. 이 풀은 변경 전 확인(`attributes_require_verification_before_update`)을 켜지 않았으므로, 사용자는 새 이메일로도 원래 이메일로도 로그인하지 못할 수 있다. 복구는 운영자가 `email_verified=true`로 다시 설정한다 | [AdminUpdateUserAttributes](https://docs.aws.amazon.com/cognito-user-identity-pools/latest/APIReference/API_AdminUpdateUserAttributes.html): `email_verified=true`를 함께 넣으면 확인 메시지를 보내지 않는다. 넣지 않았을 때 메일이 꼭 나가는지는 이 문서에 없다 |
+  | 사용자가 자기 토큰으로 이메일 변경 | 할 수 없다 | 클라이언트 쓰기 속성이 `locale` 하나다(아래) |
+  | 사용자가 자기 토큰으로 확인 코드 요청(`GetUserAttributeVerificationCode`) | 자기 이메일로 나갈 수 있다 | 아래 "알려진 남은 위험"과 같은 길이다. 다른 사람에게는 보낼 수 없다. 다만 기본 발송 한도는 계정 단위로 알려져 있어(미검증), 한 사용자가 거듭 요청하면 공용 계정의 다른 풀이 쓸 몫을 줄일 수 있다 |
+
+  운영자가 이메일을 바꿀 때는 항상 `email_verified=true`를 함께 넣는다. 기본 발송은 하루 발송 수 한도가 낮으므로 대량 메일 경로로 쓰지 않는다.
 - **로그인 이름:** `Username`은 앱이 만든 UUID이고 사용자는 이메일(별칭)로 로그인한다. 대소문자를 구분하지 않는다. 별칭은 확인된 이메일에만 동작하므로 계정을 만들 때 `email_verified=true`를 함께 넣는다.
 - **클라이언트 `<owner>-cs-app-<env>-backend`:** 비밀이 없다. 로그인 흐름은 `ADMIN_USER_PASSWORD_AUTH` 하나다. IAM 서명이 필요해 밖에서 부를 수 없다. 토큰 회전을 켜고(유예 60초) 토큰 폐기를 켠다. 없는 계정도 비밀번호가 틀린 것과 같은 오류를 낸다. 액세스·ID 토큰은 1시간, 리프레시 토큰은 7일이다.
 - **`REFRESH_TOKEN_AUTH`를 넣지 않은 까닭:** AWS 문서는 토큰 회전을 켜면 이 흐름을 끄라고 한다. 갱신은 `GetTokensFromRefreshToken`으로 한다.
@@ -1178,7 +1650,7 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
 | 클라이언트 비밀 | 없음 | 같은 풀에 새 클라이언트. 모두 다시 로그인한다 |
 | 클라이언트 ID | AWS가 정한다 | 같은 풀에 새 클라이언트 |
 
-요금제, 비밀번호 규칙, 복구 방식, 삭제 보호, MFA, 토큰 수명, 회전, 로그인 흐름, 쓰기 속성은 나중에 바꿀 수 있다. 풀의 리전은 바꿀 수 없다.
+요금제, 비밀번호 규칙, 복구 방식, 삭제 보호, MFA, 이메일 자동 확인, 토큰 수명, 회전, 로그인 흐름, 쓰기 속성은 나중에 바꿀 수 있다. 풀의 리전은 바꿀 수 없다.
 
 **적용 순서 (사람, 로컬, 생성 승인 뒤)**
 
@@ -1191,7 +1663,8 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    terraform init "-backend-config=../backend.hcl"
    terraform plan "-out=plan.tfplan"
    ```
-   처음이면 `Plan: 6 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. 풀, 클라이언트, 태스크 역할 정책, 가져오기 로그 그룹·역할·역할 정책이 하나씩). MEG-354 때 풀을 이미 적용했다면 가져오기용 3개만 `3 to add`로 나온다.
+   처음이면 `Plan: 6 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. 풀, 클라이언트, 태스크 역할 정책, 가져오기 로그 그룹·역할·역할 정책이 하나씩).
+   **stg 풀은 이미 있다(2026-12-23, MEG-354 적용).** 그 위에 가져오기용 3개(MEG-361)와 이메일 자동 확인(MEG-362)을 더하면 `Plan: 3 to add, 1 to change, 0 to destroy.`이고, 바뀌는 1개는 `aws_cognito_user_pool.app["stg"]`의 `update in-place`여야 한다. 가져오기용 3개를 이미 적용했다면 `0 to add, 1 to change`다. **풀에 `must be replaced`나 삭제가 보이면 적용하지 않는다.**
 2. 적용하고 다시 plan한다. 풀 ID와 클라이언트 ID는 이슈나 PR에 옮기지 않는다.
    ```powershell
    terraform apply plan.tfplan
@@ -1204,25 +1677,26 @@ terraform destroy "-target=aws_iam_role_policy.image"   # stg만이면 1 to dest
    $pool   = (terraform output -json user_pool_ids | ConvertFrom-Json).stg
    $client = (terraform output -json client_ids | ConvertFrom-Json).stg
    aws cognito-idp describe-user-pool-client --region ap-northeast-2 --user-pool-id $pool --client-id $client --query "UserPoolClient.[ExplicitAuthFlows,WriteAttributes,RefreshTokenRotation,EnableTokenRevocation,PreventUserExistenceErrors]"
-   aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query "UserPool.[UserPoolTier,DeletionProtection,AliasAttributes,UsernameConfiguration.CaseSensitive,AdminCreateUserConfig.AllowAdminCreateUserOnly,AccountRecoverySetting.RecoveryMechanisms[].Name]"
+   aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query "UserPool.[UserPoolTier,DeletionProtection,AliasAttributes,UsernameConfiguration.CaseSensitive,AdminCreateUserConfig.AllowAdminCreateUserOnly,AccountRecoverySetting.RecoveryMechanisms[].Name,AutoVerifiedAttributes]"
    ```
    - 로그인 흐름이 `ALLOW_ADMIN_USER_PASSWORD_AUTH` 하나다. AWS가 `ALLOW_REFRESH_TOKEN_AUTH`를 더했다면 두 번째 plan에 변경이 나온다.
    - 쓰기 속성이 `locale` 하나다(MEG-303 설계 9절 8번).
+   - 풀의 자동 확인 속성이 `email` 하나다(MEG-362).
    - 두 번째 plan이 `No changes.`다.
 
    하나라도 다르면 값을 고쳐 다시 적용하지 말고 이슈에 남긴다.
 
 **앱을 Cognito로 바꿀 때** (이 폴더를 적용한 뒤, 별도 이슈)
 
-지금은 `app/variables.tf`가 `AUTH_PROVIDER = "cognito"`를 거부한다. 앱에 Cognito 코드는 있지만(MEG-360), DB가 Supabase인 동안 켜면 새 사용자 ID에 맞는 프로필이 없어 모든 로그인이 401이 된다. 다음이 끝난 뒤에 푼다.
+`app/variables.tf`는 그 환경의 PostgREST(Aurora)를 켰을 때만 `AUTH_PROVIDER = "cognito"`를 받는다(MEG-367). DB가 Supabase인 동안 켜면 새 사용자 ID에 맞는 프로필이 없어 모든 로그인이 401이 된다. 다음 순서로 켠다.
 
 1. Aurora 전환 준비(MEG-327)가 끝난다. 앱 시크릿에 `SESSION_SIGNING_KEY`(32자 이상)가 있어야 한다. `cognito`에서는 없으면 앱이 시작하지 않는다.
-2. `app/variables.tf`의 `AUTH_PROVIDER` 값 검사에서 `cognito`를 허용하고, `cognito`일 때 `COGNITO_*` 세 개를 필수로 바꾸고, `app/tests/boundaries.tftest.hcl`의 `reject_cognito_auth_provider_until_cutover`를 그에 맞게 고치는 PR을 병합한다.
-3. `app/terraform.tfvars`의 `app_settings.<env>`에 `AUTH_PROVIDER`, `COGNITO_REGION`(`terraform output region`), `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`(위 output 값)를 넣어 적용한다. `cognito`는 Aurora 전환과 같은 배포에서만 켠다.
+2. `app/terraform.tfvars`의 `app_settings.<env>`에 `AUTH_PROVIDER`, `COGNITO_REGION`(`terraform output region`), `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`(위 output 값)를 넣어 적용한다. `cognito`는 Aurora 전환과 같은 배포에서만 켠다.
+3. plan은 ID로 풀과 클라이언트를 조회해 이름이 그 환경 것인지 확인한다. 다른 환경의 ID를 넣으면 `이 환경의 사용자 풀이 아니다`로 멈춘다. output에서 그 환경의 값을 다시 가져온다.
 
 `COGNITO_*` 세 개는 지금도 `AUTH_PROVIDER = "supabase"`와 함께 미리 넣어 둘 수 있다. `supabase`인 동안 앱은 이 세 개를 읽지 않는다.
 
-**prd를 더할 때** (따로 승인받은 뒤): `app/`의 prd를 먼저 적용하고 `environments = ["stg", "prd"]`로 바꿔 plan·apply한다. stg 계정이나 비밀번호 해시를 prd 풀에 넣지 않고, 운영 해시를 stg 풀에 넣지 않는다.
+**prd를 더할 때** (따로 승인받은 뒤): `app/`의 prd를 먼저 적용하고 `environments = ["stg", "prd"]`로 바꿔 plan·apply한다. `6 to add, 0 to change, 0 to destroy`여야 한다. 전체 순서는 "앱 기반" 절의 "prd를 더할 때"를 따른다. stg 계정이나 비밀번호 해시를 prd 풀에 넣지 않고, 운영 해시를 stg 풀에 넣지 않는다.
 
 **계정은 남기고 `app/`만 지울 때:** 이 폴더가 붙인 정책이 남아 있으면 태스크 역할을 지울 수 없다. 앱 기반을 지우기 전에 정책만 뗀다.
 
@@ -1239,7 +1713,7 @@ terraform destroy "-target=aws_iam_role_policy.auth"   # stg만이면 1 to destr
 
 **사람이 로컬에서 `export` → 가져오기 작업 → `retry` → `map` → `verify` 순서로 실행한다.** Supabase Auth 계정을 비밀번호 해시째 Cognito로 옮기고, 옛 ID와 새 ID(`sub`)의 대응표를 만든다. 스크립트는 `backend/scripts/import_accounts.py`다. 2026-12-23 현재 스크립트를 실제 Supabase와 Cognito에서 실행한 적은 없다. stg 풀은 AWS CLI로 설정과 CSV 머리글만 조회했다(읽기 전용).
 
-> **지금 풀 설정으로는 가져오기를 시작할 수 없다.** AWS 문서는 자동 확인 속성(`auto_verified_attributes`)이 하나도 없는 풀에서는 가져오기 작업이 시작되지 않는다고 한다. 이 폴더의 풀에는 그 설정이 없고, 2026-12-23에 조회한 stg 풀의 `AutoVerifiedAttributes`도 없음(`null`)이었다. `auto_verified_attributes = ["email"]`을 넣을지 사람이 먼저 정하고, 넣는다면 `main.tf`와 모의 시험을 고치는 별도 PR로 적용한다. 만든 뒤에도 바꿀 수 있는 설정이지만, plan에 풀 교체(`must be replaced`)가 나오면 적용하지 않는다. 설정이 없으면 `export`가 해시 파일을 만들기 전에 멈춘다.
+> **가져오기를 시작하려면 풀에 자동 확인 속성이 있어야 한다.** AWS 문서는 자동 확인 속성(`auto_verified_attributes`)이 하나도 없는 풀에서는 가져오기 작업이 시작되지 않는다고 한다. 2026-12-23에 조회한 stg 풀의 `AutoVerifiedAttributes`는 없음(`null`)이었다. 이 폴더는 MEG-362부터 `auto_verified_attributes = ["email"]`을 둔다. 적용했는지는 아래 시작 조건 1에서 확인한다.
 
 **스크립트가 지키는 것**
 
@@ -1260,12 +1734,12 @@ terraform destroy "-target=aws_iam_role_policy.auth"   # stg만이면 1 to destr
 | `import.csv`, `import-retry.csv` | 이메일, **비밀번호 해시** | `verify`가 0으로 끝난 직후. 이전을 중단하면 그날 |
 | `*.tmp`(예: `import.csv.tmp`) | 쓰는 도중 스크립트가 죽으면 남는 임시 파일. **비밀번호 해시나 초기 비밀번호가 들어 있을 수 있다** | 스크립트가 중간에 죽은 것을 안 직후. 늦어도 해시 파일을 지울 때 |
 | `initial-passwords.csv` | 새로 준 초기 비밀번호 | 각 사용자에게 전달한 직후 |
-| `accounts.json`, `mapping.csv` | 옛 ID, 이메일, 대응표(해시 없음) | 되돌리기 기간(전환 뒤 2주)이 끝난 뒤. stg 연습이면 연습이 끝난 뒤 |
+| `accounts.json`, `mapping.csv`, `mapping-env.txt` | 옛 ID, 이메일, 대응표와 그 환경 표지(비밀번호 해시 없음) | 되돌리기 기간(전환 뒤 2주)이 끝난 뒤. stg 연습이면 연습이 끝난 뒤 |
 
 **시작 조건**
 
-1. 풀의 자동 확인 속성에 `email`이 있다. **2026-12-23 조회에서 stg 풀의 `AutoVerifiedAttributes`는 없음(`null`)이라 아직 충족하지 않는다.** 위의 별도 PR을 적용한 뒤 시작한다.
-2. `import.tf`의 로그 역할과 로그 그룹이 적용돼 있다. 2026-12-23에 풀을 이미 적용한 stg라면 이 폴더의 plan이 `3 to add, 0 to change, 0 to destroy`여야 한다. 다르면 적용하지 않는다.
+1. 풀의 자동 확인 속성에 `email`이 있다(MEG-362). `aws cognito-idp describe-user-pool --region ap-northeast-2 --user-pool-id $pool --query "UserPool.AutoVerifiedAttributes"`가 `["email"]`이어야 한다. 2026-12-23 조회에서는 없음(`null`)이었다.
+2. `import.tf`의 로그 역할과 로그 그룹이 적용돼 있다. 위 \"적용 순서\" 1의 plan 기대값을 따른다. 다르면 적용하지 않는다.
 3. 앱의 쓰기와 계정 발급, 비밀번호 변경을 멈췄다. 덤프 뒤에 만든 계정과 바꾼 비밀번호는 옮겨지지 않는다. 아래 "한계"도 읽는다.
 4. `AWS_PROFILE`이 이 풀에 `cognito-idp`의 `DescribeUserPool`, `GetCSVHeader`, `ListUsers`, `AdminCreateUser`, `AdminSetUserPassword`와 가져오기 작업(`*UserImportJob*`), 로그 역할의 `iam:PassRole`, 로그 읽기를 할 수 있는 관리자 프로필이다.
 5. `aws cognito-idp create-user-import-job help`에 `--password-hashing-algorithm`이 나온다. 없으면 AWS CLI를 올린다. 2026년 7월에 나온 기능이라 예전 CLI에는 없다.
@@ -1340,14 +1814,16 @@ uv run python -m scripts.import_accounts retry @target --apply
 
 ```powershell
 uv run python -m scripts.import_accounts map @target
-uv run python -m scripts.import_accounts verify @target
+uv run python -m scripts.import_accounts verify @target --mark
 ```
+
+`--mark`는 대조가 일치할 때만 `mapping-env.txt`에 환경 이름과 대응표의 해시를 적는다. 데이터 이전의 `load`가 이 파일로 다른 환경의 대응표를 거부한다. `map`을 다시 실행했으면 `verify --mark`도 다시 한다.
 
 `verify`가 0이면 옮길 계정 수, Cognito 계정 수, 대응표 줄 수가 같고 모두 로그인할 수 있는 상태다. 0이 나오면 해시 파일을 지운다.
 
 ```powershell
 Remove-Item "$dir\import.csv", "$dir\import-retry.csv", "$dir\source.sql", "$dir\*.tmp" -ErrorAction SilentlyContinue
-Get-ChildItem $dir -Name     # accounts.json, mapping.csv(와 전달 전의 initial-passwords.csv)만 남아야 한다
+Get-ChildItem $dir -Name     # accounts.json, mapping.csv, mapping-env.txt(와 전달 전의 initial-passwords.csv)만 남아야 한다
 ```
 
 | 출력 | 할 일 |
@@ -1509,6 +1985,126 @@ group by status;
 - 덤프 파일과 적어 둔 버킷 이름을 지운다. 버전 번호는 비밀이 아니므로 작업 기록에 남겨도 된다.
 - AC별 결과, 걸린 시간, 발견한 문제를 MEG-359 작업 기록에 남긴다.
 
+## PostgREST 컨테이너 (MEG-364)
+
+앱 태스크에 PostgREST 컨테이너를 더해 앱의 DB 요청을 Supabase 대신 Aurora(`cs_<env>`)로 보내는 스위치다. 설계는 MEG-327 "Aurora 이전 설계 보고서 v1" 4.2절이다. **기본은 꺼짐이고, 꺼져 있으면 `infra\app`의 plan은 바뀌지 않는다.** 켠 적은 아직 없다.
+
+**켜기 전에 알아 둘 것**
+
+- **켜면 앱이 다른 DB를 본다.** Aurora에 스키마와 데이터를 옮기고 대조한 뒤, 사람이 승인했을 때만 켠다.
+- **apply만으로는 앱이 바뀌지 않는다.** 다음 배포부터 바뀐다. apply한 뒤의 `staging` 배포는 태스크가 0개면 앱을 Aurora로 넘기고, 태스크가 남아 있으면 실패한다. 그래서 켜고 끄는 동안 다른 병합을 멈춘다.
+- **옛 태스크와 새 태스크를 함께 돌리지 않는다.** 배포 중에는 둘이 겹쳐, 옛 태스크는 Supabase에 쓰고 새 태스크는 Aurora에 쓴다. 켜거나 끄기 전에 stg를 0개로 멈춘다. 태스크가 남아 있으면 배포와 되돌리기가 `Stop the service (0 tasks) first`로 멈춘다. 배포가 실패한 뒤 아직 도는 옛 태스크의 버전으로 돌아가는 것만 예외다.
+- **도는 prd에서 켜고 끄는 방법은 아직 정하지 않았다.** 첫 배포 전(태스크 0개)에 켜는 순서는 "앱 기반" 절의 "prd를 더할 때"에 있다. App ops는 prd를 0개로 만들 수 없어서, 지금은 prd의 스위치를 바꾸는 배포가 위 검사에서 멈춘다. 서비스를 잠깐 멈추는 방법과 시점을 사람이 정한 뒤 이 절에 더한다. 아래 켜고 끄는 순서는 stg용이다.
+- **켠 뒤에는 `infra\app`의 모든 plan에서 `postgrest` 컨테이너가 사라지지 않는지 본다.** `terraform.tfvars`는 커밋하지 않고 작업 폴더마다 따로 둔다. `postgrest_image_tags`가 없는 폴더에서 apply하면 스위치가 꺼진다. 이때 plan에 유예 시간 180 → 60이 보인다.
+
+**구성**
+
+| 항목 | 값 | 이유 |
+|---|---|---|
+| 접속 경로 | 앱 → `127.0.0.1:3000`, 관리 포트 `127.0.0.1:3001` | 같은 태스크의 컨테이너만 닿는다. 포트 등록과 보안 그룹 규칙은 더하지 않는다 |
+| DB 접속 | `cs_authenticator_<env>`, `verify-full` | 비밀번호는 `PGPASSWORD`로 따로 넘겨 특수문자가 있어도 된다 |
+| 시작 순서 | PostgREST가 DB에 붙은 뒤 앱이 시작 | 배포가 30초쯤 길어진다. 켠 환경은 ALB 유예 시간을 60초에서 180초로 늘린다 |
+| 프로세스가 죽을 때 | 태스크 전체를 바꾼다(`essential`) | 앱은 PostgREST 없이는 503만 낸다 |
+| DB가 끊길 때 | 약 5분까지는 태스크를 그대로 두고, DB가 돌아오면 스스로 다시 붙는다 | 30초 간격으로 10번 실패해야 비정상이 된다. **5분을 넘기면 태스크를 바꾼다.** 새 태스크도 DB에 붙어야 앱을 시작하므로, DB가 돌아올 때까지 실패하고 다시 뜨기를 반복할 것으로 보인다(추정, Fargate 미검증). 이대로 받아들일지는 사람이 정한다(미결정) |
+| DB 연결 수 | 태스크마다 최대 11개(풀 10, 알림 1) | 배포로 겹치면 환경마다 22개, stg와 prd가 동시에 겹치면 44개 |
+| CPU·메모리 | 그대로(0.5 vCPU, 1GB) | 로컬에서 잰 PostgREST 메모리는 12MB 이하다. Fargate에서는 아직 재지 않았다 |
+
+태스크 안의 통신은 암호화하지 않는다. 그래서 컨테이너에 프록시 환경변수(`HTTP_PROXY` 등)를 넣지 않는다. `app_settings`는 그런 이름을 거부한다.
+
+**켜는 순서 (사람, 승인받은 뒤)**
+
+**먼저 확인: PR #295(앱이 `DB_REST_URL`을 읽는 변경)가 들어간 커밋이 stg에 배포돼 있어야 한다.** 없으면 앱은 새 설정을 무시하고 계속 Supabase에 쓴다. 이때도 PostgREST는 정상이라 배포와 smoke가 통과한다. 마지막으로 성공한 stg 배포의 커밋 SHA로 확인한다. 한 줄 이상 나와야 하고, 아무것도 나오지 않으면 켜지 않는다.
+
+```powershell
+git fetch origin staging
+git grep -n "DB_REST_URL" <배포된 커밋 SHA> -- backend/app/config.py
+```
+
+1~3단계는 한 작업 폴더에서 이어서 한다. 최신 `staging`을 받은 깨끗한 폴더를 쓴다. 폴더를 바꾸면 `terraform init`을 다시 해야 2단계의 `terraform output`이 된다.
+
+1. **저장소와 권한을 만든다.** `owner`는 `app/`과 같은 값이다. `app/`과 `nrag-aurora/`를 먼저 적용해 두어야 한다.
+   ```powershell
+   cd infra\app-postgrest
+   Copy-Item terraform.tfvars.example terraform.tfvars   # owner를 채운다
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `Plan: 3 to add, 0 to change, 0 to destroy.`가 나와야 한다(stg만일 때. 저장소, 수명 주기, 역할 정책).
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   ```
+2. **이미지를 올린다.** 1단계와 같은 폴더의 저장소 루트에서 실행한다(`cd ..\..`). 태그는 커밋 SHA 40자다. 배포 워크플로는 이 이미지를 만들지 않는다.
+   ```powershell
+   git status --short   # 아무것도 나오지 않아야 한다
+   $sha  = git rev-parse HEAD
+   $repo = (terraform -chdir=infra/app-postgrest output -json repository_urls | ConvertFrom-Json).stg
+   aws ecr get-login-password --region ap-northeast-2 | docker login --username AWS --password-stdin $repo.Split('/')[0]
+   docker build --provenance=false --platform linux/amd64 -t "${repo}:$sha" db/postgrest
+   docker push "${repo}:$sha"
+   $sha
+   ```
+3. **시크릿에 값을 넣는다.** 값이 없으면 새 태스크가 시작하지 않는다.
+   - `<owner>-cs-db-authenticator-stg`: `cs_authenticator_stg`의 비밀번호. `{"username":"...","password":"..."}` 형식이고, DB 역할의 비밀번호와 같아야 한다.
+   - 앱 시크릿: 아래 명령이 지금 값에 `PGRST_JWT_SECRET`과 `DB_REST_JWT`를 더한다. 값은 화면에 나오지 않는다. 이미 있는 키는 그대로 남는다.
+   ```powershell
+   $file = "$env:TEMP\cs-app-stg.json"
+   aws secretsmanager get-secret-value --region ap-northeast-2 --secret-id <owner>-cs-app-stg --query SecretString --output text | Set-Content -Encoding utf8 $file
+   python -X utf8 db/postgrest/add_db_jwt.py stg $file
+   if ($LASTEXITCODE -eq 0) { aws secretsmanager put-secret-value --region ap-northeast-2 --secret-id <owner>-cs-app-stg --secret-string "file://$file" --query Name }
+   Remove-Item $file
+   ```
+   끝에 시크릿 이름이 나와야 한다. 나오지 않으면 시크릿은 바뀌지 않았다. 원인을 고칠 때까지 다음 단계로 가지 않는다.
+4. **지금 버전 번호를 적고 stg를 멈춘다.** 번호는 "stg에서 S3를 단독으로 켜 보기" 2단계의 3번 명령으로 확인한다. 그다음 App ops에서 stg를 0개로 만든다([AWS 앱 배포](../docs/app-deploy.md)). ECS 콘솔에서 이 서비스의 태스크가 모두 `STOPPED`인지 본 뒤 다음 단계로 간다. 멈추는 중인 태스크는 이미 받은 요청을 옛 DB에 쓸 수 있고, 배포 스크립트가 이를 걸러 내는지는 확인하지 못했다. Vercel 스테이징도 같은 Supabase DB를 쓰므로 그쪽에서 쓰지 않도록 알린다.
+5. **스위치를 켠다.** `infra\app\terraform.tfvars`에 2단계의 SHA를 넣는다.
+   ```hcl
+   postgrest_image_tags = { stg = "<커밋 SHA 40자>" }
+   ```
+   ```powershell
+   cd infra\app
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan "-out=plan.tfplan"
+   ```
+   `Plan: 1 to add, 1 to change, 1 to destroy.`가 나와야 한다. 태스크 정의 교체 하나와, 서비스의 `health_check_grace_period_seconds` 60 → 180이다. 다른 변경이 있으면 적용하지 않는다. 이미지가 없거나 태그가 틀리면 plan이 멈춘다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   ```
+6. **배포한다.** 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다. 로그에 `postgrest container: present`가 나와야 한다. 이 문구는 컨테이너가 있다는 뜻일 뿐, 앱이 Aurora를 쓴다는 증거가 아니다.
+7. **화면과 접속을 확인한다.** 로그인, 노트 목록, 용어 검색, 저장이 되는지 본다. 로그 그룹 `/ecs/<owner>-cs-app-stg`의 `postgrest` 스트림에 `Successfully connected`가 있어야 한다. ECS 콘솔에서 태스크의 메모리 사용률도 적어 둔다.
+8. **앱이 Aurora에 썼는지 확인한다.** 7단계가 모두 통과해도 앱이 Supabase를 쓰고 있을 수 있으므로 건너뛰지 않는다. 이 확인만 하는 도구는 없어서 운영자 화면과 Data API로 본다.
+   1. 용어를 만들기 전에 Aurora에서 아래 SQL을 실행한다. `0`이 나와야 한다. `0`이 아니면 전에 만든 시험용 용어가 남은 것이다. 이때는 이 단계의 용어 이름과 SQL의 이름을 함께 다른 것으로 바꾸고 다시 `0`인지 본다.
+      ```powershell
+      $cluster = terraform -chdir=infra/nrag-aurora output -raw cluster_arn
+      $secrets = terraform -chdir=infra/nrag-aurora output -json app_db_user_secret_arns | ConvertFrom-Json
+      aws rds-data execute-statement --region ap-northeast-2 --resource-arn $cluster --secret-arn $secrets.'owner-stg' --database cs_stg --sql "SELECT count(*) FROM public.terms WHERE label = 'meg364check' AND source = 'glossary'" --query "records[0][0].longValue"
+      ```
+      저장소 루트에서 실행한다. `infra/nrag-aurora`를 init하지 않은 폴더면 먼저 `terraform -chdir=infra/nrag-aurora init "-backend-config=../backend.hcl"`을 한다. `owner` 시크릿에 값이 있어야 한다. 용어를 지워도 `terms` 행은 `source = 'ai'`로 남으므로 `source` 조건을 빼지 않는다.
+   2. stg ECS의 운영자 화면에서 이름이 `meg364check`인 시험용 용어를 만든다.
+   3. 같은 SQL을 다시 실행한다. `1`이 나와야 한다. `0`이면 앱이 Aurora에 쓰지 않은 것이므로 "끄는 순서"로 되돌린다.
+   4. Vercel 스테이징 화면에는 이 용어가 없어야 한다. Vercel은 계속 Supabase를 쓴다.
+   5. stg ECS의 운영자 화면에서 시험용 용어를 지운다.
+
+**끄는 순서**
+
+1. App ops에서 stg를 0개로 만들고, ECS 콘솔에서 이 서비스의 태스크가 모두 `STOPPED`인지 본 뒤 다음 단계로 간다. 켠 동안 Aurora에 쓴 내용은 Supabase로 돌아가지 않는다. 남길 것이 있는지 먼저 정한다.
+2. `terraform.tfvars`에서 `postgrest_image_tags`를 지우고 plan·apply한다. 켤 때와 같이 `Plan: 1 to add, 1 to change, 1 to destroy.`다(유예 시간 180 → 60).
+3. 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다. 로그에 `postgrest container: absent`가 나와야 한다.
+
+급하면 1단계대로 stg를 0개로 만들고 태스크가 모두 `STOPPED`인지까지 본 뒤, 2·3단계 대신 App ops 되돌리기에 켜기 전 버전 번호를 넣는다. 되돌리기가 태스크를 다시 1개로 올린다. 0개로 멈추지 않으면 되돌리기가 거절된다. 번호를 비우면 PostgREST를 켜고 끈 경계를 넘는 버전은 고르지 않는다. 되돌린 뒤에는 바로 2단계를 한다. 하지 않으면 다음 배포가 다시 PostgREST를 켜려고 한다.
+
+`app-postgrest/`와 시크릿 값은 지우지 않는다. PostgREST가 있던 버전으로 되돌리거나 그 버전의 태스크를 새로 띄울 때 필요하다.
+
+**값이나 이미지를 바꿀 때**
+
+- **DB 비밀번호:** DB 역할의 비밀번호를 바꾸면 도는 태스크가 곧 내려간다. PostgREST는 비밀번호가 틀리면 다시 시도하지 않고 끝나기 때문이다(로컬에서 확인). 그래서 환경마다 순서가 다르다.
+  - **stg:** App ops에서 0개로 멈춘다 → DB 역할과 시크릿을 같은 비밀번호로 바꾼다 → App ops에서 1개로 켠다. 새 태스크가 시작할 때 새 시크릿을 읽는다.
+  - **prd(미검증):** 0개로 멈출 수 없다. 시크릿을 먼저 바꾼다 → DB 역할을 바꾼다 → 곧바로 `--force-new-deployment`로 태스크를 새로 띄운다("앱 기반" 5단계). 새 태스크가 뜰 때까지 서비스가 잠깐 중단된다. 중단 시간은 재지 않았다. 시크릿이 옛 값이면 새 태스크도 시작하지 못하므로 순서를 바꾸지 않는다.
+- **JWT 값:** 위 3단계를 다시 하고 태스크를 새로 띄운다. 두 값은 짝이라 하나만 바꾸면 모든 DB 요청이 401이 된다.
+- **이미지:** `db/postgrest/Dockerfile`을 고쳐 병합한 뒤 2단계와 5·6단계를 한다. 이때 plan은 `1 to add, 0 to change, 1 to destroy.`다. 저장소에는 최근 이미지 10개만 남는다.
+
+**로컬 검사:** `infra/app-postgrest/`와 `infra/app/`에서 `terraform init -backend=false`, `terraform validate`, `terraform test`(모의 공급자)를 돌린다. 이미지는 저장소 루트에서 `python -X utf8 db/tests/test_postgrest_image.py`로 확인한다(Docker 필요). 둘 다 PR CI에서는 돌지 않는다.
+
 ## 정리(삭제) 방법
 
 수업이 끝나면 이 폴더가 만든 리소스와 상태 버킷을 모두 지운다. 사람이 PowerShell에서 실행한다. `$o`는 owner, `$log`는 로그 버킷 이름, `$state`는 상태 버킷 이름이다.
@@ -1545,7 +2141,15 @@ group by status;
    cd ..
    ```
    마지막 줄이 `Destroy complete! Resources: 9 destroyed.`여야 한다.
-7. **앱 이미지 버킷과 앱 기반을 지운다.** `app-images/`를 적용했다면 먼저 지운다. 이 폴더가 붙인 정책이 남아 있으면 태스크 역할이 지워지지 않는다. 앱이 S3를 쓰고 있었다면 서비스를 먼저 멈추고, 보관할 이미지를 내려받는다. 버전 관리가 켜져 있으므로 S3 콘솔에서 이미지 버킷마다 **비우기(Empty)** 를 누른다. `app-images/main.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
+7. **DB 작업, 앱 이미지 버킷, 앱 기반을 지운다.** `db-job/`을 적용했다면 가장 먼저 지운다. 이 폴더는 `app/`의 보안 그룹과 `nrag-aurora/`의 시크릿을 조회하므로 그 둘을 먼저 지우면 plan이 실패한다. ECR 저장소 `<owner>-cs-db-job-<env>`의 이미지를 콘솔에서 모두 지운 뒤 실행한다.
+   ```powershell
+   cd db-job
+   terraform destroy
+   cd ..
+   ```
+   마지막 줄이 `Destroy complete! Resources: 7 destroyed.`여야 한다(stg만일 때). 덤프 버킷을 켜 둔 채라면 버킷에 남은 파일까지 함께 지워지고 환경마다 9개가 더해진다.
+
+   `app-images/`를 적용했다면 먼저 지운다. 이 폴더가 붙인 정책이 남아 있으면 태스크 역할이 지워지지 않는다. 앱이 S3를 쓰고 있었다면 서비스를 먼저 멈추고, 보관할 이미지를 내려받는다. 버전 관리가 켜져 있으므로 S3 콘솔에서 이미지 버킷마다 **비우기(Empty)** 를 누른다. `app-images/main.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
    ```powershell
    cd app-images
    terraform destroy
@@ -1566,7 +2170,15 @@ group by status;
 
    `terraform destroy`의 마지막 줄은 `Destroy complete! Resources: 6 destroyed.`여야 한다(stg만일 때. 풀, 클라이언트, 태스크 역할 정책, 가져오기 로그 그룹·역할·역할 정책). 태스크 역할 정책을 이미 뗐거나 `app/`을 먼저 지웠다면 5개다. 가져오기용 3개를 적용하지 않았다면 각각 3개, 2개다. destroy는 아무것도 새로 만들지 않으므로 역할이 없어도 된다.
 
-   그다음 앱 기반을 지운다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 먼저 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
+   `app-postgrest/`를 적용했다면 이것도 앱 기반보다 먼저 지운다. 이 폴더가 붙인 정책이 남아 있으면 실행 역할이 지워지지 않는다. 콘솔에서 `<owner>-cs-app-<env>-postgrest` 저장소의 이미지를 모두 지운 뒤 실행한다.
+   ```powershell
+   cd app-postgrest
+   terraform destroy
+   cd ..
+   ```
+   마지막 줄이 `Destroy complete! Resources: 3 destroyed.`여야 한다(stg만일 때).
+
+   그다음 앱 기반을 지운다. 설정을 바꾸기 전에 GitHub에서 배포 워크플로를 끄고 `app-deploy-stg`·`app-deploy-prd` Environment를 지운다. PostgREST나 Cognito를 켠 환경이 있었다면 먼저 `app/terraform.tfvars`에서 `postgrest_image_tags`를 지우고 `AUTH_PROVIDER`를 `supabase`로 바꾼다. prd는 `IMAGE_STORAGE`와 버킷 이름 두 개도 Supabase 것으로 함께 바꿔야 plan이 된다. 그대로 두면 이미 지운 이미지와 사용자 풀을 조회하다 plan이 실패한다. 클러스터·시크릿·VPC와 GitHub OIDC 공급자를 조회하므로 8~10단계보다 먼저 실행한다. 루트 주소가 이미 ALB를 가리킨다면(전환 뒤) 서비스를 다른 곳으로 옮겼는지 확인한다. ECR 저장소는 이미지가 있으면 지워지지 않으므로 콘솔에서 저장소마다 이미지를 모두 지운다. `app/edge.tf`의 `prevent_destroy` 블록을 로컬에서만 지우고(커밋하지 않는다) 실행한다.
    ```powershell
    cd app
    aws ecs update-service --region ap-northeast-2 --cluster "$o-cs-app" --service "$o-cs-app-stg" --desired-count 0 --query service.desiredCount
@@ -1626,6 +2238,9 @@ group by status;
    aws iam get-role --role-name "$o-cs-app-stg-execution"   # NoSuchEntity
    aws iam get-role --role-name "$o-cs-app-stg-task"        # NoSuchEntity
    aws iam get-role --role-name "$o-cs-app-stg-user-import" # NoSuchEntity
+   aws iam get-role --role-name "$o-cs-db-job-stg-execution" # NoSuchEntity
+   aws ecr describe-repositories --region ap-northeast-2 --query "repositories[?starts_with(repositoryName, '$o-cs-db-job-')].repositoryName"
+   aws logs describe-log-groups --region ap-northeast-2 --log-group-name-prefix "/ecs/$o-cs-db-job-" --query "logGroups[].logGroupName"
    aws s3api head-bucket --bucket "$o-cs-learning-note-images-stg"       # 404
    aws s3api head-bucket --bucket "$o-cs-learning-glossary-images-stg"   # 404
    aws cognito-idp list-user-pools --region ap-northeast-2 --max-results 60 --query "UserPools[?starts_with(Name, '$o-cs-app-')].Name"
@@ -1649,7 +2264,7 @@ group by status;
 - 비용 이상 탐지 모니터 이름은 콘솔에서 `Daily summaries`로 잘못 저장돼 있었다. 가져오기가 끝난 뒤 `<owner>-cs-learning-cost-monitor`로 고쳤다(제자리 변경).
 - `alerts.tf` 리소스 이름을 바꾸면 토픽과 구독이 새로 만들어지므로 확인 메일 2통을 다시 눌러야 한다.
 - `sts_event_region`은 백엔드 `BEDROCK_REGION`과 같아야 한다. 백엔드 리전을 바꾸면 이 값도 바꾼다.
-- 로컬 검사: `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate`. `infra/`, `infra/github-oidc/`, `infra/vercel-oidc/`, `infra/db-backup/`, `infra/nrag-aurora/`, `infra/nrag-sync/`, `infra/app/`, `infra/app-images/`, `infra/app-auth/`에서 각각 실행한다. `infra/app/`, `infra/app-images/`, `infra/app-auth/`는 `terraform test`(모의 공급자)도 돌린다. PR CI에서는 Terraform을 실행하지 않는다. `main` 병합 뒤의 CD만 실행한다.
+- 로컬 검사: `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate`. `infra/`, `infra/github-oidc/`, `infra/vercel-oidc/`, `infra/db-backup/`, `infra/nrag-aurora/`, `infra/nrag-sync/`, `infra/app/`, `infra/app-images/`, `infra/app-auth/`, `infra/db-job/`에서 각각 실행한다. `infra/app/`, `infra/app-images/`, `infra/app-auth/`, `infra/db-job/`은 `terraform test`(모의 공급자)도 돌린다. PR CI에서는 Terraform을 실행하지 않는다. `main` 병합 뒤의 CD만 실행한다.
 - provider를 올릴 때는 `terraform providers lock -platform=windows_amd64 -platform=linux_amd64 -platform=darwin_arm64 -platform=darwin_amd64`로 잠금 파일을 갱신해 커밋한다.
 
 ### 백업 이미지 다운로드 진단 보완 (MEG-94)

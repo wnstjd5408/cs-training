@@ -20,6 +20,8 @@ logger = logging.getLogger("app.access")
 # 상태를 바꾸지 않는 메서드. 이 밖의 메서드(POST·PUT·PATCH·DELETE와 낯선 메서드)는 전부 Origin을 검사한다.
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 API_PREFIX = "/api"
+# 점검 모드에서도 답하는 경로. ECS의 backend 컨테이너 상태 확인과 배포 스모크가 부른다. ALB가 부르는 /health는 /api 밖이다.
+HEALTH_PATH = "/api/health"
 
 
 def is_api_path(path: str) -> bool:
@@ -42,9 +44,8 @@ class CommonMiddleware(BaseHTTPMiddleware):
         request.state.request_id = new_request_id()
         api = is_api_path(request.url.path)
 
-        if api and request.method.upper() not in SAFE_METHODS and not origin_allowed(request):
-            # 허용 목록 밖이었다는 사실만 남기고 Origin 값 원문은 남기지 않는다.
-            error = ApiError("origin_not_allowed", stage="origin")
+        error = self._rejection(request) if api else None
+        if error is not None:
             request.state.error_code, request.state.error_detail, request.state.error_stage = (
                 error.code,
                 error.detail,
@@ -64,6 +65,18 @@ class CommonMiddleware(BaseHTTPMiddleware):
             response.headers["Cache-Control"] = "private, no-store"
             self._log(request, response, started)
         return response
+
+    @staticmethod
+    def _rejection(request: Request) -> ApiError | None:
+        """라우팅 전에 거부할 /api 요청이면 그 오류."""
+        # 점검 모드(MEG-356)는 Origin·본문 크기·인증·속도 제한보다 먼저 본다. 뒤로 가면 DB나 인증을 부르는 요청이 생긴다.
+        # 세션 쿠키는 건드리지 않아 점검이 끝나면 로그인이 이어진다. 끝나는 시각을 몰라 Retry-After는 넣지 않는다.
+        if request.app.state.maintenance and request.url.path != HEALTH_PATH:
+            return ApiError("maintenance", stage="maintenance")
+        if request.method.upper() not in SAFE_METHODS and not origin_allowed(request):
+            # 허용 목록 밖이었다는 사실만 남기고 Origin 값 원문은 남기지 않는다.
+            return ApiError("origin_not_allowed", stage="origin")
+        return None
 
     @staticmethod
     def _log(request: Request, response: Response, started: float) -> None:

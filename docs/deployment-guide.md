@@ -81,7 +81,7 @@ DB 조회 엔드포인트가 아직 없으면 실제 연결 검증은 미완료�
 
 ## 배포와 운영 반영
 
-staging의 CI 이후 배포 구성·활성화 설정·전환/실패 절차는 [staging CD](staging-cd.md)를 따른다. 해당 구성은 `staging`의 Git 자동 배포를 끄며, 활성화 변수와 Environment를 준비하기 전에는 새 staging 배포를 만들지 않는다. Production 및 PR Preview와 구분한다.
+staging의 CI 이후 배포 구성·활성화 설정·전환/실패 절차는 [staging CD](staging-cd.md)를 따른다. 해당 구성은 `main`과 `staging`의 Git 자동 배포를 끄며, 활성화 변수와 Environment를 준비하기 전에는 새 staging 배포를 만들지 않는다. Production 및 PR Preview와 구분한다.
 
 루트 [`vercel.json`](../vercel.json)은 Services(Beta)로 `frontend/`의 Vite와 `backend/`의 FastAPI를 함께 배포한다. 함수 지역 설정값은 `hnd1`이며 실제 실행 지역은 배포·런타임 정보로 별도 확인한다. `/api/*` 경로는 그대로 백엔드에 전달한다. `/health`도 백엔드로, 나머지는 프론트로 연결한다. 프론트의 깊은 경로는 `index.html`로 연결한다.
 
@@ -103,6 +103,79 @@ AI 설명(E09)은 요청 하나에서 Bedrock을 최대 두 번 부른다(호출
 5. 환경·브랜치·커밋·배포 ID·검증 시각·결과·미검증 항목·사람의 출시 수락을 내부 배포 기록에 남긴다.
 
 Vercel의 Git 연동 배포와 GitHub Actions 검사는 서로 다른 작업이다. 빌드 Ready나 PR 메타데이터 검사 성공만으로 제품 테스트 통과를 뜻하지 않는다. 현재 자동화 범위와 수동 검증 명령은 [GitHub Actions 가이드](github-actions.md)를 따른다.
+
+## 전환용 점검 모드 (MEG-356)
+
+DB를 옮기는 날처럼 앱의 모든 쓰기와 DB 호출을 멈춰야 할 때 환경변수 `MAINTENANCE_MODE`를 `1`로 켠다. `/api/health`를 뺀 모든 `/api` 요청이 DB·인증·AI·이미지 저장소를 부르지 않고 503 `maintenance`를 받는다. 정적 화면과 `/health`는 그대로 나온다.
+
+- **켜고 끄는 사람:** Vercel 환경변수를 바꾸거나 Terraform을 적용하고 새 배포를 만들 수 있는 사람. 평소에는 등록하지 않는다.
+- **값은 `1`만 쓴다.** 끌 때는 값을 지운다. 모르는 값이면 앱이 시작하지 않는다. 이때 ECS는 옛 태스크가 계속 요청을 받고, Vercel은 `/api` 전체가 일반 오류로 실패할 것으로 본다(미검증).
+- **기준 구현:** [`backend/app/config.py`](../backend/app/config.py)의 `maintenance_mode()`와 [`backend/app/middleware.py`](../backend/app/middleware.py)의 `CommonMiddleware`. 앱이 시작할 때 한 번 읽으므로 켜고 끌 때마다 새 배포가 필요하다.
+
+### 켜기 전 조건
+
+1. 점검 모드 코드(MEG-356)가 그 환경에 이미 배포돼 있다. 옛 코드는 이 변수를 모르므로 값을 넣어도 계속 DB에 쓴다.
+2. 점검 안내 화면(MEG-356 AC-3)이 배포돼 있다. 없으면 사용자는 일반 오류를 본다.
+3. ECS라면 `infra/app/variables.tf`의 `app_settings` 허용 목록에 `MAINTENANCE_MODE`가 있다. 없으면 plan이 멈춘다.
+4. 이미지 삭제 작업(`storage_delete_jobs`)의 `pending` 건수를 보고 미리 줄여 둔다. 노트 이미지 작업의 자동 재시도는 노트 삭제 요청에 붙어 있어 점검 중에는 돌지 않는다.
+5. 점검 시간이 03:30 KST와 겹치는지 본다. 그때 도는 노트 동기화(`NRAG Sync`)는 노트 API가 503이면 실패한다. 빈 목록으로 보고 색인을 지우지는 않는다. 겹쳤으면 점검이 끝난 뒤 다시 돌린다.
+6. 점검 시간이 03:00 KST와 겹치는지 본다. 그때 도는 대화 정리 예약(`pg_cron`의 `agent-purge-expired`)은 DB 안에서 대화를 지우므로 점검 모드가 막지 못한다. 데이터를 옮기는 날에는 Supabase는 `db/supabase/freeze.sql`, Aurora는 `db/aurora/purge-off.sql`로 끈다. 순서는 [infra/README.md](../infra/README.md)의 "데이터 이전 (MEG-365)"을 따른다.
+
+### 켜는 순서(점검 시작)
+
+**Vercel**
+
+1. **Settings → Environment Variables**에서 대상 환경에 `MAINTENANCE_MODE`를 `1`로 등록한다. 타입은 Config다. 운영은 **Production**, 스테이징은 **Preview**의 Git Branch `staging`이다.
+2. 그 환경의 새 배포를 만든다.
+   - Production: 지금 운영 중인 배포와 같은 커밋으로 다시 배포한다.
+   - **staging: `staging`에 새 커밋이 병합돼야 한다.** CD는 같은 커밋의 배포가 이미 있으면 새로 만들지 않고 그 배포를 다시 쓴다(`.github/scripts/staging_cd.py`). 환경변수만 바꾸고 CD를 다시 실행하면 성공으로 끝나도 점검 모드는 켜지지 않는다.
+
+**ECS**
+
+1. `infra/app/terraform.tfvars`의 `app_settings`에서 그 환경에 `MAINTENANCE_MODE = "1"`을 넣고, 사람이 plan을 확인한 뒤 apply한다.
+2. 앱을 새로 배포한다([AWS 앱 배포](app-deploy.md)). apply만으로는 도는 태스크가 바뀌지 않는다.
+3. 배포 로그의 `DEPLOYED ... revision N`에서 버전 번호를 적어 둔다. 점검 중에 되돌릴 때 쓴다.
+
+### 적용 확인(점검 모드)
+
+그 환경의 화면을 연 브라우저의 개발자 도구 콘솔에서 확인한다.
+
+```js
+// 켜짐이면 503 'maintenance', 꺼짐이면 200 undefined
+await fetch('/api/notes').then(async (r) => [r.status, (await r.json()).error?.code])
+```
+
+**배포 스모크 통과와 `/api/health` 200은 점검 모드가 켜졌다는 근거가 아니다.** 둘 다 점검 중에도 성공한다. `service_unavailable`이 나오면 점검 모드가 아니라 장애다.
+
+### 켠 뒤 기다리기
+
+옛 프로세스가 받아 둔 요청은 끊지 않는다. 끝까지 가서 DB에 쓰므로, 아래를 확인하기 전에는 DB 쓰기 권한을 회수하거나 덤프하지 않는다.
+
+1. **ECS는 옛 태스크가 0개가 될 때까지 기다린다.** 교체 중에는 옛 태스크와 새 태스크가 함께 요청을 받는다. ECS 콘솔에서 위에 적어 둔 버전의 태스크만 남았는지 본다. Vercel은 새 배포가 그 환경의 현재 배포가 된 시각을 적는다.
+2. **그때부터 5분 넘게 기다린다.** 켠 시각부터 세지 않는다.
+   - CS Agent 대화 턴의 실행 만료는 120초지만, 단계가 바뀔 때마다 그때부터 다시 120초로 늘어난다. 시작한 지 120초가 지났다고 끝난 것이 아니다.
+   - 퀴즈 생성의 선점은 300초 뒤에 만료된다. Vercel 함수의 최대 실행 시간도 300초다.
+   - 옛 ECS 태스크가 강제로 꺼져 끝내지 못한 턴도 이 시간이 지나면 만료된다.
+3. **이미지 삭제 작업을 처리한다.** DB 쓰기 권한을 회수하기 전에 `pending`을 0건으로 만든다. 사람이 저장소와 SQL에서 직접 하므로 점검 모드에 막히지 않는다. SQL 예시는 [infra/README.md](../infra/README.md)의 "stg에서 S3를 단독으로 켜 보기" 3번에 있다. 버킷 이름은 지금 쓰는 저장소의 것으로 바꾼다.
+
+Vercel의 옛 배포는 고유 주소로 계속 열려 있다. 그 주소로 들어오는 쓰기는 점검 모드로 막지 못하고, DB 쓰기 권한을 회수해야 막힌다.
+
+### 점검 중 되돌리기
+
+**점검 모드가 켜진 버전으로만 되돌린다.** 되돌리면 환경변수도 그 버전의 값으로 돌아간다. 점검 모드가 없던 버전으로 가면 앱이 다시 DB에 쓴다.
+
+- **ECS:** App ops의 `rollback`은 `revision`에 점검 모드가 켜진 버전 번호를 꼭 넣는다. 비우면 환경변수를 보지 않고 이전 버전을 고른다.
+- **Vercel:** 점검 모드를 켜기 전에 만든 배포로 되돌리지 않는다.
+- 되돌린 뒤에는 "적용 확인(점검 모드)"과 "켠 뒤 기다리기"를 처음부터 다시 한다.
+
+### 끄는 순서(점검 끝)
+
+1. 사람이 다시 열기로 정한다.
+2. Vercel은 `MAINTENANCE_MODE`를 지우고 새 배포를 만든다. staging은 켤 때처럼 새 커밋이 필요하다. ECS는 `app_settings`에서 그 줄을 지우고 plan, apply, 앱 배포를 차례로 한다.
+3. "적용 확인(점검 모드)"에서 200이 나오는지 본다. 이어서 로그인과 노트 읽기를 확인한다.
+4. 켜고 끈 시각, 배포 ID나 버전 번호, 확인 결과를 내부 배포 기록에 남긴다.
+
+**검증 상태:** 점검 모드는 단위 테스트(`backend/tests/test_maintenance_mode.py`)로만 확인했다. 실제 Vercel과 ECS에서 켜고 끈 기록은 아직 없다.
 
 ## CS Agent 노출 중단 (MEG-236)
 

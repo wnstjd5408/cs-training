@@ -3,7 +3,7 @@
 # 비밀번호 8자 이상·문자 종류 강제 없음, 재설정은 운영자 직접. 이 폴더는 사람이 로컬에서만 plan·apply한다.
 #
 # 이 폴더를 적용해도 앱은 계속 Supabase Auth를 쓴다. 앱이 Cognito를 부르는 코드는 ④에서 만들고,
-# AUTH_PROVIDER=cognito는 Aurora 전환과 같은 배포에서만 켠다(설계 7절. infra/app/variables.tf가 그때까지 거부한다).
+# AUTH_PROVIDER=cognito는 Aurora 전환과 같은 배포에서만 켠다(설계 7절). infra/app/variables.tf는 그 환경의 PostgREST를 켰을 때만 받는다.
 #
 # infra/app과 폴더를 나눈 까닭: 앱 기반을 지워도 계정은 남긴다. 태스크 역할은 infra/app이 만들고, 여기서는
 # 이름으로 가리켜 정책만 붙인다. 역할을 데이터 소스로 조회하지 않는다. 조회하면 앱 기반을 먼저 지운 뒤에는
@@ -38,12 +38,18 @@ resource "aws_cognito_user_pool" "app" {
   # username_attributes(이메일이 곧 Username)를 쓰지 않는 까닭: 계정을 옮길 때 Username에 옛 ID를 넣어
   # 옛 ID → 새 ID(sub) 대응표를 만든다(설계 6절 ⑤).
   # 별칭은 확인된 이메일에만 동작한다. 앱과 가져오기가 email_verified=true로 계정을 만든다.
-  # auto_verified_attributes는 아직 없다. AWS 문서에 따르면 자동 확인 속성이 없는 풀에서는 계정 가져오기 작업이
-  # 시작되지 않는다. 켤지는 별도 이슈에서 결정한다(README "계정 이전").
   # 메일을 보내지 않는 것은 설정이 아니라 부르는 쪽이 지킨다.
   # email_configuration이 없어도 Cognito 기본 발송은 살아 있고, AdminCreateUser는 MessageAction=SUPPRESS가
   # 없으면 초대 메일을 보낸다. 앱(④)과 운영자가 SUPPRESS로 계정을 만드는 동안에만 메일이 나가지 않는다.
   alias_attributes = ["email"]
+
+  # 이메일 자동 확인(MEG-362). AWS 문서: 자동 확인 속성이 없는 풀에서는 CSV 계정 가져오기 작업이 시작되지 않는다
+  # (MEG-361). 만든 뒤에도 바꿀 수 있는 설정이다(UpdateUserPool).
+  # 켜면 이메일을 바꿀 때 확인 코드 메일이 나갈 수 있다. 같은 요청에 email_verified=true를 넣으면 나가지 않는다
+  # (AdminUpdateUserAttributes 문서). 사용자는 클라이언트 쓰기 속성 제한으로 자기 이메일을 바꿀 수 없다.
+  # 계정 생성(SUPPRESS)은 메일을 보내지 않는다. CSV 가져오기는 보내지 않을 것으로 보지만 문서에 명시가 없어
+  # 첫 연습에서 확인한다(README "앱 인증 사용자 풀").
+  auto_verified_attributes = ["email"]
 
   # [바꿀 수 없음] Username과 이메일 별칭의 대소문자를 구분하지 않는다.
   username_configuration {

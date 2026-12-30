@@ -15,8 +15,10 @@ from app.config import (
     allowed_origins,
     auth_provider_name,
     check_required_settings,
+    db_rest_settings,
     deployed_outside_vercel,
     image_storage,
+    maintenance_mode,
 )
 from app.errors import (
     ApiError,
@@ -67,6 +69,7 @@ def install_common_layer(app: FastAPI) -> None:
     check_required_settings()
     check_signing_key()
     image_storage()
+    db_rest_settings()
     if auth_provider_name() == AUTH_PROVIDER_COGNITO:
         # 풀 ID·클라이언트 ID의 모양까지 본다. AWS에는 묻지 않는다.
         CognitoSettings.from_env()
@@ -75,6 +78,7 @@ def install_common_layer(app: FastAPI) -> None:
         AiBudget.from_env()
         BedrockSettings.from_env()
     app.state.allowed_origins = allowed_origins()
+    app.state.maintenance = maintenance_mode()
     app.add_exception_handler(ApiError, handle_api_error)
     app.add_exception_handler(RequestValidationError, handle_validation_error)
     app.add_exception_handler(StarletteHTTPException, handle_http_exception)

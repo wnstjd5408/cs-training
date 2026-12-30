@@ -71,6 +71,9 @@ export type TermViewResponse = { recorded: boolean }
 // E08 PUT /api/favorites/{term_id}
 export type FavoriteResponse = { term_id: number; is_favorite: boolean }
 
+// E33 GET /api/favorites. 최근에 추가한 순서다. favorited_at은 UTC 초 단위(Z)다.
+export type FavoriteListResponse = { favorites: { term: { id: number; label: string }; favorited_at: string }[] }
+
 // E09 POST /api/ai/explanations. 헤더 Idempotency-Key. selection은 body_markdown 원문의 코드포인트 위치이고 끝은 포함하지 않는다.
 export type ExplainRequest = { note_id: number; note_revision: number; selection: { start: number; end: number } }
 
