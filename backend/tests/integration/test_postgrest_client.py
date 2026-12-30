@@ -422,6 +422,39 @@ def test_views_and_favorites(stack, client):
     assert client.unfavorite_term(user, term + 100) is False
 
 
+def test_favorites_list(stack, client):
+    user, other = new_user(stack), new_user(stack)
+    old, tie, new = (new_term(stack, key) for key in ("old", "tie", "new"))
+    ai_only = new_term(stack, "ai-only", source="ai")
+    for term in (old, tie, new, ai_only):
+        assert client.favorite_term(user, term, "2026-12-01") is True
+    assert client.favorite_term(other, old, "2026-12-01") is True
+    stack.sql(f"update public.favorites set created_at = '2026-12-01T00:00:00Z' where user_id = '{user}' and term_id = {old};"
+              f"update public.favorites set created_at = '2026-12-02T00:00:00.5Z' where user_id = '{user}' and term_id <> {old};")
+
+    def ids(who):
+        return [row["terms"]["id"] for row in client.list_favorites(who)]
+
+    # 최근 순, 같은 시각이면 id가 큰 순. AI 설명만 있는 용어와 다른 사용자의 행은 없다.
+    assert ids(user) == [new, tie, old]
+    assert ids(other) == [old]
+    assert ids(new_user(stack)) == []
+    assert client.list_favorites(user)[0]["created_at"].startswith("2026-12-02T00:00:00.5")
+
+    # 사전 설명을 지우면 빠지고 다시 넣으면 돌아온다. 즐겨찾기 행은 그대로다.
+    body = stack.value(f"select body_markdown from public.glossary_entries where term_id = {tie};")
+    stack.sql(f"delete from public.glossary_entries where term_id = {tie};")
+    assert ids(user) == [new, old]
+    stack.sql(f"insert into public.glossary_entries (term_id, body_markdown) values ({tie}, {text(body)});")
+    assert ids(user) == [new, tie, old]
+    assert client.unfavorite_term(user, new) is True
+    assert ids(user) == [tie, old]
+    # 다시 추가하면 그때 시각이 새로 남아 맨 위로 온다.
+    assert client.unfavorite_term(user, old) is True
+    assert client.favorite_term(user, old, "2026-12-03") is True
+    assert ids(user) == [old, tie]
+
+
 def store_explanation(client, note, key="arp"):
     return client.store_ai_explanation(note_id=note, note_revision=1, term_key=key, term_label=key.upper(), sentence_hash="h",
                                        body="AI 설명", model="m", prompt_version="p")

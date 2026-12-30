@@ -1,0 +1,45 @@
+/* 즐겨찾기 전체 목록 (캔버스 F3-5, MEG-380). 색은 tokens.css만 쓴다. */
+.page { max-width: 560px; min-height: 100svh; margin-inline: auto; }
+.main { padding: var(--space-6) 0 var(--space-8); }
+.titleRow, .message, .loading { padding-inline: var(--space-4); }
+.titleRow { display: flex; align-items: baseline; gap: var(--space-2); }
+.title { margin: 0; font-size: 24px; line-height: 32px; font-weight: 700; }
+.title:focus { outline: none; }
+.count { color: var(--ink-muted); font-size: 14px; line-height: 22px; font-weight: 500; }
+
+.list { margin: var(--space-4) 0 0; padding: 0; border-top: 1px solid var(--surface-300); list-style: none; }
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-bottom: 1px solid var(--surface-300);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.row:hover { background: var(--surface-200); }
+.row:active { background: var(--surface-300); }
+.row:focus-visible { outline-offset: -2px; }
+.name { min-width: 0; font-size: 17px; line-height: 26px; font-weight: 600; overflow-wrap: anywhere; }
+.date { flex-shrink: 0; color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
+
+.loading { margin: var(--space-6) 0; color: var(--ink-muted); font-size: 14px; line-height: 22px; }
+.message { padding-block: var(--space-6); }
+.messageTitle { margin: 0 0 var(--space-2); font-size: 17px; line-height: 26px; font-weight: 700; }
+.messageBody { margin: 0 0 var(--space-4); color: var(--ink-muted); font-size: 14px; line-height: 22px; }
+
+/* PC 폭: 목록은 최대 800px로 가운데에 둔다. 설명 패널(480px)이 열리면 왼쪽 선은 그대로 두고 폭만 줄인다. */
+@media (min-width: 1024px) {
+  .page { max-width: none; --left: max(24px, (100% - 800px) / 2); --right: 24px; }
+  .panelOpen { --right: 504px; }
+  .main { box-sizing: border-box; width: min(800px, 100% - var(--left) - var(--right)); margin-left: var(--left); padding: var(--space-8) 0; }
+  .titleRow, .message, .loading, .row { padding-inline: 0; }
+}

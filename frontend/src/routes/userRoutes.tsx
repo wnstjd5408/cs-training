@@ -1,4 +1,5 @@
 import type { RouteObject } from 'react-router'
+import FavoritesPage from '../pages/FavoritesPage.tsx'
 import LoginPage from '../pages/LoginPage.tsx'
 import NoteListPage from '../pages/NoteListPage.tsx'
 import NoteReadPage from '../pages/NoteReadPage.tsx'
@@ -13,6 +14,7 @@ export const userRoutes: RouteObject[] = [
   { path: userPaths.noteList, element: <NoteListPage /> },
   { path: userPaths.noteRead, element: <NoteReadPage /> },
   { path: userPaths.quiz, element: <QuizPage /> },
+  { path: userPaths.favorites, element: <FavoritesPage /> },
   { path: userPaths.login, element: <LoginPage /> },
   { path: userPaths.myInfo, element: <MyInfoPage /> },
   // 단계별 지도 가이드(MEG-288). 플래그가 꺼진 빌드에는 경로가 없어 없는 경로(404) 화면이 보인다.

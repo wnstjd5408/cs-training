@@ -1,4 +1,4 @@
-"""E08 즐겨찾기 추가·해제 (API spec v0.2 2.2·2.4·3절 예시 4, 권한 4절, 결정 D-043).
+"""E08 즐겨찾기 추가·해제 (API spec v0.2 2.2·2.4·3절 예시 4, 권한 4절, 결정 D-043)와 E33 즐겨찾기 목록(MEG-380).
 
 로그인한 사용자만 쓴다(방문자·비활성 계정 401). 사용자 id는 본문이 아니라 세션에서만 꺼낸다. 하나의 PUT이 추가와 해제를
 모두 맡고, 응답은 바뀐 뒤의 상태다. 추가하면 그날(KST) favorite_events 한 건이 남고, 해제해도 그 이력은 지우지 않는다
@@ -7,9 +7,13 @@
 
 속도 제한(그 밖의 쓰기, 사용자당 분당 30회)은 E07과 같은 이유로 용어 확인보다 먼저 센다. 없는 term_id를 계속 보내
 DB 쓰기 시도를 무제한으로 만들지 못하게 한다.
+
+E33(즐겨찾기 목록 API spec v0.2)은 세션 사용자의 즐겨찾기를 최근에 추가한 순서로 모두 준다. 사전 설명이 없는 용어는 빠지고,
+읽기만으로는 열람을 기록하지 않는다.
 """
 
 import re
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, StrictBool
@@ -17,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, StrictBool
 from app.auth import SessionUser, require_login
 from app.errors import ApiError
 from app.glossary import study_date
-from app.rate_limit import WRITE, RateLimiter, get_rate_limiter
+from app.rate_limit import FAVORITES_READ, WRITE, RateLimiter, get_rate_limiter
 from app.supabase import SupabaseClient, get_supabase
 
 router = APIRouter(prefix="/api")
@@ -31,6 +35,30 @@ class FavoriteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # 문자열 "true"·숫자 1·null은 받지 않는다(invalid_format). 빠지면 required다.
     favorited: StrictBool
+
+
+def _utc_seconds(value: str) -> str:
+    """PostgREST 시각(+00:00, 소수 초)을 다른 응답과 같은 UTC 초 단위 Z 형식으로 맞춘다."""
+    return datetime.fromisoformat(value).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@router.get("/favorites", summary="E33 list my favorite terms")
+def list_favorites(
+    user: SessionUser = Depends(require_login),
+    supabase: SupabaseClient = Depends(get_supabase),
+    limiter: RateLimiter = Depends(get_rate_limiter),
+):
+    """세션 사용자의 즐겨찾기 용어를 최근에 추가한 순서로 준다. 방문자·비활성 계정은 401이다(의존성)."""
+    limiter.check(FAVORITES_READ, f"user:{user.user_id}")
+    return {
+        "favorites": [
+            {
+                "term": {"id": row["terms"]["id"], "label": row["terms"]["label"]},
+                "favorited_at": _utc_seconds(row["created_at"]),
+            }
+            for row in supabase.list_favorites(user.user_id)
+        ]
+    }
 
 
 @router.put("/favorites/{term_id}", summary="E08 add or remove a favorite term")
