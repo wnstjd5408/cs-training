@@ -105,7 +105,7 @@ test.describe('AC-3 움직임 줄이기', () => {
 test('AC-4 키보드만으로 노트 목록에서 들어가 모든 단계를 지나 닫고 돌아온다', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
-  await expect(page.getByRole('heading', { level: 1, name: '과목' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: '전체 노트' })).toBeVisible() // 1200px 이상은 사이드바 배치(MEG-374)
   await guideLink(page).focus()
   await page.keyboard.press('Enter')
   await expect(stepHeading(page, 0)).toBeVisible()
@@ -245,6 +245,34 @@ test.describe('AC-8 노트 목록의 가이드 영역에서 열고 닫기', () =
     expect(await page.evaluate(() => history.length)).toBe(before)
     expect(await page.evaluate(() => window.scrollY)).toBe(0)
   })
+})
+
+test('사이드바를 접으면 오늘의 퀴즈가 가이드 제목 줄 오른쪽에 하나만 보이고 가이드 자리는 그대로다 (MEG-374)', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.goto('/')
+  const quiz = page.getByRole('button', { name: '오늘의 퀴즈' })
+  const title = guideArea(page).getByRole('heading', { level: 2, name: '단계별 가이드' })
+  await expect(guideLink(page)).toBeVisible()
+  await expect(guideArea(page).getByRole('button', { name: '오늘의 퀴즈' })).toHaveCount(0)
+  await expect(quiz).toHaveCount(1)
+  const before = (await title.boundingBox())!
+  await testInfo.attach('펼침', { body: await page.screenshot(), contentType: 'image/png' })
+  await page.getByRole('button', { name: '사이드바', exact: true }).click()
+  await expect(quiz).toHaveCount(1)
+  const link = (await guideArea(page).getByRole('button', { name: '오늘의 퀴즈' }).boundingBox())!
+  const after = (await title.boundingBox())!
+  expect(after.y).toBe(before.y)
+  expect(link.height).toBeGreaterThanOrEqual(44)
+  expect(Math.abs(link.y + link.height / 2 - after.y - after.height / 2)).toBeLessThanOrEqual(4)
+  await testInfo.attach('접음', { body: await page.screenshot(), contentType: 'image/png' })
+  // 과목을 고른 채 가이드를 열었다 닫아도 과목·접은 상태·포커스가 돌아온다
+  await page.goto('/?subject_id=1')
+  await guideLink(page).click()
+  await expect(stepHeading(page, 0)).toBeVisible()
+  await page.getByRole('button', { name: '닫기' }).click()
+  await expect(page).toHaveURL(/\?subject_id=1$/)
+  await expect(guideLink(page)).toBeFocused()
+  await expect(page.getByRole('button', { name: '사이드바', exact: true })).toHaveAttribute('aria-expanded', 'false')
 })
 
 test.describe('5편부터 접고 더 보기로 펼치기 (MEG-318 결정 ④)', () => {
