@@ -1,32 +1,44 @@
-/* PC 노트 목록의 왼쪽 사이드바 (MEG-374). 색은 tokens.css만 쓴다. */
-.sidebar { flex: 0 0 264px; width: 264px; }
+/* PC 노트 목록의 왼쪽 사이드바 (MEG-374, 모양은 MEG-380 캔버스 F3-4). 색은 tokens.css만 쓴다.
+   줄 높이 36px는 1200px 이상에서만 쓰는 44px 규칙의 예외다(2026-12-30 디자인 승인). */
+.sidebar { flex: 0 0 248px; box-sizing: border-box; width: 248px; padding: var(--space-4) var(--space-3); border-right: 1px solid var(--surface-300); }
 .sidebar[hidden] { display: none; }
-.group { margin-bottom: var(--space-6); }
-.heading { margin: 0 0 var(--space-1); padding: 0 var(--space-3); color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 600; }
+.group { margin-bottom: var(--space-4); }
+.heading { display: flex; align-items: center; min-height: 28px; margin: 0; padding: 0 var(--space-3); color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
 .list { margin: 0; padding: 0; list-style: none; }
 
 .row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
   box-sizing: border-box;
-  min-height: 44px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
+  width: 100%;
+  min-height: 36px;
+  padding: 7px var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
   color: var(--ink);
-  font-size: 15px;
-  line-height: 24px;
-  font-weight: 500;
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
 }
 .row:hover { background: var(--surface-200); }
 .row:active { background: var(--surface-300); }
-.row[aria-current] { background: var(--ink); color: var(--surface-100); font-weight: 700; }
+.row[aria-current] { background: var(--surface-300); font-weight: 600; }
 
-.name { min-width: 0; overflow-wrap: anywhere; }
-.count { flex-shrink: 0; color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.row[aria-current] .count { color: inherit; }
+.name { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.count { flex-shrink: 0; color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.icon { flex-shrink: 0; color: var(--ink-muted); }
+
+/* 즐겨찾기를 펼친 자리. 글자는 "즐겨찾기" 글자와 같은 선에서 시작한다(12px + 아이콘 20px + 8px) */
+.nested { padding-left: 40px; }
+.all { color: var(--ink-muted); font-weight: 500; }
+.note { margin: 0; padding: var(--space-1) var(--space-3) var(--space-2) 40px; color: var(--ink-muted); font-size: 14px; line-height: 22px; }
+.note p { margin: 0; }
+.note .noteTitle { margin-bottom: var(--space-1); color: var(--ink); font-weight: 600; }
 
 .toggle {
   display: inline-flex;

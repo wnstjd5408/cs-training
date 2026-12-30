@@ -442,6 +442,21 @@ class SupabaseClient:
             raise SupabaseConfigError(f"{table} insert status {response.status_code}")
         return True
 
+    def list_favorites(self, user_id: str) -> list[dict[str, Any]]:
+        """E33: 그 사용자의 즐겨찾기를 최근에 추가한 순서로 읽는다. 행은 {created_at, terms: {id, label, ...}}이다.
+
+        사전 설명이 없는 용어는 뺀다. !inner를 두 단계 모두에 붙여야 한다(안쪽에만 붙이면 그 행이 terms: null로 남는다).
+        PostgREST 최대 행(1,000)에 닿으면 뒤가 조용히 잘렸을 수 있어 오류 로그를 남긴다. 사용자 id는 남기지 않는다.
+        """
+        rows = self._select("favorites", {
+            "user_id": f"eq.{uuid.UUID(user_id)}",
+            "select": "created_at,terms!inner(id,label,glossary_entries!inner(term_id))",
+            "order": "created_at.desc,term_id.desc",
+        })
+        if len(rows) >= GLOSSARY_PAGE_SIZE:
+            logger.error("stage=db favorites=%d reached the row limit; the list may be cut", len(rows))
+        return rows
+
     def unfavorite_term(self, user_id: str, term_id: int) -> bool:
         """E08 favorited: false. favorites에서 그 사용자의 그 용어 행만 지운다. favorite_events는 지우지 않는다.
 

@@ -10,6 +10,8 @@ import { ResponsiveSheet } from '../components/ResponsiveSheet.tsx'
 import { StateMessage } from '../components/StateMessage.tsx'
 import { TermLink } from '../components/TermLink.tsx'
 import { useWideLayout } from '../components/useWideLayout.ts'
+import { notifyFavorite } from '../favorites/favoriteEvents.ts'
+import { isLoginRequired } from '../loginPrompt/isLoginRequired.ts'
 import { NoteBody } from '../notes/NoteBody.tsx'
 import styles from './TermSheet.module.css'
 
@@ -39,6 +41,8 @@ type TermSheetProps = {
   // 즐겨찾기 요청이 실패했을 때 부른다. 로그인 안내를 열었으면(401 login_required) true를 돌려주고, 그러면 이 시트는 그 안에서 닫힌다.
   // false면 이 시트가 짧은 오류 안내를 보인다.
   onLoginRequired: (error: unknown) => boolean
+  // 설명이 없는 용어로 확인됐을 때(E06 404) 부른다. 즐겨찾기 목록이 그 용어를 뺄 때 쓴다.
+  onMissing?: () => void
   // PC 폭에서 용어 링크가 aria-controls로 가리킬 패널 id와, 패널을 닫을 때 포커스를 돌려줄 요소(마지막으로 누른 용어 링크)
   panelId?: string
   returnFocus?: () => HTMLElement | null
@@ -58,12 +62,12 @@ export type TermSheetAsk = {
 
 // 사전 용어 설명 바텀시트(F1-3). 1024px 이상에서는 같은 내용을 오른쪽 사이드 패널로 보인다(ResponsiveSheet). 열 때 E06으로 설명·이미지를 받고, 성공하면 E07로 열람을 한 번 기록한다.
 // 시트는 기존 BottomSheet를 그대로 쓴다. 제목 포커스, Esc·닫기·막 누르기, 연 요소로의 포커스 복귀는 BottomSheet가 맡는다.
-export function TermSheet({ open, onClose, openId, termId, label, onLoginRequired, panelId, returnFocus, ask }: TermSheetProps) {
+export function TermSheet({ open, onClose, openId, termId, label, onLoginRequired, onMissing, panelId, returnFocus, ask }: TermSheetProps) {
   // PC 패널에서는 제목을 본문의 열린 용어와 같은 색으로 보이고, "사전"은 버튼처럼 보이지 않게 글자만 둔다(MEG-372). 모바일 시트는 그대로다.
   const wide = useWideLayout()
   return (
     <ResponsiveSheet open={open} onClose={onClose} badge={wide ? <span className={styles.panelBadge}>{MESSAGES.badge}</span> : <Badge tone="dictionary">{MESSAGES.badge}</Badge>} title={<TermLink open={wide}>{label}</TermLink>} panelId={panelId} returnFocus={returnFocus}>
-      {open && termId !== null ? <TermSheetContent key={openId} termId={termId} onLoginRequired={onLoginRequired} ask={ask} /> : null}
+      {open && termId !== null ? <TermSheetContent key={openId} termId={termId} onLoginRequired={onLoginRequired} onMissing={onMissing} ask={ask} /> : null}
     </ResponsiveSheet>
   )
 }
@@ -94,6 +98,14 @@ function requestFavorite(session: number, termId: number, favorited: boolean): P
     if (favoriteRequests.get(key) === request) favoriteRequests.delete(key)
   }
   request.then(clear, clear)
+  // 시트가 이미 닫혔어도 같은 세션이면 즐겨찾기 목록에 결과를 알린다(MEG-380).
+  request.then((response) => {
+    if (currentSession() === session) notifyFavorite({ kind: 'saved', termId, favorited: response.is_favorite })
+  }, (error: unknown) => {
+    if (currentSession() !== session) return
+    if (isLoginRequired(error)) notifyFavorite({ kind: 'login_required' })
+    else if (!isApiError(error) || error.status === 0 || error.status >= 500) notifyFavorite({ kind: 'uncertain' })
+  })
   return request
 }
 
@@ -104,13 +116,15 @@ const NO_BROKEN: ReadonlySet<string> = new Set()
 function noop() {}
 
 // 시트가 열려 있는 동안만 있는 내용. 열 때마다 새로 만들어져 이전 용어의 응답·기록 상태가 남지 않는다.
-function TermSheetContent({ termId, onLoginRequired, ask }: { termId: number; onLoginRequired: (error: unknown) => boolean; ask?: TermSheetAsk }) {
+function TermSheetContent({ termId, onLoginRequired, onMissing, ask }: Pick<TermSheetProps, 'onLoginRequired' | 'onMissing' | 'ask'> & { termId: number }) {
   const auth = useAuth()
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
   const [brokenImages, setBrokenImages] = useState<ReadonlySet<number>>(new Set())
   // 지금까지 응답에 나온 이미지(id·대체 글). 다시 받은 응답에서 이미지가 빠져도 자리를 잃지 않고 대체 글로 보이게 한다.
   const [seenImages, setSeenImages] = useState<SeenImage[]>([])
+  const missingRef = useRef(onMissing)
+  useEffect(() => { missingRef.current = onMissing })
   // 열람 기록 결과: 아직(null), 기록됨(true), 기록 안 됨(false: 서버가 false를 줬거나 요청이 실패)
   const [recorded, setRecorded] = useState<boolean | null>(null)
   const viewSent = useRef(false)
@@ -171,6 +185,7 @@ function TermSheetContent({ termId, onLoginRequired, ask }: { termId: number; on
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         const reason = isApiError(error, 'not_found') ? 'not_found' : isApiError(error, 'rate_limited') ? 'rate_limited' : 'failed'
+        if (reason === 'not_found') missingRef.current?.()
         setResult({ key: attempt, error: reason })
       })
     return () => controller.abort()

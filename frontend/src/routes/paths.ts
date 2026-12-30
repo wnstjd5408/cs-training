@@ -6,6 +6,7 @@ export const userPaths = {
   noteList: '/', // F1-1 과목·노트 목록 (F1-1b 로그인·운영자 상태도 같은 경로, 로그인 안내 시트 F1-1c는 그 위에 열린다)
   noteRead: '/notes/:noteId', // F1-2 노트 읽기 (F1-3 용어 바텀시트는 이 화면 위에 열린다)
   quiz: '/quiz', // F3-3a 오늘의 퀴즈
+  favorites: '/favorites', // F3-5 즐겨찾기 전체 목록(MEG-380)
   login: '/login', // F4-1 로그인
   myInfo: '/me', // F4-5 내 정보 (F4-4 계정 메뉴는 헤더에서 열린다)
   guide: '/guides/:slug', // G1 단계별 지도 가이드(MEG-288). 기능 플래그 VITE_GUIDES_ENABLED가 켜진 빌드에만 있다
