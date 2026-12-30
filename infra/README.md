@@ -1898,7 +1898,7 @@ Get-ChildItem $dir -Name     # accounts.json, mapping.csv, mapping-env.txt(와 �
    terraform apply plan.tfplan
    Remove-Item plan.tfplan
    ```
-6. 배포한다. 다음 `staging` 병합을 기다리거나, 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다([AWS 앱 배포](../docs/app-deploy.md)). 다시 돌리면 Vercel `Staging CD`도 같은 커밋으로 다시 돈다. `aws ecs update-service --force-new-deployment`는 옛 태스크 정의를 다시 쓰므로 반영되지 않는다.
+6. 배포한다. 다음 `staging` 병합을 기다리거나, 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌린다([AWS 앱 배포](../docs/app-deploy.md)). `aws ecs update-service --force-new-deployment`는 옛 태스크 정의를 다시 쓰므로 반영되지 않는다.
 7. 배포가 끝나면 stg 화면에서 노트를 열고, 브라우저 개발자 도구의 Network 탭에서 이미지 주소가 `s3.ap-northeast-2.amazonaws.com`으로 끝나는 호스트인지 본다. Supabase 주소면 아직 옛 태스크다.
 
 **3. 확인 (AC-1~4)**
