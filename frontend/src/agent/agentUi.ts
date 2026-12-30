@@ -1,6 +1,6 @@
 // CS Agent 패널의 화면 상태와 도우미(MEG-258). 컴포넌트 파일과 나눠 둔다(빠른 새로 고침 규칙).
 import type { AgentState } from './conversation.ts'
-import type { AgentResult, AgentTurn } from './types.ts'
+import type { AgentResult, AgentTurn, WebSearchStatus } from './types.ts'
 
 // 질문 문맥으로 붙일 노트 선택. start·end는 코드포인트 위치다(E27 selection).
 export type AgentContextSelection = { noteId: number; revision: number; start: number; end: number; text: string }
@@ -19,17 +19,25 @@ export type AgentUi = {
   draft: string
   // '이전 대화 보기'로 앞 턴을 펼쳤다.
   expanded: boolean
+  // '웹도 함께 찾기'(MEG-390). 새 대화마다 꺼진 채로 시작하고, 켜면 이 대화의 다음 질문에도 남는다.
+  web: boolean
+  // 한도에 닿아 저절로 꺼진 까닭. 다시 켜거나 새 대화를 열면 지운다.
+  webStopped: WebLimitReason | null
 }
 
-export const INITIAL_AGENT_UI: AgentUi = { selection: null, excluded: false, excludedIds: [], added: [], candidate: null, draft: '', expanded: false }
+export type WebLimitReason = Exclude<WebSearchStatus['reason'], 'unavailable' | null>
+
+export const INITIAL_AGENT_UI: AgentUi = { selection: null, excluded: false, excludedIds: [], added: [], candidate: null, draft: '', expanded: false, web: false, webStopped: null }
 
 // 새 대화를 열 때 비우는 문맥 상태
-export const FRESH_CONTEXT: Pick<AgentUi, 'excluded' | 'excludedIds' | 'added' | 'candidate' | 'expanded'> = {
+export const FRESH_CONTEXT: Pick<AgentUi, 'excluded' | 'excludedIds' | 'added' | 'candidate' | 'expanded' | 'web' | 'webStopped'> = {
   excluded: false,
   excludedIds: [],
   added: [],
   candidate: null,
   expanded: false,
+  web: false,
+  webStopped: null,
 }
 
 // 노트 접근 변경(S9, F6-15): 대화·노트·턴을 볼 수 없다(E27~E31 404). 패널과 노트 화면이 함께 닫힌 안내로 바꾼다.

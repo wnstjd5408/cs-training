@@ -28,11 +28,16 @@ import type {
   CreateConversationRequest,
   SourceKind,
   TurnEvent,
+  WebEventData,
+  WebFound,
 } from './types.ts'
 
 export const STEP_ORDER: readonly AgentStep[] = ['understand', 'retrieve', 'compose']
 
 export type StepView = { step: AgentStep; state: 'current' | 'done'; paragraphCount?: number; sourceKind?: SourceKind }
+
+// 웹 검색 진행. found가 null이면 끝난 것만 알고 목록은 모른다(끊긴 뒤 E30으로 이어 본 경우).
+export type WebProgress = { status: 'searching' | 'failed' | 'skipped' } | { status: 'done'; found: WebFound[] | null }
 
 // 진행 중인 사용자 동작 하나.
 //  creating: E27로 대화를 만드는 중 / sending: E29 응답을 기다리는 중 / streaming: 이벤트를 받는 중
@@ -47,6 +52,8 @@ export type PendingTurn = {
   turnId: string | null
   seq: number | null
   steps: StepView[]
+  // 웹 검색 진행(MEG-390). 웹을 켜지 않은 질문이면 null이다.
+  web: WebProgress | null
   delayed: boolean
   // 중단을 눌렀다. turn_id를 아직 모르면 turn 이벤트를 받는 즉시 E31을 부른다.
   cancelRequested: boolean
@@ -88,6 +95,8 @@ export type AgentState = {
   turns: AgentTurn[]
   pending: PendingTurn | null
   failure: AgentFailure | null
+  // 턴마다 웹에서 찾은 자료 수(turn_id → 개수). 스트림으로 받은 턴만 안다. 서버 응답에는 없어 새로 읽은 턴에는 없다.
+  webFound: Readonly<Record<string, number>>
   // 마지막으로 중단한 질문. '중단한 질문 다시 넣기'에 쓴다(E31 응답의 question).
   cancelled: { turnId: string; question: AgentTurn['question'] } | null
   // E28로 대화를 다시 읽는 중(newConversation의 E27 포함)
@@ -214,6 +223,23 @@ function withStep(steps: StepView[], data: Extract<TurnEvent, { type: 'step' }>[
   return steps.map((item, index) => (index === at ? { ...item, ...view } : item))
 }
 
+// web 이벤트를 진행 표시로 바꾼다. 모르는 값이면 앞의 표시를 그대로 둔다.
+function webProgressOf(previous: WebProgress | null, data: WebEventData): WebProgress | null {
+  if (data.status === 'done') return { status: 'done', found: Array.isArray(data.results) ? data.results : [] }
+  if (data.status === 'searching' || data.status === 'failed' || data.status === 'skipped') return { status: data.status }
+  return previous
+}
+
+// E30의 turn.web으로 진행 표시를 잇는다. 목록은 오지 않으므로 앞서 받은 것이 있으면 남긴다.
+// 정리 단계로 넘어갔으면 검색은 끝난 것이다.
+function webProgressAt(previous: WebProgress | null, turn: AgentTurnRead): WebProgress | null {
+  if (!turn.web || previous?.status === 'done') return previous
+  const { status } = turn.web
+  if (status === 'failed' || status === 'skipped') return { status }
+  if (status === 'searching' && turn.step !== 'compose') return { status }
+  return { status: 'done', found: null }
+}
+
 function mergeTurn(turns: AgentTurn[], turn: AgentTurn): AgentTurn[] {
   const rest = turns.filter((item) => item.turn_id !== turn.turn_id)
   return [...rest, turn].sort((a, b) => a.seq - b.seq)
@@ -230,6 +256,7 @@ const INITIAL: AgentState = {
   turns: [],
   pending: null,
   failure: null,
+  webFound: {},
   cancelled: null,
   refreshing: false,
   loadFailure: null,
@@ -288,7 +315,7 @@ export class AgentConversationController {
   // '같은 질문 다시 하기'(F6-15b, spec E29 retry_of_turn_id). 질문은 보내지 않고 서버가 대상 턴에 저장된 질문을 쓴다(MEG-257).
   // 대상은 hidden.retry_allowed가 true인 턴이다. 뒤쪽 가린 턴은 자동으로 다시 보내지 않는다(결정 17).
   // options는 다음 질문의 선택 문맥 변경(제외·추가)이다. 다른 질문과 같이 다시 묻기에도 싣는다.
-  askAgain(turn: AgentTurn, options: Pick<AskOptions, 'exclude_selection_ids' | 'add_selections'> = {}): Promise<void> {
+  askAgain(turn: AgentTurn, options: Pick<AskOptions, 'exclude_selection_ids' | 'add_selections' | 'web_search'> = {}): Promise<void> {
     if (this.run) return this.run.promise
     if (this.state.conversation === null || !turn.hidden?.retry_allowed) return Promise.resolve()
     const action: Action = {
@@ -307,11 +334,15 @@ export class AgentConversationController {
   //  - 턴이 failed로 끝났으면 E30으로 그 턴을 먼저 확인한다. 끝난 결과가 있으면 보여 주고, failed면 새 키로 보낸다.
   //  - 처리 여부를 모르거나 서버가 선점을 지운 경우(429·네트워크)는 같은 키로 보낸다.
   //  - retryAt 전이거나 다시 보내도 같은 결과인 실패면 아무것도 하지 않는다.
-  retry(): Promise<void> {
+  //  - web_search는 다시 누른 때의 스위치 값으로 바꾼다. 실패한 뒤 웹을 껐는데 질문이 외부로 나가면 안 된다.
+  retry(options: Pick<AskOptions, 'web_search'> = {}): Promise<void> {
     if (this.run) return this.run.promise
     const failure = this.state.failure
     const action = this.failedAction
     if (!action || !canRetry(failure)) return Promise.resolve()
+    const { web_search: _web, ...rest } = action.request
+    void _web
+    action.request = { ...rest, ...options }
     return this.start(action, failure?.turnId != null ? 'check' : 'send')
   }
 
@@ -516,6 +547,7 @@ export class AgentConversationController {
         turnId: mode === 'check' ? action.turnId : null,
         seq: null,
         steps: [],
+        web: null,
         delayed: false,
         cancelRequested: false,
         cancelFailed: false,
@@ -563,11 +595,11 @@ export class AgentConversationController {
         action.key = newIdempotencyKey()
         action.turnId = null
         action.turnIdFrom = null
-        this.setPending(run, { turnId: null, phase: 'sending', steps: [], delayed: false })
+        this.setPending(run, { turnId: null, phase: 'sending', steps: [], web: null, delayed: false })
       } else if (this.afterPoll(run, outcome, action.turnId ?? '') === 'done') {
         return
       } else {
-        this.setPending(run, { turnId: null, phase: 'sending', steps: [], delayed: false })
+        this.setPending(run, { turnId: null, phase: 'sending', steps: [], web: null, delayed: false })
       }
     }
     for (let resends = 0; ; resends += 1) {
@@ -576,7 +608,7 @@ export class AgentConversationController {
       if (resends >= MAX_RESENDS) {
         return this.fail(run, failureOf(networkError(), action.display, null))
       }
-      this.setPending(run, { turnId: null, phase: 'sending', steps: [], delayed: false })
+      this.setPending(run, { turnId: null, phase: 'sending', steps: [], web: null, delayed: false })
     }
   }
 
@@ -623,6 +655,9 @@ export class AgentConversationController {
       case 'step':
         this.setPending(run, { steps: withStep(pending.steps, event.data) })
         return false
+      case 'web':
+        this.setPending(run, { web: webProgressOf(pending.web, event.data) })
+        return false
       case 'delayed':
         this.setPending(run, { delayed: true })
         return false
@@ -658,6 +693,8 @@ export class AgentConversationController {
       turns = turns.map((item) => (item.turn_id === target && item.hidden ? { ...item, hidden: { ...item.hidden, retry_allowed: false } } : item))
     }
     const patch: Partial<AgentState> = { turns }
+    const web = this.state.pending?.web
+    if (web?.status === 'done' && web.found !== null) patch.webFound = { ...this.state.webFound, [turn.turn_id]: web.found.length }
     if (turn.status === 'cancelled') patch.cancelled = { turnId: turn.turn_id, question: turn.question }
     this.finishRun(run, patch)
   }
@@ -696,7 +733,7 @@ export class AgentConversationController {
     if (isApiError(error, 'conflict', 'turn_in_progress') && error.turnId) {
       // 같은 대화에 다른 턴이 진행 중이다. 그 턴을 이어 보고, 끝난 결과가 있으면 대화에 넣는다.
       // 이번 질문은 보내지 않고 실패(turn_in_progress)로 남긴다. 질문은 failure.question에 남고 retry()가 같은 키로 보낸다.
-      this.setPending(run, { steps: [], delayed: false })
+      this.setPending(run, { steps: [], web: null, delayed: false })
       const other = await this.poll(run, error.turnId, 'following')
       if (other.kind === 'stopped' || this.run !== run) return 'done'
       if (other.kind === 'turn' && other.turn.status !== 'failed') this.set({ turns: mergeTurn(this.state.turns, other.turn) })
@@ -750,7 +787,7 @@ export class AgentConversationController {
       errors = 0
       if (turn.status !== 'running') return { kind: 'turn', turn: withoutPoll(turn) }
       const pending = this.state.pending
-      if (pending) this.setPending(run, { steps: stepsAt(pending.steps, turn.step) })
+      if (pending) this.setPending(run, { steps: stepsAt(pending.steps, turn.step), web: webProgressAt(pending.web, turn) })
       const seconds = turn.retry_after_seconds
       await this.wait(run, seconds !== undefined && seconds > 0 ? seconds * 1000 : POLL_RULES.DEFAULT_POLL_MS)
     }

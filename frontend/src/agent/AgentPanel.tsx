@@ -9,6 +9,8 @@
 //    그림 표시 실패(F6-16m), 사용 제한(F6-17m). 모두 'PC와 같은 규칙'이라 PC와 같은 상태·카드를 모바일 머리와 입력 칸 안에 그린다.
 //  - PC 보기 전환(MEG-261, T6f): 패널(F6-3), 떠 있는 창(F6-3f), 전체 화면(F6-3x). 같은 dialog의 모양만 바꾸므로 대화·초안·스크롤이 그대로 남는다.
 //  - 다시 답하기 화면과 버튼은 만들지 않는다(MEG-228, spec 부록 A).
+//  - 웹도 함께 찾기(MEG-390, 캔버스 F6-24): 입력 칸의 + 메뉴에서 켠다. 쓸 수 없으면(E34 없음·unavailable, 위키에서 연 대화) + 버튼이 없고
+//    나머지는 지금까지와 같다. 조작과 웹 출처 표시는 WebSearchControls.tsx에 있다.
 //  - 새 질문 입구가 닫히면(closed: 노출 중단 플래그·503, MEG-259) 입력 칸·빠른 질문·추천 질문·'새 대화'·'중단한 질문 다시 넣기'를 숨긴다.
 //    지금 대화, 이전 대화 보기, 출처 보기, 진행 중인 답변의 중단은 그대로 둔다(E28·E30·E31·E32는 플래그와 무관하다).
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
@@ -42,6 +44,9 @@ import type {
   SourceKind,
 } from './types.ts'
 import type { OpenSource, SourceState } from './useAgentSource.ts'
+import { useWebSearch } from './useWebSearch.ts'
+import { GroupedReferences, SearchingIcon, StoppedStepIcon, WebChip, WebFoundList, WebSearchMenu, WebStepDetail } from './WebSearchControls.tsx'
+import { isDocSource, isWebSource } from './webSource.ts'
 import styles from './AgentPanel.module.css'
 
 type AgentPanelProps = {
@@ -191,14 +196,15 @@ export function AgentPanel(props: AgentPanelProps) {
   // 모달(모바일)은 cancel 이벤트로, PC는 문서의 keydown으로 듣는다.
   // 다시 넣기 확인 카드(F6-14b·F6-14bm)가 열려 있으면 그 카드만 닫는다. 모바일 뒤로 가기(Android 뒤로 버튼·제스처)는 keydown 없이
   // dialog의 cancel로만 오므로 카드의 keydown 처리로는 막을 수 없다.
-  const escapeOverride = useRef<(() => void) | null>(null)
-  // 카드가 Esc·뒤로 가기를 가져간다. 돌려받는 함수를 준다(다른 카드가 이미 가져갔으면 건드리지 않는다).
+  const escapeOverrides = useRef<(() => void)[]>([])
+  // 카드나 + 메뉴가 Esc·뒤로 가기를 가져간다. 돌려주는 함수를 준다. 둘이 함께 열려 있으면 나중에 연 것부터 닫는다.
   const claimEscape = useCallback((handler: () => void) => {
-    escapeOverride.current = handler
-    return () => { if (escapeOverride.current === handler) escapeOverride.current = null }
+    escapeOverrides.current = [...escapeOverrides.current, handler]
+    return () => { escapeOverrides.current = escapeOverrides.current.filter((item) => item !== handler) }
   }, [])
   const onEscape = () => {
-    if (escapeOverride.current) escapeOverride.current()
+    const override = escapeOverrides.current.at(-1)
+    if (override) override()
     else if (latest.current.source) latest.current.onCloseSource()
     else if (latest.current.mode === 'fullscreen') latest.current.onView('panel')
     else latest.current.onClose()
@@ -259,6 +265,28 @@ export function AgentPanel(props: AgentPanelProps) {
     const dialog = dialogRef.current
     if (dialog?.open && !dialog.contains(document.activeElement)) titleRef.current?.focus({ preventScroll: true })
   }, [composerHidden])
+
+  // 웹도 함께 찾기(MEG-390). 위키에서 연 대화와 입구가 닫힌 화면에서는 묻지도 그리지도 않는다.
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuId = useId()
+  const webNoteId = useId()
+  const plusRef = useRef<HTMLButtonElement>(null)
+  const { web: webSearch, refresh: refreshWeb } = useWebSearch(controller, open && !closed && conversation?.origin !== 'wiki',
+    // 한도에 닿으면 켜 둔 웹을 끄고 까닭을 입력 칸 아래에 남긴다(F6-24e).
+    (reason) => onUi((current) => (current.web ? { web: false, webStopped: reason } : {})))
+  const webOn = webSearch !== null && ui.web
+  const showMenu = menuOpen && webSearch !== null && !composerHidden
+  const webStopped = webSearch?.status.available === false ? ui.webStopped : null
+  // 대화 주인이 바뀌면(다시 로그인 등) 새 대화이므로 웹을 끈다. 다른 새 대화는 FRESH_CONTEXT가 끈다.
+  const webOwner = useRef(controller)
+  useEffect(() => {
+    if (webOwner.current === controller) return
+    webOwner.current = controller
+    onUi({ web: false, webStopped: null })
+  }, [controller, onUi])
+  // + 버튼이 없으면 요청도 지금까지와 같게 web_search를 싣지 않는다.
+  const webOption = (): Pick<AskOptions, 'web_search'> => (webSearch ? { web_search: webOn } : {})
+
   const fresh = state.turns.length === 0 && pending === null && failure === null
 
   const entries: Entry[] = state.turns.map((turn) => ({ kind: 'turn', key: turn.turn_id, turn }))
@@ -355,6 +383,8 @@ export function AgentPanel(props: AgentPanelProps) {
   const sentAdded = useRef<AgentContextSelection[]>([])
   const afterRun = () => {
     const ended = controller.getSnapshot().failure
+    // 남은 횟수가 바뀌었을 수 있다. 마지막 1번을 쓴 뒤라면 여기서 웹이 꺼진다.
+    if (webSearch) refreshWeb(controller.getSnapshot().turns.at(-1)?.turn_id ?? null)
     if ((ended === null || ended.turnId !== null) && sentAdded.current.length > 0) {
       // 턴이 생겼으면(실패한 턴 포함) 추가한 문장이 대화의 선택 문맥이 됐다. 칩을 서버의 선택 문맥으로 바꾼다(E28).
       // 다시 시도는 이 문장을 다시 싣지 않는다(conversation.learnTurn).
@@ -388,18 +418,18 @@ export function AgentPanel(props: AgentPanelProps) {
     if (pending || closed || (locked && !force)) return
     if (source) onCloseSource()
     sentAdded.current = conversation ? ui.added : []
-    controller.ask(question, { context: contextFor(), ...contextChanges(), ...extra }).then(afterRun, () => {})
+    controller.ask(question, { context: contextFor(), ...contextChanges(), ...webOption(), ...extra }).then(afterRun, () => {})
     focusInput()
   }
   const retry = () => {
-    void controller.retry().then(afterRun)
+    void controller.retry(webOption()).then(afterRun)
     focusInput()
   }
   // '같은 질문 다시 하기'(F6-15b). 질문 없이 retry_of_turn_id만 보낸다(MEG-257).
   const askAgain = (turn: AgentTurn) => {
     if (locked) return
     sentAdded.current = ui.added
-    void controller.askAgain(turn, contextChanges()).then(afterRun)
+    void controller.askAgain(turn, { ...contextChanges(), ...webOption() }).then(afterRun)
     focusInput()
   }
   // 주제 전환 확인(F6-20, 결정 40): '새 대화로 질문'은 앞 대화와 선택한 문장을 모두 빼고 이 질문만으로 새 대화를 시작한다.
@@ -408,7 +438,8 @@ export function AgentPanel(props: AgentPanelProps) {
     controller.reset()
     onUi({ ...FRESH_CONTEXT, selection: null })
     setUnseen(false)
-    controller.ask(question, { context: { origin: 'none' } }).then(afterRun, () => {})
+    // 새 대화는 웹을 끈 채로 시작한다.
+    controller.ask(question, { context: { origin: 'none' }, ...(webSearch ? { web_search: false } : {}) }).then(afterRun, () => {})
     focusInput()
   }
   // 다른 영역 선택(F6-8, 결정 20)
@@ -458,7 +489,28 @@ export function AgentPanel(props: AgentPanelProps) {
     onUi({ expanded: true })
     void controller.refresh()
   }
-  useLayoutEffect(() => resizeInput(inputRef.current), [ui.draft, open, wide, mode])
+  const hasPlus = webSearch !== null
+  useLayoutEffect(() => resizeInput(inputRef.current), [ui.draft, open, wide, mode, hasPlus])
+
+  const toggleMenu = () => {
+    // 여는 순간의 남은 횟수를 다시 묻는다. 응답 전에는 앞서 받은 값을 보인다.
+    if (!showMenu) refreshWeb(webSearch?.afterTurn ?? null)
+    setMenuOpen(!showMenu)
+  }
+  const toggleWeb = () => {
+    onUi({ web: !webOn, webStopped: null })
+    // 켜면 메뉴를 닫고 입력 칸으로 간다(PRD 17.1). 끌 때는 바뀐 상태를 볼 수 있게 메뉴를 남긴다.
+    if (webOn) return
+    setMenuOpen(false)
+    focusInput()
+  }
+  const sendButtons = <>
+    {pending
+      ? <button type="button" className={styles.stop} aria-label={M.stop} aria-disabled={pending.cancelRequested ? true : undefined}
+          onClick={() => { if (!pending.cancelRequested) { void controller.cancel(); focusInput() } }}><StopIcon /></button>
+      : null}
+    <button type="button" className={styles.send} aria-label={M.send} aria-disabled={canSend ? undefined : true} onClick={send}><SendIcon /></button>
+  </>
 
   const label = sourceOpen || pending ? M.labelKeep
     : failureLock ? (limitLike ? M.labelLockedLimit : M.labelLockedFailed)
@@ -567,7 +619,7 @@ export function AgentPanel(props: AgentPanelProps) {
       <div ref={bodyRef} className={wide ? styles.body : styles.mobileBody} hidden={sourceOpen} onScroll={onScroll}
         {...(ui.expanded && entries.length > 1 ? { role: 'log', 'aria-label': M.log, tabIndex: 0 } : {})}>
         {fresh
-          ? (closed ? null : <AskIntro disabled={!hasSelection} onPreset={(preset) => ask({ kind: 'preset', preset })} />)
+          ? (closed ? null : <AskIntro disabled={!hasSelection} web={webOn} onPreset={(preset) => ask({ kind: 'preset', preset })} />)
           : <>
               {collapsed
                 ? <button type="button" className={styles.previous} onClick={expand}>{M.previous(conversation?.topic_label ?? topic, questionLabel(entryQuestion(entries[0])))}</button>
@@ -578,7 +630,8 @@ export function AgentPanel(props: AgentPanelProps) {
                   hasSelection={hasSelection} locked={locked} closed={closed} draft={ui.draft} onRetry={retry}
                   onDraft={(draft) => { onUi({ draft }); focusInput() }} onAsk={ask} onSource={openSource} onClose={onClose} onFocusInput={focusInput}
                   firstHidden={entry.kind === 'turn' && firstHidden.has(entry.turn.turn_id)} onAskAgain={askAgain} claimEscape={claimEscape}
-                  onNewConversationAsk={askInNewConversation} />
+                  onNewConversationAsk={askInNewConversation}
+                  webRemaining={entry.kind === 'turn' && webSearch?.afterTurn === entry.turn.turn_id ? (webSearch.status.remaining_today ?? null) : null} />
               </div>)}
               {candidate
                 ? <div data-entry="" className={styles.entry}>
@@ -608,16 +661,27 @@ export function AgentPanel(props: AgentPanelProps) {
             </div>)
           : null}
         <label htmlFor={inputId} className={styles.label}>{label}</label>
-        <div className={styles.composer}>
-          <textarea id={inputId} ref={inputRef} rows={2} className={styles.input} value={ui.draft} maxLength={MAX_QUESTION * 2}
-            placeholder={fresh ? M.placeholderFirst : M.placeholderNext}
+        <div className={styles.composerAnchor}>
+        {showMenu
+          ? <WebSearchMenu id={menuId} status={webSearch.status} on={webOn} onToggle={toggleWeb} claimEscape={claimEscape}
+              onClose={(back) => { setMenuOpen(false); if (back) plusRef.current?.focus({ preventScroll: true }) }} />
+          : null}
+        <div className={hasPlus ? `${styles.composer} ${styles.composerStacked}` : styles.composer}>
+          <textarea id={inputId} ref={inputRef} rows={hasPlus ? 1 : 2} className={styles.input} value={ui.draft} maxLength={MAX_QUESTION * 2}
+            aria-describedby={webOn ? webNoteId : undefined} placeholder={fresh ? M.placeholderFirst : M.placeholderNext}
             onChange={(event) => onUi({ draft: event.target.value })} onKeyDown={onKeyDown} />
-          {pending
-            ? <button type="button" className={styles.stop} aria-label={M.stop} aria-disabled={pending.cancelRequested ? true : undefined}
-                onClick={() => { if (!pending.cancelRequested) { void controller.cancel(); focusInput() } }}><StopIcon /></button>
-            : null}
-          <button type="button" className={styles.send} aria-label={M.send} aria-disabled={canSend ? undefined : true} onClick={send}><SendIcon /></button>
+          {hasPlus
+            ? <div className={styles.composerRow}>
+                <button type="button" ref={plusRef} className={styles.plus} aria-label={M.options} aria-expanded={showMenu} aria-controls={menuId} onClick={toggleMenu}><PlusIcon /></button>
+                {webOn ? <WebChip describedBy={webNoteId} onOff={() => { onUi({ web: false }); plusRef.current?.focus({ preventScroll: true }) }} /> : null}
+                <span className={styles.composerSpace} />
+                {sendButtons}
+              </div>
+            : sendButtons}
         </div>
+        </div>
+        {webOn ? <p id={webNoteId} className={styles.composerNote}>{M.webOn}</p> : null}
+        {webStopped && !webOn ? <p role="status" className={styles.composerNote}>{M.webStopped(webStopped)}</p> : null}
       </div>}
       </div>
     </dialog>
@@ -692,14 +756,14 @@ function entryQuestion(entry: Entry | undefined): Pick<AgentQuestion, 'kind' | '
 }
 
 // F6-1 질문 준비: 빠른 질문 칩 3개(결정 23). 선택 문장을 제외하면 칩을 잠근다(14.5 AI 제안).
-function AskIntro({ disabled, onPreset }: { disabled: boolean; onPreset: (preset: AgentQuestion['preset'] & string) => void }) {
+function AskIntro({ disabled, web, onPreset }: { disabled: boolean; web: boolean; onPreset: (preset: AgentQuestion['preset'] & string) => void }) {
   return <>
     <p className={styles.intro}>{disabled ? M.askIntroNoSelection : M.askIntro}</p>
     <div role="group" aria-label={M.quickGroup} className={styles.quick}>
       {PRESETS.map((item, index) => <button key={item.preset} type="button" className={index === 0 ? `${styles.quickChip} ${styles.quickPrimary}` : styles.quickChip}
         aria-disabled={disabled ? true : undefined} onClick={() => { if (!disabled) onPreset(item.preset) }}>{item.label}</button>)}
     </div>
-    <p className={styles.hint}>{M.quickHint}</p>
+    <p className={styles.hint}>{web ? M.quickHintWeb : M.quickHint}</p>
   </>
 }
 
@@ -724,6 +788,8 @@ type EntryProps = {
   firstHidden: boolean
   onAskAgain: (turn: AgentTurn) => void
   onNewConversationAsk: (question: AskQuestion) => void
+  // 이 턴이 끝난 뒤에 물은 오늘 남은 웹 검색 횟수. 모르거나 앞선 턴이면 null이다.
+  webRemaining: number | null
   // 열려 있는 확인 카드가 Esc·뒤로 가기를 먼저 받는 자리(다시 넣기 확인)
   claimEscape: (handler: () => void) => () => void
 }
@@ -751,9 +817,23 @@ function PendingView({ pending, hasSelection }: { pending: PendingTurn; hasSelec
   const steps = pending.steps
   const current = steps.find((step) => step.state === 'current') ?? null
   const delayed = pending.delayed
+  // 웹 단계는 '자료 찾기' 바로 뒤에 둔다. 넘어간 검색(skipped)은 하지 않은 일이라 단계로 그리지 않고 답에서 알린다.
+  const web = pending.web?.status === 'skipped' ? null : pending.web
+  const at = steps.findIndex((step) => step.step === 'compose')
+  const before = at < 0 ? steps : steps.slice(0, at)
+  const after = at < 0 ? [] : steps.slice(at)
+  const names = [current ? M.stepName(current.step, current.sourceKind) : null, web?.status === 'searching' ? M.webStep : null].filter((name) => name !== null)
+  const found = web?.status === 'done' && web.found && web.found.length > 0 ? M.webFound(web.found.length) : ''
+  const stepItem = (step: StepView) => <li key={step.step} aria-current={step.state === 'current' ? 'step' : undefined} className={styles.step}>
+    {step.state === 'done' ? <DoneIcon /> : <CurrentIcon />}
+    <div>
+      <div className={step.state === 'current' ? styles.stepNameCurrent : styles.stepName}>{M.stepName(step.step, step.sourceKind)}</div>
+      <div className={styles.stepDetail}>{stepDetail(step, hasSelection)}</div>
+    </div>
+  </li>
   return <>
     <Question question={pending.question} />
-    {steps.length === 0
+    {steps.length === 0 && web === null
       ? <>
           <span id={badgeId}><AiBadge>{M.aiBadge}</AiBadge></span>
           <div role="group" aria-labelledby={badgeId} className={styles.aiBox}>
@@ -763,16 +843,21 @@ function PendingView({ pending, hasSelection }: { pending: PendingTurn; hasSelec
       : <div className={styles.stepsBox}>
           <p id={stepsId} className={styles.stepsTitle}>{M.stepsTitle}</p>
           <ol aria-labelledby={stepsId} className={styles.steps}>
-            {steps.map((step) => <li key={step.step} aria-current={step.state === 'current' ? 'step' : undefined} className={styles.step}>
-              {step.state === 'done' ? <DoneIcon /> : <CurrentIcon />}
-              <div>
-                <div className={step.state === 'current' ? styles.stepNameCurrent : styles.stepName}>{M.stepName(step.step, step.sourceKind)}</div>
-                <div className={styles.stepDetail}>{stepDetail(step, hasSelection)}</div>
-              </div>
-            </li>)}
+            {before.map(stepItem)}
+            {web
+              ? <li aria-current={web.status === 'searching' ? 'step' : undefined} className={styles.step}>
+                  {web.status === 'searching' ? <SearchingIcon /> : web.status === 'failed' ? <StoppedStepIcon /> : <DoneIcon />}
+                  <div className={styles.stepBody}>
+                    <div className={web.status === 'searching' ? styles.stepNameCurrent : styles.stepName}>{M.webStep}</div>
+                    <div className={styles.stepDetail}><WebStepDetail web={web} /></div>
+                    <WebFoundList web={web} />
+                  </div>
+                </li>
+              : null}
+            {after.map(stepItem)}
           </ol>
           {/* 단계가 바뀔 때만 읽도록 목록 밖에 알림 영역 하나를 둔다(14.5 AI 제안). */}
-          <p role="status" className={styles.srOnly}>{current ? M.stepNow(M.stepName(current.step, current.sourceKind), delayed) : ''}</p>
+          <p role="status" className={styles.srOnly}>{names.length > 0 ? found + M.stepNow(names.join(', '), delayed) : found.trim()}</p>
         </div>}
     {delayed
       ? <div className={styles.noticeBox}>
@@ -839,8 +924,10 @@ function FailureView({ failure, controller, draft, onRetry, onClose, onFocusInpu
 }
 
 function TurnView(props: EntryProps & { turn: AgentTurn }) {
-  const { turn, latest, locked, closed, onAsk, onSource, onClose } = props
+  const { turn, latest, locked, closed, state: agent, webRemaining, onAsk, onSource, onClose } = props
   const badgeId = useId()
+  const countId = useId()
+  const answerId = useId()
   if (turn.status === 'cancelled') return <StoppedView {...props} />
   // 가린 턴은 답변·출처·추천 질문을 그리지 않는다(AC-2). 서버도 result를 빼고 보낸다(F6-15b·F6-15bm).
   if (turn.hidden) return <HiddenView {...props} />
@@ -852,14 +939,26 @@ function TurnView(props: EntryProps & { turn: AgentTurn }) {
   const sources: AgentSource[] = result?.sources ?? []
   const suggestions = latest && result && !closed ? (result.suggestions ?? []).slice(0, 3) : []
   const openRef = (ref: number, button: HTMLElement) => onSource(turn.turn_id, ref, button)
+  const docs = sources.filter(isDocSource)
+  const webs = sources.filter(isWebSource)
+  // 웹을 켠 질문이면 출처 이름을 '노트 [1]'·'웹 [2]'로 나눠 적는다(F6-24c). 켜지 않은 질문은 기존 모양 그대로다.
+  const labeled = Boolean(turn.web) || webs.length > 0
+  const targetId = (ref: number) => `${answerId}-src-${ref}`
+  const notice = result ? M.webNotice(turn.web, webs.length > 0 && docs.length === 0, webRemaining) : null
   return <>
     <Question question={turn.question} />
+    {notice ? <WebNotice {...notice} /> : null}
     {result
       ? <>
-          <span id={badgeId}><AiBadge>{M.aiBadge}</AiBadge></span>
-          <div role="group" aria-labelledby={badgeId} className={styles.aiBox}>
-            <AiAnswer sections={result.sections} figures={figuresOf(result.figures)} sources={sources} onSource={openRef} />
-            {result.state === 'correction' ? <CorrectionParts result={result} sources={sources} onSource={openRef} /> : null}
+          <div className={styles.badges}>
+            <span id={badgeId}><AiBadge>{M.aiBadge}</AiBadge></span>
+            {labeled && sources.length > 0
+              ? <span id={countId}><AiBadge>{M.sourceCount(docs.filter((item) => item.source_kind === 'note').length, docs.filter((item) => item.source_kind === 'wiki').length, webs.length)}</AiBadge></span>
+              : null}
+          </div>
+          <div role="group" aria-labelledby={labeled && sources.length > 0 ? `${badgeId} ${countId}` : badgeId} className={styles.aiBox}>
+            <AiAnswer sections={result.sections} figures={figuresOf(result.figures)} sources={sources} onSource={openRef} webTargetId={labeled ? targetId : undefined} />
+            {result.state === 'correction' ? <CorrectionParts result={result} sources={sources} onSource={openRef} webTargetId={labeled ? targetId : undefined} /> : null}
             {/* 근거 일부만 확인(F6-12·F6-12m). 한계 문장에는 인용을 붙이지 않는다. */}
             {result.state === 'partial' && result.limitation
               ? <>
@@ -871,7 +970,7 @@ function TurnView(props: EntryProps & { turn: AgentTurn }) {
           {sources.length > 0
             ? <div className={styles.references}>
                 <div className={styles.caption}>{M.references}</div>
-                {sources.map((item) => <button key={item.ref} type="button" className={styles.reference}
+                {labeled ? <GroupedReferences docs={docs} webs={webs} found={agent.webFound[turn.turn_id] ?? null} targetId={targetId} onSource={openRef} /> : docs.map((item) => <button key={item.ref} type="button" className={styles.reference}
                   onClick={(event) => onSource(turn.turn_id, item.ref, event.currentTarget)}>{M.referenceLabel(item.ref, item.source_kind, item.title, item.section)}</button>)}
               </div>
             : null}
@@ -890,9 +989,18 @@ function TurnView(props: EntryProps & { turn: AgentTurn }) {
   </>
 }
 
+// 웹 검색 결과를 답 앞에서 알리는 상자(F6-24e)
+function WebNotice({ title, help }: { title: string; help: string }) {
+  return <div role="status" className={styles.statusBox}>
+    <p className={styles.noticeTitleSmall}>{title}</p>
+    <p className={styles.noticeText}>{help}</p>
+  </div>
+}
+
 // S6 확인된 교정(F6-13·F6-13m): 노트에서 확인할 부분(노트 문장 → 근거 문단 기준), 확인하지 못한 부분. 노트는 고치지 않는다.
-function CorrectionParts({ result, sources, onSource }: { result: CorrectionResult; sources: AgentSource[]; onSource: (ref: number, button: HTMLElement) => void }) {
-  const kindOf = (refs: number[]): SourceKind => sources.find((item) => refs.includes(item.ref))?.source_kind ?? 'note'
+// 교정의 근거는 우리 자료뿐이다. 웹 발췌를 쓴 턴에는 서버가 교정을 만들지 않는다(spec v0.3).
+function CorrectionParts({ result, sources, onSource, webTargetId }: { result: CorrectionResult; sources: AgentSource[]; onSource: (ref: number, button: HTMLElement) => void; webTargetId?: (ref: number) => string }) {
+  const kindOf = (refs: number[]): SourceKind => sources.filter(isDocSource).find((item) => refs.includes(item.ref))?.source_kind ?? 'note'
   const unresolved = result.unresolved ?? []
   return <>
     {result.corrections.length > 0
@@ -902,7 +1010,7 @@ function CorrectionParts({ result, sources, onSource }: { result: CorrectionResu
             <div className={styles.caption}>{M.correctionNote}</div>
             <p className={styles.partText}>{M.quoted(item.note_excerpt)}</p>
             <div className={styles.caption}>{M.correctionBasis(kindOf(item.source_refs))}</div>
-            <AiAnswer sections={[{ body: item.corrected }]} sources={sources} onSource={onSource} />
+            <AiAnswer sections={[{ body: item.corrected }]} sources={sources} onSource={onSource} webTargetId={webTargetId} />
           </div>)}
         </>
       : null}
@@ -941,12 +1049,13 @@ function ClarifyView({ turn, result, latest, locked, onAsk }: EntryProps & { tur
 }
 
 // S5 근거 없음·무관(F6-12b·F6-12bm). AI가 답변을 만들지 않은 서버 고정 안내라 AI 생성 표시와 인용이 없다(결정 4·16).
-function NoEvidenceView({ turn, latest, onClose }: EntryProps & { turn: AgentTurn }) {
+function NoEvidenceView({ turn, latest, webRemaining, onClose }: EntryProps & { turn: AgentTurn }) {
+  const web = M.webNoEvidence(turn.web, webRemaining)
   return <>
     <Question question={turn.question} />
     <div role="status" className={styles.statusBox}>
-      <p className={styles.noticeTitleSmall}>{M.noEvidenceTitle('note')}</p>
-      <p className={styles.noticeText}>{M.noEvidenceHelp}</p>
+      <p className={styles.noticeTitleSmall}>{web?.title ?? M.noEvidenceTitle('note')}</p>
+      <p className={styles.noticeText}>{web?.help ?? M.noEvidenceHelp}</p>
     </div>
     {latest ? <button type="button" className={styles.linkButton} onClick={onClose}>{M.backToNote}</button> : null}
   </>
@@ -1143,6 +1252,10 @@ export function SourceParagraph({ ref_, text, section }: { ref_: number; text: s
 
 function SendIcon() {
   return <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+}
+
+function PlusIcon() {
+  return <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
 }
 
 function StopIcon() {

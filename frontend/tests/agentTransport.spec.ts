@@ -91,6 +91,39 @@ test('E29 요청 헤더와 본문, CRLF로 끝나는 SSE 응답을 받아 답변
   expect(state.turns).toEqual([completedTurn])
 })
 
+test('MEG-390 web_search를 본문에 싣고, web 이벤트를 읽고, 끊긴 뒤 E30의 web으로 이어 본다', async ({ page }) => {
+  await setup(page)
+  const bodies: unknown[] = []
+  const found = [{ title: 'Synthetic page', url: 'https://docs.example.com/a', site: 'docs.example.com' }]
+  const web = { status: 'cited', reason: null }
+  await page.route(e29, (route) => {
+    bodies.push(route.request().postDataJSON())
+    const events: [string, unknown][] = [turnEvent, ...stepEvents, ['web', { status: 'searching' }]]
+    return fulfillSse(route, sseBody(bodies.length === 1 ? [...events, ['web', { status: 'done', results: found }], ['result', { ...completedTurn, web }]] : events))
+  })
+  let polls = 0
+  await page.route(e30, (route) => {
+    polls += 1
+    return route.fulfill({ json: polls === 1 ? { ...runningTurn, step: 'compose', web: { status: 'searching', reason: null } } : { ...completedTurn, web } })
+  })
+  const run = () => page.evaluate(async (context) => {
+    const w = window as any
+    const controller = new w.agent.AgentConversationController()
+    const seen: unknown[] = []
+    controller.subscribe(() => {
+      const web = controller.getSnapshot().pending?.web ?? null
+      if (JSON.stringify(seen.at(-1)) !== JSON.stringify(web)) seen.push(web)
+    })
+    await controller.ask({ kind: 'free', text: '합성 질문' }, { context, web_search: true })
+    const { turns, webFound } = controller.getSnapshot()
+    return { seen, web: turns[0].web, webFound }
+  }, NOTE_CONTEXT)
+  expect(await run()).toEqual({ seen: [null, { status: 'searching' }, { status: 'done', found }, null], web, webFound: { [TURN_ID]: 1 } })
+  expect(bodies).toEqual([{ question: { kind: 'free', text: '합성 질문' }, web_search: true }])
+  // 끊기면 목록과 개수를 모른다
+  expect(await run()).toEqual({ seen: [null, { status: 'searching' }, { status: 'done', found: null }, null], web, webFound: {} })
+})
+
 test('AC-2 마지막 이벤트 없이 끝난 응답 뒤 E30을 retry_after_seconds 간격으로 불러 결과를 받는다', async ({ page }) => {
   await setup(page)
   await page.route(e29, (route) => fulfillSse(route, sseBody([turnEvent, ...stepEvents])))
