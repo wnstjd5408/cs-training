@@ -449,6 +449,10 @@ def test_favorites_list(stack, client):
     assert ids(user) == [new, tie, old]
     assert client.unfavorite_term(user, new) is True
     assert ids(user) == [tie, old]
+    # 다시 추가하면 그때 시각이 새로 남아 맨 위로 온다.
+    assert client.unfavorite_term(user, old) is True
+    assert client.favorite_term(user, old, "2026-12-03") is True
+    assert ids(user) == [old, tie]
 
 
 def store_explanation(client, note, key="arp"):
