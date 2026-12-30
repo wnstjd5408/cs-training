@@ -5,6 +5,7 @@ import { useLocation } from 'react-router'
 import { Button, LinkButton, StateMessage } from '../../components/index.ts'
 import { Badge } from '../../components/Badge.tsx'
 import { reportCorrectPath } from '../../routes/paths.ts'
+import { useMaintenance } from '../../maintenance/useMaintenance.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
 import { ResolveDialog } from './ResolveDialog.tsx'
 import { listReports, resolveReport } from './reportsApi.ts'
@@ -28,6 +29,7 @@ function readNotice(state: unknown): string {
 export default function ReportsPage() {
   const location = useLocation()
   const operatorFetch = useOperatorApi()
+  const { handleMaintenance } = useMaintenance()
   const [status, setStatus] = useState<ReportStatus>('open')
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
@@ -45,12 +47,12 @@ export default function ReportsPage() {
     // 권한 상실(401·403)이면 operatorFetch가 이미 로그인 상태를 다시 읽는다. 여기서는 일반 실패와 같이 다룬다.
     listReports(operatorFetch, status).then(
       (reports) => live && setResult({ query: `${status}:${attempt}`, reports }),
-      () => live && setResult({ query: `${status}:${attempt}`, failed: true }),
+      (failure) => live && !handleMaintenance(failure) && setResult({ query: `${status}:${attempt}`, failed: true }),
     )
     return () => {
       live = false
     }
-  }, [status, attempt, operatorFetch])
+  }, [status, attempt, operatorFetch, handleMaintenance])
 
   function closeDialog() {
     setTarget(null)

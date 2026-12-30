@@ -441,7 +441,12 @@ def explain(
         return _one_off_response(explanation_text)
     if row.get("glossary_entries") is not None:
         # 호출하는 사이 같은 용어가 사전에 등록됐다. 사전이 AI보다 우선한다(D-020).
-        response = _glossary_response(row, supabase)
+        try:
+            response = _glossary_response(row, supabase)
+        except (SupabaseUnavailable, SupabaseConfigError) as error:
+            # 이미지 주소를 만들지 못했다(S3 자격증명 실패 등). 이미 AI를 불렀으므로 503이 아니라 500이다(1.4.4).
+            logger.error("stage=storage glossary response after ai call failed: %s", type(error).__name__)
+            raise ApiError("internal_error", stage="storage") from None
     elif not row["ai_explanations"]:
         # 다시 읽었더니 유효한 설명이 없다. 저장한 설명이 읽기 전에 무효화됐다(노트 변경·비공개 전환·신고 처리).
         # 저장 함수가 준 id를 쓰면 무효화된 설명을 유효한 공유 설명처럼 내보내므로 결과만 1회용으로 준다.

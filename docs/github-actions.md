@@ -13,6 +13,9 @@ Staging 보호의 설정안·MEG-168 제품 CI 의존성·관리자 적용 및 �
 | GitHub Actions: Release tree check | main 대상 PR(`pull_request_target`)과 main push | 후보 브랜치·STG 수락 태그·전체 트리 일치 | STG E2E의 실제 내용, 필수 검사·Deployment Checks 연결(사람 설정) |
 | GitHub Actions: Infra CD | `main`의 지정된 Terraform 파일 변경 push 또는 수동 실행 | Terraform plan, 변경이 있으면 승인 절차 후 저장된 plan 적용 | 프론트·백엔드 배포 및 API 정상 동작 |
 | GitHub Actions: DB Backup | 매주 월요일 03:00 KST 예약 실행 또는 수동 실행 | 운영 DB 덤프와 이미지 파일을 비공개 S3 버킷에 업로드, 이미지 파일·표 행 대조 | 백업 내용의 복원 가능성(복원 시험은 사람이 따로 한다) |
+| GitHub Actions: App deploy (stg) | `staging` push 뒤 같은 실행의 `Product CI` 성공, 저장소 변수 `APP_DEPLOY_STG_ENABLED`가 `true` | 운영 이미지 빌드·ECR push, ECS 새 버전 등록과 안정 대기, `/health`·`/api/health` smoke ([AWS 앱 배포](app-deploy.md)) | DB 마이그레이션, 화면·로그인·AI 동작(E2E는 따로 한다) |
+| GitHub Actions: App deploy (prd) | `main` push 뒤 같은 워크플로의 Release tree check 통과, 저장소 변수 `APP_DEPLOY_PRD_ENABLED`가 `true` | stg와 같은 배포 단계를 운영에. 승인 단계 없음(D-084) | 위와 같다 |
+| GitHub Actions: App ops | 수동 실행 | ECS 이전 버전으로 되돌리기, stg 태스크 수 0·1 | DB 되돌리기 |
 | Vercel Git integration | 연결된 브랜치의 배포 이벤트와 프로젝트 설정 | Vercel 빌드·배포 | GitHub Actions 제품 테스트 실행, 런타임 헬스체크 성공 |
 
 Vercel의 PR 배포 상태나 봇 댓글은 Vercel 연동에서 제공한다. 이 저장소에는 Vercel CLI로 앱을 배포하는 GitHub Actions 워크플로가 없다. Production·Staging 구성과 헬스체크 절차는 [배포 가이드](deployment-guide.md)를 따른다.
@@ -75,6 +78,10 @@ PR 검사는 `pull_request_target`이라 PR의 기준(base) 커밋에 있는 wor
 
 Environment에서 사용하는 비밀값 이름은 `AWS_ROLE_ARN`, `TF_STATE_BUCKET`, `TF_VARS_JSON`이다. 값·계정 식별자·전체 Terraform 출력·plan 파일을 공개 로그나 PR에 붙이지 않는다. 워크플로는 요약과 리소스 주소를 출력하고 plan을 공개 아티팩트 대신 비공개 버킷에 보관한다. 설정·운영 상세는 [인프라 가이드](../infra/README.md)의 “CD로 적용” 절을 따른다.
 
+## AWS 앱 배포 (MEG-347)
+
+`App deploy (stg)`·`App deploy (prd)`·`App ops`는 [AWS 앱 배포](app-deploy.md)에 설정·켜는 순서·되돌리기를 적었다. 배포 역할은 GitHub Environment `app-deploy-<env>`에서 온 토큰만 믿으므로, 각 Environment의 배포 브랜치 규칙(stg는 `staging`, prd는 `main`)이 필수다. 두 배포 모두 저장소 변수로 꺼 둔 채 병합했다. stg 배포는 `needs: product-ci`로, prd 배포는 같은 워크플로의 `tree` 작업으로 막는다. 다른 워크플로의 검사 이름에 기대지 않는다.
+
 ## DB Backup
 
 [DB Backup](../.github/workflows/db-backup.yml)은 `schedule`(매주 일요일 18:00 UTC)과 `workflow_dispatch`로만 실행한다. PR·push 트리거는 없다. `db-backup` Environment(배포 브랜치 `main`만)에서 OIDC로 백업 전용 역할을 받아 S3에 올린다. 이 역할은 업로드만 할 수 있고 백업을 읽거나 지울 수 없다.
@@ -89,7 +96,8 @@ Environment 비밀값 이름은 `AWS_ROLE_ARN`, `BACKUP_BUCKET`, `SUPABASE_DB_UR
 |---|---|
 | Product changed files | PR이면 바뀐 파일 목록으로 문서만 바뀐 PR인지 판정한다. push는 항상 "문서만 바뀐 PR 아님" |
 | Product backend unit | `tests/`에서 `integration/`과 `test_account_issuance_local.py`를 제외한 pytest 전체 |
-| Product backend SQL | `tests/integration/` 전체. 격리된 PostgreSQL에서 실제 SQL 함수 검사 |
+| Product backend SQL | `tests/integration/`에서 PostgREST 시험을 뺀 전체. 격리된 PostgreSQL에서 실제 SQL 함수 검사. `supabase/migrations/`와 `db/migrations/`의 구조도 비교([db/README.md](../db/README.md)) |
+| Product backend SQL (Aurora) | 기존 SQL 시험을 Aurora 스키마(`db/migrations/`)에서 한 번 더 실행. 앱의 DB 메서드 전부를 실제 PostgREST에 붙이는 시험(MEG-364)도 여기서만 실행. 구조 비교와 역할 시험은 제외. Product backend SQL과 동시에 실행 |
 | Product frontend build | lint와 TypeScript·Vite build |
 | Product frontend E2E | 기본 Playwright + notes 전용 설정. 로컬 서버와 합성 데이터만 사용. 문서만 바뀐 PR에서는 skip |
 | Product CI | 위 결과가 모두 success인지 확인하는 최종 필수 검사 후보 |
@@ -101,7 +109,7 @@ Environment 비밀값 이름은 `AWS_ROLE_ARN`, `BACKUP_BUCKET`, `SUPABASE_DB_UR
 - 하위 폴더의 `.md`(예: 테스트 fixture)와 `.github/` 변경은 문서로 보지 않는다.
 - 이름이 바뀐 파일은 이전 경로도 같은 기준으로 본다. 코드를 `docs/`로 옮긴 PR은 문서만 바뀐 PR이 아니다.
 - GitHub API가 돌려준 파일 수가 PR의 `changed_files`와 다르면(3,000개 초과 등) 문서만 바뀐 PR로 보지 않는다.
-- main·staging push는 판정하지 않고 항상 모든 job을 실행한다. Staging CD 조건도 그대로다.
+- main·staging push는 판정하지 않고 항상 모든 job을 실행한다.
 
 **Product CI**는 판정 job이 성공했고 결과가 "문서만 바뀐 PR"일 때에만 E2E의 skip을 성공으로 받는다. 그 밖의 skip·실패·취소는 지금처럼 실패다. 판정 job은 바뀐 파일 목록을 읽으려고 `pull-requests: read` 권한만 추가로 쓰고 PR 코드를 checkout하지 않는다.
 
@@ -117,11 +125,13 @@ uv run --no-sync pytest tests --ignore=tests/integration --ignore=tests/test_acc
 uv run --no-sync python scripts/check_test_report.py unit-results.xml
 ```
 
-SQL은 workflow에 고정된 PostgreSQL 이미지로 `--network none` 컨테이너를 만들고 `pg_isready`로 준비 완료를 기다린다. 공개 포트를 열지 않으며 컨테이너 내부 연결만 허용한다. `AI_LEDGER_TEST_CONTAINER`, `GLOSSARY_SQL_TEST_CONTAINER`, `NOTION_IMPORT_TEST_CONTAINER`를 그 컨테이너 이름으로 설정한 뒤 아래 명령을 실행한다. 실행 종료 시 성공·실패와 관계없이 **직접 만든 해당 컨테이너만** 제거한다. 로컬의 기존 DB나 원격 Supabase를 사용하지 않는다.
+SQL은 workflow에 고정된 PostgreSQL 이미지로 `--network none` 컨테이너를 만들고 `pg_isready`로 준비 완료를 기다린다. 공개 포트를 열지 않으며 컨테이너 내부 연결만 허용한다. `AI_LEDGER_TEST_CONTAINER`, `GLOSSARY_SQL_TEST_CONTAINER`, `NOTION_IMPORT_TEST_CONTAINER`를 그 컨테이너 이름으로 설정한 뒤 아래 명령을 실행한다. 실행 종료 시 성공·실패와 관계없이 **직접 만든 해당 컨테이너만** 제거한다. 로컬의 기존 DB나 원격 Supabase를 사용하지 않는다. PostgREST 시험만 예외로, `POSTGREST_CLIENT_TEST=1`이면 컨테이너 두 개를 스스로 만들고 지우며 호스트의 `127.0.0.1`에 빈 포트 하나를 연다.
 
 ```bash
-uv run --no-sync pytest tests/integration --junitxml=sql-results.xml -q
+uv run --no-sync pytest tests/integration --ignore=tests/integration/test_postgrest_client.py --junitxml=sql-results.xml -q
 uv run --no-sync python scripts/check_test_report.py sql-results.xml
+SQL_TEST_SCHEMA=aurora POSTGREST_CLIENT_TEST=1 uv run --no-sync pytest tests/integration --ignore=tests/integration/test_aurora_schema_sql.py --ignore=tests/integration/test_aurora_roles_sql.py --junitxml=sql-aurora-results.xml -q
+uv run --no-sync python scripts/check_test_report.py sql-aurora-results.xml
 ```
 
 프론트 (`frontend/`, Bash 예시):

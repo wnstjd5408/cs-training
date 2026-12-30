@@ -3,6 +3,7 @@
 
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { Nodes } from 'mdast'
+import { indentMoves, markerWidth, moveLines, renumber, scanLists, tightMarker } from './listStructure.ts'
 
 export type TextState = { value: string; start: number; end: number }
 // 원문의 [from, to)를 insert로 바꾸고, 바꾼 뒤 선택을 [selectStart, selectEnd)로 둔다(바꾼 뒤 원문 기준).
@@ -12,10 +13,8 @@ export type CommandId =
   | 'h1' | 'h2' | 'h3' | 'bold' | 'italic' | 'code' | 'strike' | 'codeBlock' | 'bullet' | 'ordered' | 'todo' | 'quote' | 'link' | 'table' | 'hr'
 
 // 서식 버튼 줄의 순서와 이름. MEG-316 캔버스 Version 148 승인본(2026-12-01): v0.1의 12개에 「할 일」을 번호 목록 뒤에 더한다.
+// 제목 1·2·3은 버튼에서 뺐다(MEG-322, 2026-12-02 승인). 제목은 줄 처음 # · ## · ###과 / 메뉴로 넣는다.
 export const COMMANDS: ReadonlyArray<{ id: CommandId; label: string }> = [
-  { id: 'h1', label: '제목 1' },
-  { id: 'h2', label: '제목 2' },
-  { id: 'h3', label: '제목 3' },
   { id: 'bold', label: '굵게' },
   { id: 'italic', label: '기울임' },
   { id: 'code', label: '인라인 코드' },
@@ -53,7 +52,7 @@ const WRAP_MARK: Partial<Record<CommandId, string>> = { bold: '**', italic: '*',
 const HEADING_LEVEL: Partial<Record<CommandId, number>> = { h1: 1, h2: 2, h3: 3 }
 const HEADING = /^#{1,6} /
 // 줄 앞 기호. 첫 묶음은 들여쓰기다(인용은 빈 묶음). 할 일은 글머리 목록보다 먼저 지운다(`- [ ] `가 `- `로도 맞기 때문).
-const LINE_PATTERN = { todo: /^(\s*)[-*+] \[[ xX]\] /, bullet: /^(\s*)[-*+] /, ordered: /^(\s*)\d+\. /, quote: /^()> ?/ } as const
+const LINE_PATTERN = { todo: /^(\s*)[-*+] \[[ xX]\] /, bullet: /^(\s*)[-*+] /, ordered: /^(\s*)\d+[.)] /, quote: /^()> ?/ } as const
 const LIST_ITEM = /^(\s*)([-*+]|(\d+)\.) (.*)$/
 const TASK = /^\[[ xX]\](?: (.*))?$/
 const FENCE = /^\s*(`{3,}|~{3,})/
@@ -65,7 +64,8 @@ const LINK_URL = '주소'
 const SLASH = /^(\s*)\/([^\n]{0,20})$/
 
 function lineStartOf(value: string, index: number): number {
-  return value.lastIndexOf('\n', index - 1) + 1
+  // lastIndexOf는 음수 위치를 0으로 본다. 문서 맨 앞에서 첫 글자가 줄바꿈이면 그 줄바꿈을 앞줄의 끝으로 잘못 센다.
+  return index === 0 ? 0 : value.lastIndexOf('\n', index - 1) + 1
 }
 
 function lineEndOf(value: string, index: number): number {
@@ -91,6 +91,54 @@ function insideFence(value: string, lineStart: number): boolean {
     else if (run[0] === open.char && run.length >= open.size && line.trim() === run) open = null
   }
   return open !== null
+}
+
+// 줄 번호(0부터)
+function lineIndexOf(value: string, index: number): number {
+  let count = 0
+  for (let at = value.indexOf('\n'); at !== -1 && at < index; at = value.indexOf('\n', at + 1)) count += 1
+  return count
+}
+
+function offsetOfLine(lines: readonly string[], index: number): number {
+  let offset = 0
+  for (let i = 0; i < index; i += 1) offset += lines[i].length + 1
+  return offset
+}
+
+// 줄 앞 기호나 들여쓰기만 바뀐 편집에서 같은 글자 앞에 커서를 둔다. 줄 끝에서 센 거리는 바뀌지 않는다.
+function keepOffset(before: string, after: readonly string[], index: number, isEnd = false): number {
+  const line = lineIndexOf(before, index)
+  // 줄바꿈까지 고른 선택의 끝(다음 줄 맨 앞)은 그 줄의 들여쓰기가 바뀌어도 맨 앞에 둔다.
+  if (isEnd && index === lineStartOf(before, index)) return offsetOfLine(after, line)
+  const fromEnd = lineEndOf(before, index) - index
+  return offsetOfLine(after, line) + Math.max(0, after[line].length - fromEnd)
+}
+
+// 고른 줄마다 mark로 기호를 바꾸고, 바뀐 기호 폭만큼 하위 줄을 옮긴 뒤 번호를 다시 센다(MEG-335). 줄 수는 그대로다.
+// mark의 number는 그 줄이 이미 번호 항목일 때의 번호다. 새 번호는 1로 넣고 renumber가 단계별로 정한다.
+function markLines(state: TextState, from: number, to: number, mark: (line: string, number: number) => string): TextState {
+  const before = state.value.split('\n')
+  const scan = scanLists(before)
+  const firstLine = lineIndexOf(state.value, from)
+  const marked = before.slice(firstLine, lineIndexOf(state.value, to) + 1).map((line, index) => {
+    const item = scan.items[firstLine + index]
+    return mark(item ? tightMarker(line) : line, item?.number ?? 1)
+  })
+  const lines = [...before]
+  const widths = new Map<number, number>()
+  marked.forEach((line, index) => {
+    const at = firstLine + index
+    lines[at] = line
+    const oldWidth = scan.items[at] && markerWidth(before[at])
+    const newWidth = markerWidth(line)
+    if (oldWidth && newWidth && oldWidth !== newWidth) widths.set(at, newWidth - oldWidth)
+  })
+  const next = renumber(moveLines(lines, scan, new Map(), widths), scan, (line) => line)
+  const lastLine = firstLine + marked.length - 1
+  const start = offsetOfLine(next, firstLine)
+  const end = offsetOfLine(next, lastLine) + next[lastLine].length
+  return { value: next.join('\n'), start: marked.length === 1 ? end : start, end }
 }
 
 function replace(state: TextState, from: number, to: number, insert: string, selectStart: number, selectEnd: number): TextState {
@@ -168,24 +216,18 @@ function prefixLines(state: TextState, kind: keyof typeof LINE_PATTERN): TextSta
   // 여러 줄 중 빈 줄은 건드리지 않는다. 빈 줄 하나뿐이면(`/` 메뉴로 새 줄에 넣을 때) 그 줄에 기호를 넣는다.
   const filled = lines.filter((line) => line.trim() !== '')
   const skipBlank = filled.length > 0
-  let count = 0
   // 할 일 줄은 글머리 목록 기호(`- `)로도 맞지만 글머리 목록이 걸린 것으로 보지 않는다.
   const has = (line: string) => pattern.test(line) && (kind !== 'bullet' || !LINE_PATTERN.todo.test(line))
   const all = skipBlank && filled.every(has)
-  const next = all
-    ? lines.map((line) => strip(line, pattern))
-    : lines.map((line) => {
-      if (skipBlank && line.trim() === '') return line
-      // 목록·번호 목록·할 일 사이는 기호를 바꾼다(`- 1. a`가 되지 않게). 인용은 목록 위에 겹친다.
-      const bare = kind === 'quote' ? strip(line, pattern) : strip(strip(strip(line, LINE_PATTERN.todo), LINE_PATTERN.bullet), LINE_PATTERN.ordered)
-      const indent = /^\s*/.exec(bare)![0]
-      count += 1
-      const mark = kind === 'bullet' ? '- ' : kind === 'ordered' ? `${count}. ` : kind === 'todo' ? '- [ ] ' : '> '
-      return indent + mark + bare.slice(indent.length)
-    })
-  const insert = next.join('\n')
-  const single = lines.length === 1
-  return replace(state, from, to, insert, single ? from + insert.length : from, from + insert.length)
+  if (all) return markLines(state, from, to, (line) => strip(line, pattern))
+  return markLines(state, from, to, (line, number) => {
+    if (skipBlank && line.trim() === '') return line
+    // 목록·번호 목록·할 일 사이는 기호를 바꾼다(`- 1. a`가 되지 않게). 인용은 목록 위에 겹친다.
+    const bare = kind === 'quote' ? strip(line, pattern) : strip(strip(strip(line, LINE_PATTERN.todo), LINE_PATTERN.bullet), LINE_PATTERN.ordered)
+    const indent = /^\s*/.exec(bare)![0]
+    const mark = kind === 'bullet' ? '- ' : kind === 'ordered' ? `${number}. ` : kind === 'todo' ? '- [ ] ' : '> '
+    return indent + mark + bare.slice(indent.length)
+  })
 }
 
 // 블록(코드 블록·표)을 앞뒤 문단과 빈 줄 하나로 떨어지게 넣는다. caret은 block 안에서 둘 커서 위치다.
@@ -273,9 +315,25 @@ export function continueList(state: TextState): TextState | null {
   const task = number === undefined ? TASK.exec(content) : null
   const itemText = task ? task[1] ?? '' : content
   // 빈 항목: 기호를 지우고 목록을 끝낸다(새 줄을 더하지 않는다).
-  if (itemText.trim() === '') return replace(state, lineStart, lineEnd, '', lineStart, lineStart)
-  const next = `\n${indent}${number === undefined ? marker : `${Number(number) + 1}.`} ${task ? '[ ] ' : ''}`
-  return replace(state, start, end, next, start + next.length, start + next.length)
+  const before = value.split('\n')
+  const scan = scanLists(before)
+  const at = lineIndexOf(value, start)
+  if (itemText.trim() === '') {
+    const ended = renumber(before.with(at, ''), scan, (line) => line)
+    const caret = offsetOfLine(ended, at)
+    return { value: ended.join('\n'), start: caret, end: caret }
+  }
+  // 새 항목은 지금 항목과 같은 번호로 넣고, 뒤 항목까지 renumber가 이어서 센다(9 → 10처럼 폭이 바뀌면 하위 줄도 옮긴다).
+  const rest = task ? ' [ ] ' : ' '
+  if (!scan.items[at]) {
+    // 목록으로 읽히지 않는 줄(문단에 이어진 `2. `, 깊게 들여 쓴 줄 등)이면 전처럼 다음 번호만 넣는다.
+    const next = `\n${indent}${number === undefined ? marker : `${Number(number) + 1}.`}${rest}`
+    return replace(state, start, end, next, start + next.length, start + next.length)
+  }
+  const added = before.toSpliced(at + 1, 0, `${indent}${marker}${rest}`)
+  const lines = renumber(added, scan, (line) => (line <= at ? line : line === at + 1 ? null : line - 1))
+  const caret = offsetOfLine(lines, at + 1) + lines[at + 1].length
+  return { value: lines.join('\n'), start: caret, end: caret }
 }
 
 // 줄 처음 기호 바로 뒤에서 Backspace를 누르면 그 기호를 지워 본문으로 되돌린다(MEG-316, Notion 방식).
@@ -288,8 +346,12 @@ export function unformatLine(state: TextState): TextState | null {
   const match = ANY_PREFIX.exec(value.slice(lineStart, lineEndOf(value, lineStart)))
   if (!match || start !== lineStart + match[0].length || insideFence(value, lineStart)) return null
   if (match[1].length > 0 && /^[-*+\d]/.test(match[2])) return indentLines(state, -1)
-  const from = lineStart + match[1].length
-  return replace(state, from, start, '', from, from)
+  const before = value.split('\n')
+  const at = lineIndexOf(value, start)
+  const bare = before.with(at, match[1] + before[at].slice(match[0].length))
+  const lines = renumber(bare, scanLists(before), (line) => line)
+  const from = offsetOfLine(lines, at) + match[1].length
+  return { value: lines.join('\n'), start: from, end: from }
 }
 
 // 할 일 체크와 해제(Ctrl/Cmd+Enter). 할 일 줄이 아니면 null이다.
@@ -312,22 +374,39 @@ export function taskShortcut(state: TextState): TextState | null {
   return replace(state, from, start, '- [ ] ', from + 6, from + 6)
 }
 
-// 들여쓰기(Tab)·내어쓰기(Shift+Tab). 선택이 걸친 줄마다 앞 공백 2칸을 넣거나 뺀다(MEG-316).
+// 줄 처음에 점 없이 `1`을 치고 띄어쓰기를 누르면 번호 목록으로 바꾼다(MEG-341). 띄어쓰기까지 들어간 원문을 받는다.
+// 다른 숫자나 뒤에 글자가 있는 줄이면 null이다.
+export function numberShortcut(state: TextState): TextState | null {
+  const { value, start, end } = state
+  if (start !== end || lineEndOf(value, start) !== start) return null
+  const lineStart = lineStartOf(value, start)
+  const match = /^([ \t]*)1 $/.exec(value.slice(lineStart, start))
+  if (!match) return null
+  const from = lineStart + match[1].length
+  const next = replace(state, from, start, '1. ', from + 3, from + 3)
+  // 코드 블록이나 HTML 주석 안이면 `1. `을 넣어도 목록이 아니므로 그대로 둔다.
+  const item = scanLists(next.value.split('\n')).items[lineIndexOf(next.value, next.start)]
+  if (!item) return null
+  // 아래 줄이 1이 아닌 번호(`2026. 12. 17`, `5. `)로 시작하면 손대지 않은 글이므로 번호를 다시 세지 않는다.
+  if (item.run[0] === item && item.run.length > 1 && item.run[1].number !== 1) return next
+  // 그 밖에는 `/` 메뉴의 번호 목록처럼 앞뒤 목록과 번호를 잇는다.
+  return applySlash('ordered', state, from)
+}
+
+// 들여쓰기(Tab)·내어쓰기(Shift+Tab). 목록 항목은 한 단계씩, 하위 줄과 함께 옮기고 번호를 다시 센다(MEG-335).
+// 하위 항목이 되려면 앞 항목의 기호 폭만큼(`- ` 2칸, `1. ` 3칸) 들여 써야 한다. 목록이 아닌 줄은 2칸씩 옮긴다.
 export function indentLines(state: TextState, direction: 1 | -1): TextState {
   const { from, to } = lineRange(state)
-  const lines = state.value.slice(from, to).split('\n')
-  let shiftStart = 0
-  let shiftTotal = 0
-  const next = lines.map((line, index) => {
-    const delta = direction > 0 ? 2 : -/^ {0,2}/.exec(line)![0].length
-    if (index === 0) shiftStart = delta
-    shiftTotal += delta
-    return direction > 0 ? `  ${line}` : line.slice(-delta)
-  })
-  const insert = next.join('\n')
-  const start = Math.max(from, state.start + shiftStart)
-  const end = Math.max(start, state.end + shiftTotal)
-  return replace(state, from, to, insert, start, end)
+  const before = state.value.split('\n')
+  const scan = scanLists(before)
+  const first = lineIndexOf(state.value, from)
+  const last = lineIndexOf(state.value, to)
+  const { moves, plain } = indentMoves(before, scan, first, last, direction)
+  const moved = moveLines(before, scan, moves, new Map()).map((line, index) =>
+    !plain.has(index) ? line : direction > 0 ? `  ${line}` : line.replace(/^ {1,2}/, ''))
+  const lines = renumber(moved, scan, (line) => line)
+  const start = keepOffset(state.value, lines, state.start)
+  return { value: lines.join('\n'), start, end: Math.max(start, keepOffset(state.value, lines, state.end, state.end > state.start)) }
 }
 
 // 줄 처음(앞 공백 허용)의 `/`부터 커서까지. 메뉴 대상이 아니면 null이다.
@@ -454,4 +533,73 @@ export function codeBlockCommand(state: TextState, language: string): TextState 
     }
   }
   return blockCommand(state, 'codeBlock', language)
+}
+
+// ---- 글자를 고르면 뜨는 서식 메뉴(MEG-322, 2026-12-02 캔버스 Version 174 승인) ----
+
+export type LineType = 'text' | 'h1' | 'h2' | 'h3' | 'bullet' | 'ordered' | 'todo' | 'quote'
+
+// 메뉴의 줄 종류. 순서와 이름은 캔버스 F5-1b-v3-select-block-pc와 같다. key는 바로 치는 기호다.
+export const LINE_TYPES: ReadonlyArray<{ id: LineType; label: string; key: string }> = [
+  { id: 'text', label: '텍스트', key: '' },
+  { id: 'h1', label: '제목 1', key: '#' },
+  { id: 'h2', label: '제목 2', key: '##' },
+  { id: 'h3', label: '제목 3', key: '###' },
+  { id: 'bullet', label: '글머리 목록', key: '-' },
+  { id: 'ordered', label: '번호 목록', key: '1.' },
+  { id: 'todo', label: '할 일', key: '[]' },
+  { id: 'quote', label: '인용', key: '>' },
+]
+
+const HEADING_PREFIX = /^(#{1,6}) /
+
+function typeOfLine(line: string): LineType {
+  const heading = HEADING_PREFIX.exec(line)
+  if (heading) return heading[1].length === 1 ? 'h1' : heading[1].length === 2 ? 'h2' : 'h3'
+  if (LINE_PATTERN.quote.test(line)) return 'quote'
+  if (LINE_PATTERN.todo.test(line)) return 'todo'
+  if (LINE_PATTERN.bullet.test(line)) return 'bullet'
+  if (LINE_PATTERN.ordered.test(line)) return 'ordered'
+  return 'text'
+}
+
+// 선택이 시작하는 줄의 종류(메뉴에 「지금」으로 보인다)
+export function currentLineType(state: TextState): LineType {
+  const { from } = lineRange(state)
+  const lineEnd = state.value.indexOf('\n', from)
+  return typeOfLine(state.value.slice(from, lineEnd === -1 ? state.value.length : lineEnd))
+}
+
+// 고른 줄들의 종류를 정한다(켜고 끄기가 아니라 그 종류로 바꾼다). 「텍스트」는 줄 기호를 모두 뺀다.
+// 들여쓰기는 남기고, 번호는 단계마다 센다(하위 줄은 바뀐 기호 폭만큼 옮긴다). 빈 줄은 건드리지 않는다(빈 줄 하나뿐이면 그 줄에 넣는다).
+export function setLineType(state: TextState, type: LineType): TextState {
+  const { from, to } = lineRange(state)
+  const lines = state.value.slice(from, to).split('\n')
+  const skipBlank = lines.some((line) => line.trim() !== '')
+  return markLines(state, from, to, (line, number) => {
+    if (skipBlank && line.trim() === '') return line
+    let bare = line.replace(HEADING_PREFIX, '')
+    bare = strip(bare, LINE_PATTERN.quote)
+    bare = strip(strip(strip(bare, LINE_PATTERN.todo), LINE_PATTERN.bullet), LINE_PATTERN.ordered)
+    const indent = /^\s*/.exec(bare)![0]
+    const text = bare.slice(indent.length)
+    if (type === 'text') return indent + text
+    if (type === 'h1' || type === 'h2' || type === 'h3') return '#'.repeat(Number(type[1])) + ' ' + text
+    const mark = type === 'bullet' ? '- ' : type === 'ordered' ? `${number}. ` : type === 'todo' ? '- [ ] ' : '> '
+    return indent + mark + text
+  })
+}
+
+// 고른 글자가 이미 그 서식 기호로 감싸여 있는지(메뉴 버튼의 눌린 모양). 기울임(*)은 굵게(**)와 헷갈리지 않게 본다.
+export function isWrapped(state: TextState, id: 'bold' | 'italic' | 'code' | 'strike'): boolean {
+  const mark = WRAP_MARK[id]!
+  const { value, start, end } = state
+  if (start === end) return false
+  const outside = value.slice(start - mark.length, start) === mark && value.slice(end, end + mark.length) === mark
+  const inside = end - start > mark.length * 2 && value.slice(start, start + mark.length) === mark && value.slice(end - mark.length, end) === mark
+  if (!outside && !inside) return false
+  if (id !== 'italic') return true
+  // `**굵게**`를 기울임으로 보지 않는다(별 세 개면 둘 다)
+  const before = outside ? value.slice(Math.max(0, start - 3), start) : value.slice(start, start + 3)
+  return !before.includes('**') || before === '***'
 }

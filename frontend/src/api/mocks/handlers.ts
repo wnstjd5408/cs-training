@@ -119,6 +119,9 @@ const FIELD_MESSAGES: Record<string, string> = {
   invalid_value: 'Value is not allowed or refers to a missing item',
 }
 
+// 이 합성 이메일로 로그인하면 403 origin_not_allowed를 받는다. 화면 시험용이며 실제 계정이 아니다.
+const BLOCKED_ORIGIN_EMAIL = 'blocked-origin@example.test'
+
 const routes: Route[] = [
   ...adminReportRoutes,
   // CS Agent E27·E28·E30·E31·E32(MEG-255). E29의 가짜 SSE는 agent.ts의 openMockTurnStream이 따로 준다.
@@ -132,6 +135,8 @@ const routes: Route[] = [
     pattern: /^\/api\/auth\/login$/,
     handle: ({ body }) => {
       const { email, password } = (body ?? {}) as { email?: string; password?: string }
+      // 허용되지 않은 주소에서 보낸 요청을 흉내 낸다(MEG-330). 실제 서버는 계정과 상관없이 Origin만 보고 403을 준다.
+      if (email === BLOCKED_ORIGIN_EMAIL) return mockError(403, 'origin_not_allowed', 'Request origin is not allowed')
       const account = typeof email === 'string' && email in ACCOUNTS ? ACCOUNTS[email as keyof typeof ACCOUNTS] : null
       if (!account || account.password !== password) {
         return mockError(401, 'invalid_credentials', 'Invalid email or password')
@@ -295,6 +300,13 @@ const routes: Route[] = [
       return { status: again ? 200 : 201, body: { id: 5, status: 'open' } }
     },
   },
+  // E33 즐겨찾기 목록. 용어 7 하나만 켜고 끌 수 있다.
+  {
+    method: 'GET',
+    pattern: /^\/api\/favorites$/,
+    handle: () => getMockSession() === 'visitor' ? loginRequired()
+      : { status: 200, body: { favorites: favoriteTerm7 ? [{ term: { id: 7, label: 'ExampleTerm' }, favorited_at: '2026-12-29T03:00:00Z' }] : [] } },
+  },
   // E08 즐겨찾기. 방문자는 항상 401 login_required다.
   {
     method: 'PUT',
@@ -326,6 +338,7 @@ const routes: Route[] = [
       if (typeof displayName !== 'string' || displayName.trim() === '') bad('display_name', 'required')
       else if (displayName.trim().length > 100) bad('display_name', 'too_long')
       if (typeof password !== 'string' || password === '') bad('initial_password', 'required')
+      else if ([...password].length < 8) bad('initial_password', 'out_of_range')
       else if (new TextEncoder().encode(password).length > 72) bad('initial_password', 'too_long')
       if (fields.length > 0) {
         const error: ApiErrorBody = { error: { code: 'validation_failed', message: 'One or more fields are invalid', request_id: 'r-mock-0001', fields } }

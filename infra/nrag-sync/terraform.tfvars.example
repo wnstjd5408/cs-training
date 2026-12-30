@@ -1,0 +1,2 @@
+# terraform.tfvars로 복사해 값을 채운다. terraform.tfvars는 커밋하지 않는다.
+owner = "<infra/nrag-aurora와 같은 owner>"

@@ -4,6 +4,7 @@ SQL 함수 자체(트랜잭션, 무효화, 남는 데이터)는 tests/integratio
 여기서는 권한·검사 순서·오류 응답·Storage 순서를 본다. 가짜는 SQL 함수와 같은 결과 모양을 낸다.
 """
 
+import random
 import zlib
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -359,6 +360,25 @@ def test_upload_stores_a_reencoded_image_and_returns_its_id(client, fake):
     # 성공하면 1단계 삭제 작업은 지워진다.
     assert fake.jobs == {}
     assert fake.writes == ["job", "upload", "add_image"]
+
+
+@pytest.mark.parametrize("chunked", [False, True])
+def test_upload_just_under_4mb_passes_the_body_limit(client, fake, chunked):
+    # 본문 전체 상한(MEG-339)이 이미지 상한 4 MiB까지의 업로드를 막지 않는다.
+    output = BytesIO()
+    Image.frombytes("RGB", (1180, 1180), random.Random(1).randbytes(1180 * 1180 * 3)).save(output, format="PNG")
+    data = output.getvalue()
+    assert 4_000_000 < len(data) <= MAX_UPLOAD_BYTES
+    request = client.build_request(
+        "POST", f"/api/admin/glossary/{GLOSSARY_TERM}/images", files={"file": ("x.png", data, "image/png")}, headers=auth()
+    )
+    if chunked:
+        body = request.read()
+        headers = {**auth(), "Content-Type": request.headers["Content-Type"]}
+        request = client.build_request("POST", request.url, content=iter([body[:100], body[100:]]), headers=headers)
+        assert "content-length" not in request.headers
+
+    assert client.send(request).status_code == 201
 
 
 def test_jpeg_metadata_is_removed(client, fake):

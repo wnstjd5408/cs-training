@@ -19,6 +19,8 @@ from evals.schema import DatasetError
 FIXTURES = Path(__file__).parent / "fixtures" / "nrag_dev"
 SNAPSHOT = FIXTURES / "snapshot.json"
 CASES = FIXTURES / "cases.jsonl"
+# run_identity of the fixtures under the default query format, from the tool before --query-format.
+DEFAULT_FIXTURE_IDENTITY = "55761c596efd0b0a13a71c86dd9530356032540248662f189ddab2b8807279b7"
 
 # 가짜 임베딩의 개념 묶음. 글에 묶음 낱말이 나오면 그 차원 값이 오른다. 바꿔 말한 질문을 의미 검색이 찾는지 보려는 장치다.
 CONCEPTS = (
@@ -160,6 +162,10 @@ def test_the_corpus_follows_the_app_candidate_rule(snapshot):
         (lambda c: c.update(type="prototype"), "prototype_needs_origin_ref"),
         (lambda c: c.update(origin_ref="x"), "origin_ref_only_for_prototype"),
         (lambda c: c.update(review_status="approved", reviewer=" "), "approved_without_reviewer"),
+        (lambda c: c.update(review_status="ai_reviewed", reviewer=" "), "ai_reviewed_without_reviewer"),
+        (lambda c: c.update(review_status="ai_reviewed", reviewer="ai", split="holdout"), "invalid_split"),
+        (lambda c: c.update(review_status="ai_reviewed", reviewer="ai", split="check"), "ai_reviewed_outside_tune"),
+        (lambda c: c.update(review_status="reviewed"), "invalid_review"),
         (lambda c: c.update(text="가" * 1001), "question_too_long"),
         (lambda c: c["gold"][0].update(text_sha256="0" * 64), "gold_not_in_snapshot"),
         (lambda c: c.update(gold=c["gold"] * 2), "duplicate_gold"),
@@ -171,6 +177,15 @@ def test_validation_reports_fixed_codes_without_case_text(snapshot, cases, chang
     errors = nr.validate(snapshot, numbered([broken]))
     assert errors == [f"line 1: {code}"]
     assert cases[0]["text"] not in errors[0]
+
+
+def test_ai_reviewed_tune_case_passes_and_is_counted(snapshot, cases):
+    # tech review 2.2 exception: tune cases checked by an independent AI reviewer pass the format check.
+    reviewed = copy.deepcopy(cases[0])
+    assert reviewed["split"] == "tune"
+    reviewed.update(review_status="ai_reviewed", reviewer="independent-ai-reviewer")
+    assert nr.validate(snapshot, numbered([reviewed])) == []
+    assert nr.dataset_identity([reviewed])["review_status"] == {"ai_reviewed": 1}
 
 
 def test_curated_material_inside_git_is_refused(snapshot, cases):
@@ -210,6 +225,76 @@ def test_the_plan_counts_calls_and_reserves_worst_case_cost_without_aws(tmp_path
     texts = [nr.passage_input(p) for p in nr.corpus(snapshot)] + [nr.query_input(c) for c in cases]
     assert planned["reserved_tokens"] == sum(len(t.encode("utf-8")) + nr.TOKEN_OVERHEAD for t in texts)
     assert Decimal(planned["reserved_cost_usd"]) <= nr.MAX_COST_USD
+
+
+def test_question_only_format_drops_the_topic_and_reuses_unchanged_query_vectors(tmp_path, snapshot, cases):
+    # tech review T6 step 1 (R2): the question alone. Cases without a topic keep the same input and vector.
+    with_topic = [c for c in cases if c["topic_label"].strip()]
+    without_topic = [c for c in cases if not c["topic_label"].strip()]
+    assert with_topic and without_topic
+    for case in with_topic:
+        assert nr.query_input(case) == f"{case['text']}\n{case['topic_label'].strip()}"
+        assert nr.query_input(case, "question-only-v1") == case["text"]
+    for case in without_topic:
+        assert nr.query_input(case, "question-only-v1") == nr.query_input(case) == case["text"]
+    with pytest.raises(DatasetError, match="query_format: unknown"):
+        nr.query_input(cases[0], "question-topic-v2")
+
+    store = tmp_path / "store"
+    embed_all(snapshot, cases, store)
+    planned = nr.plan(snapshot, cases, store, query_format="question-only-v1")
+    assert planned["calls"] == len({c["text"] for c in with_topic})
+    assert planned["identity"]["embedding"]["query_format"] == "question-only-v1"
+
+
+def test_the_identity_binds_the_query_format(tmp_path, snapshot, cases):
+    default = nr.run_identity(snapshot, cases)
+    assert default == nr.run_identity(snapshot, cases, query_format=nr.QUERY_FORMAT)
+    question_only = nr.run_identity(snapshot, cases, query_format="question-only-v1")
+    assert question_only["identity_sha256"] != default["identity_sha256"]
+    # An approval for the default format does not run the question-only plan.
+    store = tmp_path / "store"
+    store.mkdir()
+    data = nr.load_approval(write_json(tmp_path / "a.json", approval(snapshot, cases, "R1", store)))
+    with pytest.raises(DatasetError, match="identity_mismatch"):
+        nr.embed(snapshot, cases, store, data, "R1", FakeClient(), query_format="question-only-v1")
+    # ...and the reverse: a question-only approval does not run the default plan.
+    reverse = nr.load_approval(write_json(tmp_path / "b.json", approval(
+        snapshot, cases, "R2", store, identity_sha256=question_only["identity_sha256"])))
+    with pytest.raises(DatasetError, match="identity_mismatch"):
+        nr.embed(snapshot, cases, store, reverse, "R2", FakeClient())
+    with pytest.raises(DatasetError, match="query_format: unknown"):
+        nr.embedding_identity("question-topic-v2")
+
+
+def test_the_default_query_format_keeps_the_pre_option_identity(snapshot, cases):
+    # R1 was approved against the default format. Adding the option must not move the default hash
+    # (value computed with the tool before --query-format existed, staging 87966a9).
+    assert nr.run_identity(snapshot, cases)["identity_sha256"] == DEFAULT_FIXTURE_IDENTITY
+
+
+def test_the_cli_rejects_an_unknown_query_format(tmp_path):
+    args = ["--snapshot", str(SNAPSHOT), "--cases", str(CASES), "--store", str(tmp_path)]
+    with pytest.raises(SystemExit) as exit_info:
+        nr.main(["embed", *args, "--dry-run", "--query-format", "question-topic-v2"])
+    assert exit_info.value.code == 2
+
+
+def test_a_question_only_run_logs_its_format_and_measures(tmp_path, snapshot, cases):
+    store = tmp_path / "store"
+    embed_all(snapshot, cases, store)
+    data = nr.load_approval(write_json(tmp_path / "r2.json", approval(
+        snapshot, cases, "R2", store,
+        identity_sha256=nr.run_identity(snapshot, cases, query_format="question-only-v1")["identity_sha256"])))
+    fake_time = FakeTime()
+    log = nr.embed(snapshot, cases, store, data, "R2", FakeClient(), clock=fake_time.clock, sleep=fake_time.sleep,
+                   query_format="question-only-v1")
+    assert log["status"] == "completed" and log["embedding"]["query_format"] == "question-only-v1"
+    result = nr.evaluate(snapshot, cases, nr.load_vectors(store), [None], query_format="question-only-v1")
+    assert result["identity"]["embedding"]["query_format"] == "question-only-v1"
+    # The default-format vectors are still in the store, so the default run keeps working.
+    assert nr.evaluate(snapshot, cases, nr.load_vectors(store), [None])["identity"]["embedding"]["query_format"] \
+        == nr.QUERY_FORMAT
 
 
 def test_the_identity_changes_with_the_snapshot_cases_or_model_settings(snapshot, cases, monkeypatch):
@@ -328,6 +413,9 @@ def test_run_measures_three_lines_and_is_not_judged(tmp_path, snapshot, cases):
     result = nr.evaluate(snapshot, cases, nr.load_vectors(store), [None, 0.5])
     assert result["status"] == "MEASURED" and result["verdict"] == "NOT_JUDGED" and result["model_calls"] == 0
     assert result["identity"]["rrf_k"] == 60 and result["identity"]["k"] == 5
+    by_split = result["review_status_by_split"]
+    assert set(by_split) == {"tune", "check"}
+    assert sum(sum(counts.values()) for counts in by_split.values()) == len(cases)
 
     no_cut, cut = result["results"]
     overall = no_cut["metrics"]["all"]
@@ -377,6 +465,12 @@ def test_the_cli_validates_plans_embeds_and_runs_outside_git(tmp_path, snapshot,
     store = tmp_path / "store"
     assert nr.main(["embed", *args, "--store", str(store), "--dry-run"]) == 0
     printed = capsys.readouterr().out
+    assert nr.main(["embed", *args, "--store", str(store), "--dry-run", "--query-format", "question-only-v1"]) == 0
+    question_only = capsys.readouterr().out
+    def plan_line(out):
+        return json.loads(next(line for line in out.splitlines() if line.startswith("{")))
+
+    assert plan_line(question_only)["identity_sha256"] != plan_line(printed)["identity_sha256"]
     assert '"calls": 10' in printed and "no AWS call made" in printed
 
     path = write_json(tmp_path / "approval.json", approval(snapshot, cases, store=store))

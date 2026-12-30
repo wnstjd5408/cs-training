@@ -8,12 +8,22 @@
 |---|---|---|
 | `oidc` (기본) | 요청의 Vercel OIDC 토큰을 STS 임시 자격증명으로 바꿔 SigV4로 서명한다. 필요한 값: `AWS_ROLE_ARN` | 평소 |
 | `api_key` | 환경변수 `AWS_BEARER_TOKEN_BEDROCK`의 장기 API 키를 Bearer로 보낸다 | OIDC가 막혔을 때만 |
+| `task_role` | 실행 환경의 AWS 자격증명(ECS 태스크 역할)으로 SigV4 서명한다. 요청 토큰과 `AWS_ROLE_ARN`이 필요 없다 | AWS(ECS)에서 실행할 때(MEG-340) |
 
-두 방식의 호출 코드와 결과 형식은 같다. 장기 키는 AWS가 탐색용으로 안내하므로 대체 경로로만 둔다. 키를 켜 두는 기간이 길수록 노출 위험이 커진다.
+세 방식의 호출 코드와 결과 형식은 같다. 노트 의미 검색은 `oidc`와 `task_role`에서만 AWS를 부른다. 장기 키는 AWS가 탐색용으로 안내하므로 대체 경로로만 둔다. 키를 켜 두는 기간이 길수록 노출 위험이 커진다.
+
+### `task_role` (MEG-340)
+
+- `APP_ENV`가 `stg`·`prd`면 `oidc`(비워 둔 기본값 포함)로는 앱이 시작하지 않는다. 요청에 Vercel 토큰이 없어 모든 AI 호출이 실패하기 때문이다.
+- 자격증명은 boto3의 기본 순서로 찾는다. `AWS_ACCESS_KEY_ID` 같은 환경변수가 있으면 태스크 역할보다 먼저 쓰이므로 ECS 태스크에 넣지 않는다.
+- 한 번 읽은 자격증명은 다시 쓰고, 만료가 가까우면 boto3가 새로 받는다.
+- 조회가 실패하면 AI를 부르지 않은 것이므로 비용 예약을 푼다. 로그에는 `step=credentials`와 오류 코드만 남는다. boto3가 남기는 갱신 실패 경고에서는 응답 원문을 뺀다. 원문에는 역할 ARN이 있을 수 있다.
+- 조회는 한 번에 하나만 하고 다른 요청은 최대 4초 기다린다(`LookupBusy`). 기다리던 조회가 실패하면 함께 실패한다(`LookupFailed`). 그 뒤에 온 요청은 새로 조회한다. 자격증명 주소가 느릴 때 AI와 무관한 요청까지 멈추지 않게 하려는 것이다.
+- 로컬의 가짜 자격증명 주소로만 확인했다. 실제 ECS 태스크 역할로는 아직 확인하지 않았다.
 
 ## 배포 환경 제한 (MEG-120)
 
-AI는 운영(`VERCEL_ENV=production`), staging 브랜치의 Preview(`VERCEL_ENV=preview`·`VERCEL_GIT_COMMIT_REF=staging`, `VERCEL_TARGET_ENV`가 있으면 `preview`), `vercel dev`(`development`), Vercel 밖의 로컬(`VERCEL`·`VERCEL_ENV` 없음)에서만 부른다. PR 미리보기 같은 다른 Preview, 사용자 지정 환경, Vercel 위인데 `VERCEL_ENV`가 없거나 모르는 값인 경우에는 두 인증 방식 모두 AWS에 요청하기 전에 `AiCallError("environment", "BlockedEnvironment")`로 막는다(`ai_allowed_in_environment`, `is_staging_preview`). 이 값들은 Vercel 시스템 환경변수로 런타임에 들어온다(프로젝트 설정의 시스템 환경변수 노출이 켜져 있어야 한다).
+AI는 운영(`VERCEL_ENV=production`), staging 브랜치의 Preview(`VERCEL_ENV=preview`·`VERCEL_GIT_COMMIT_REF=staging`, `VERCEL_TARGET_ENV`가 있으면 `preview`), `vercel dev`(`development`), Vercel 밖의 로컬(`VERCEL`·`VERCEL_ENV` 없음)에서만 부른다. PR 미리보기 같은 다른 Preview, 사용자 지정 환경, Vercel 위인데 `VERCEL_ENV`가 없거나 모르는 값인 경우에는 모든 인증 방식이 AWS에 요청하기 전에 `AiCallError("environment", "BlockedEnvironment")`로 막는다(`ai_allowed_in_environment`, `is_staging_preview`). 이 값들은 Vercel 시스템 환경변수로 런타임에 들어온다(프로젝트 설정의 시스템 환경변수 노출이 켜져 있어야 한다).
 
 Vercel OIDC 토큰의 `sub`에는 브랜치가 없어 Preview 역할을 staging과 PR 미리보기가 함께 맡을 수 있기 때문이다. 이 검사는 앱 안의 장치라서, PR 코드가 STS를 직접 부르는 경우는 막지 못한다. 역할·한계는 `infra/README.md`의 "Vercel OIDC 역할" 절에 있다.
 
@@ -80,7 +90,7 @@ Vercel OIDC 토큰의 `sub`에는 브랜치가 없어 Preview 역할을 staging�
 
 ## 알려진 함정
 
-- `AWS_BEARER_TOKEN_BEDROCK`이 환경에 있으면 boto3는 SigV4 자격증명을 명시해도 Bearer를 우선한다. `oidc` 모드는 코드에서 서명 방식을 `v4`로 고정해 이 영향을 막는다(테스트로 확인).
+- `AWS_BEARER_TOKEN_BEDROCK`이 환경에 있으면 boto3는 SigV4 자격증명을 명시해도 Bearer를 우선한다. `oidc`·`task_role` 모드는 코드에서 서명 방식을 `v4`로 고정해 이 영향을 막는다(테스트로 확인).
 - `.env.example`의 빈 값은 설정하지 않은 것으로 본다.
 
 ## 확인하지 않은 것

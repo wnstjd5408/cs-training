@@ -1,12 +1,12 @@
 /* PC 출처 보기의 문서 쪽(F6-4 왼쪽). 노트 본문과 같은 폭과 글자 크기를 쓴다 */
-.article { max-width: 720px; margin-inline: auto; }
+.article { max-width: 640px; margin-inline: auto; }
 .title { margin: 0; font-size: 24px; line-height: 32px; font-weight: 700; }
 .meta { margin: var(--space-2) 0 var(--space-6); color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
 .changed { margin: 0 0 var(--space-4); font-size: 14px; line-height: 22px; font-weight: 600; }
 .error { margin: 0; font-size: 14px; line-height: 22px; font-weight: 600; }
 
 /* 노트 접근 변경(F6-15) 때 노트 자리에 두는 안내 */
-.lost { box-sizing: border-box; max-width: 720px; margin-inline: auto; padding: var(--space-6); border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface-200); }
+.lost { box-sizing: border-box; max-width: 640px; margin-inline: auto; padding: var(--space-6); border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface-200); }
 .lostTitle { margin: 0 0 var(--space-2); font-size: 20px; line-height: 28px; font-weight: 700; }
 .lostText { margin: 0 0 var(--space-4); font-size: 16px; line-height: 26px; }
 .lostLink { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 var(--space-4); border: 1px solid var(--ink); border-radius: var(--radius-md); background: var(--ink); color: var(--surface-100); font-size: 14px; line-height: 22px; font-weight: 600; text-decoration: none; }

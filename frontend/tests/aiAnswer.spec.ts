@@ -156,6 +156,9 @@ test('그림은 after_section 절 바로 아래에 strict로 그리고, 실패�
   await expect.poll(() => img.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0)
   await expect(first.locator('figcaption')).toHaveText('요청 흐름노트 문단 [1]')
   await expect(first.getByRole('group', { name: '요청 흐름' })).toHaveAttribute('tabindex', '0')
+  // 노트 그림 상자(.diagram)를 그대로 쓴다: 테두리와 상자 안 가로 스크롤(MEG-323 리뷰에서 찾은 클래스 삭제 회귀를 막는다).
+  await expect(first.getByRole('group', { name: '요청 흐름' })).toHaveCSS('border-top-width', '1px')
+  await expect(first.getByRole('group', { name: '요청 흐름' })).toHaveCSS('overflow-x', 'auto')
   await first.getByRole('button', { name: '출처 1 보기: 프로세스와 스레드' }).click()
   expect(await page.evaluate(() => window.__sourceClicks)).toEqual([1])
 

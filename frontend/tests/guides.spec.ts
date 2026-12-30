@@ -15,9 +15,12 @@ const GUIDE_FILE = '**/sample-handshake.json*'
 
 const stepHeading = (page: Page, n: number) => page.getByRole('heading', { level: 2, name: STEPS[n] })
 const map = (page: Page) => page.getByRole('img', { name: /단계 지도:/ })
-const nextButton = (page: Page) => page.getByRole('button', { name: '다음', exact: true })
+// 이전·다음(MEG-328: 진행 바 옆). 다음의 접근 이름은 「다음 단계: (이름)」이고, 마지막 칸에서는 「다음」이다.
+const nextButton = (page: Page) => page.getByRole('button', { name: /^다음( 단계: .+)?$/ })
 const prevButton = (page: Page) => page.getByRole('button', { name: '이전', exact: true })
-const currentChip = (page: Page) => page.getByRole('group', { name: '단계 고르기' }).locator('[aria-current="step"]')
+// 진행 바(MEG-328): 단계 칩을 대신한다. 칸 이름은 「n 단계 이름」이다(숨김 「단계」 앞에서 낭독기가 띄어 읽는다).
+const progress = (page: Page) => page.getByRole('navigation', { name: '단계' })
+const currentChip = (page: Page) => progress(page).locator('[aria-current="step"]')
 const guideArea = (page: Page) => page.getByRole('region', { name: '단계별 가이드' })
 const guideLink = (page: Page, title = TITLE) => guideArea(page).getByRole('link', { name: title })
 const moreButton = (page: Page) => guideArea(page).getByRole('button', { name: '가이드 1편 더 보기' })
@@ -38,13 +41,13 @@ const sequence = (page: Page) => page.getByRole('img', { name: `${TITLE} 전체 
 async function expectStep(page: Page, n: number) {
   await expect(stepHeading(page, n)).toBeVisible()
   await expect(currentChip(page)).toHaveCount(1)
-  await expect(currentChip(page)).toHaveText(new RegExp(`^${n + 1} `))
+  await expect(currentChip(page)).toHaveText(new RegExp(`^${n + 1}단계 `))
   if (n === LAST) await expect(sequence(page)).toBeVisible()
   else await expect(map(page)).toHaveAttribute('aria-label', new RegExp(`^${n + 1}단계 지도:`))
 }
 
 test.describe('AC-1 지도와 단계 이동', () => {
-  test('다음·이전·단계 칩으로 이동하면 지도와 글이 같은 단계를 가리키고 첫·마지막에서 막힌다', async ({ page }) => {
+  test('다음·이전·진행 바 칸으로 이동하면 지도와 글이 같은 단계를 가리키고 첫·마지막에서 막힌다', async ({ page }) => {
     await page.goto(GUIDE)
     await expect(page.getByRole('heading', { level: 1, name: TITLE })).toBeVisible()
     await expectStep(page, 0)
@@ -60,14 +63,14 @@ test.describe('AC-1 지도와 단계 이동', () => {
     await prevButton(page).click()
     await expectStep(page, 1)
     // 떨어진 단계로 바로 가기
-    await page.getByRole('group', { name: '단계 고르기' }).getByRole('button', { name: '1 준비' }).click()
+    await progress(page).getByRole('button', { name: '1 단계 준비' }).click()
     await expectStep(page, 0)
-    await page.getByRole('group', { name: '단계 고르기' }).getByRole('button', { name: '3 답' }).click()
+    await progress(page).getByRole('button', { name: '3 단계 답' }).click()
     await expectStep(page, 2)
   })
 })
 
-test('AC-2 지금 단계는 색 말고도 칩의 aria-current와 위치 글자로 구분된다', async ({ page }) => {
+test('AC-2 지금 단계는 색 말고도 진행 바 칸의 aria-current와 위치 글자로 구분된다', async ({ page }) => {
   await page.goto(GUIDE)
   await nextButton(page).click()
   await expectStep(page, 1)
@@ -95,14 +98,14 @@ test.describe('AC-3 움직임 줄이기', () => {
     await expect(page.getByRole('button', { name: '움직임 다시 보기' })).toHaveCount(0)
     // 누가 누구에게 무엇을 보내는지는 지도 이름과 글 상자에 그대로 있다
     await expect(map(page)).toHaveAttribute('aria-label', /클라이언트 → 서버\. 인사 · 번호 100/)
-    await expect(page.getByText('전체 지도에서 따라가기')).toBeVisible()
+    await expect(page.getByText('이 단계에서 오가는 것')).toBeVisible()
   })
 })
 
 test('AC-4 키보드만으로 노트 목록에서 들어가 모든 단계를 지나 닫고 돌아온다', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/')
-  await expect(page.getByRole('heading', { level: 1, name: '과목' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: '전체 노트' })).toBeVisible() // 1200px 이상은 사이드바 배치(MEG-374)
   await guideLink(page).focus()
   await page.keyboard.press('Enter')
   await expect(stepHeading(page, 0)).toBeVisible()
@@ -244,6 +247,34 @@ test.describe('AC-8 노트 목록의 가이드 영역에서 열고 닫기', () =
   })
 })
 
+test('사이드바를 접으면 오늘의 퀴즈가 가이드 제목 줄 오른쪽에 하나만 보이고 가이드 자리는 그대로다 (MEG-374)', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await page.goto('/')
+  const quiz = page.getByRole('button', { name: '오늘의 퀴즈' })
+  const title = guideArea(page).getByRole('heading', { level: 2, name: '단계별 가이드' })
+  await expect(guideLink(page)).toBeVisible()
+  await expect(guideArea(page).getByRole('button', { name: '오늘의 퀴즈' })).toHaveCount(0)
+  await expect(quiz).toHaveCount(1)
+  const before = (await title.boundingBox())!
+  await testInfo.attach('펼침', { body: await page.screenshot(), contentType: 'image/png' })
+  await page.getByRole('button', { name: '사이드바', exact: true }).click()
+  await expect(quiz).toHaveCount(1)
+  const link = (await guideArea(page).getByRole('button', { name: '오늘의 퀴즈' }).boundingBox())!
+  const after = (await title.boundingBox())!
+  expect(after.y).toBe(before.y)
+  expect(link.height).toBeGreaterThanOrEqual(44)
+  expect(Math.abs(link.y + link.height / 2 - after.y - after.height / 2)).toBeLessThanOrEqual(4)
+  await testInfo.attach('접음', { body: await page.screenshot(), contentType: 'image/png' })
+  // 과목을 고른 채 가이드를 열었다 닫아도 과목·접은 상태·포커스가 돌아온다
+  await page.goto('/?subject_id=1')
+  await guideLink(page).click()
+  await expect(stepHeading(page, 0)).toBeVisible()
+  await page.getByRole('button', { name: '닫기' }).click()
+  await expect(page).toHaveURL(/\?subject_id=1$/)
+  await expect(guideLink(page)).toBeFocused()
+  await expect(page.getByRole('button', { name: '사이드바', exact: true })).toHaveAttribute('aria-expanded', 'false')
+})
+
 test.describe('5편부터 접고 더 보기로 펼치기 (MEG-318 결정 ④)', () => {
   test('4편만 보이고, 더 보기를 누르면 같은 자리에서 펼쳐져 5번째 가이드에 포커스가 간다', async ({ page }) => {
     await page.goto('/')
@@ -294,7 +325,7 @@ test.describe('AC-9 공개 목록에 없는 가이드', () => {
       await expect(page.getByRole('heading', { level: 1, name: '이 가이드는 지금 볼 수 없어요' })).toBeVisible()
       await expect(page.getByRole('link', { name: '노트 목록으로' })).toBeVisible()
       await expect(page.getByText('예시: 목록에 없는 가이드')).toHaveCount(0)
-      await expect(page.getByRole('group', { name: '단계 고르기' })).toHaveCount(0)
+      await expect(progress(page)).toHaveCount(0)
       await expect(page.getByRole('img', { name: /단계 지도:/ })).toHaveCount(0)
       expect(files).toEqual([])
       await page.getByRole('link', { name: '노트 목록으로' }).click()
@@ -315,8 +346,8 @@ test.describe('AC-10 가이드를 불러오지 못했을 때', () => {
     await guideLink(page).click()
     const retry = guideArea(page).getByRole('button', { name: `${TITLE} 다시 시도` })
     await expect(retry).toBeVisible()
-    await expect(guideArea(page).getByRole('listitem').getByText('가이드를 불러오지 못했어요.', { exact: true })).toBeVisible()
-    await expect(guideArea(page).getByRole('status')).toHaveText('가이드를 불러오지 못했어요.')
+    await expect(guideArea(page).getByRole('alert')).toContainText('오류: 가이드를 불러오지 못했어요')
+    await expect(guideArea(page).getByRole('alert')).toContainText(TITLE)
     await expect(page).toHaveURL(/\/$/)
     await expect(page.getByRole('heading', { level: 1, name: '과목' })).toBeVisible()
     // 다른 가이드는 그대로 누를 수 있다
@@ -424,6 +455,58 @@ test('AC-10 주소로 바로 들어와 두 번 실패하면 다시 시도가 페
   await expect(page).toHaveURL(new RegExp(`${GUIDE}$`))
 })
 
+test('불러오는 중에 과목을 바꾸면 다 받아도 가이드로 이동하지 않는다 (흐름 E7)', async ({ page }) => {
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route(GUIDE_FILE, async (route) => { await held; await route.continue() })
+  await page.goto('/')
+  await guideLink(page).click()
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(1)
+  await page.getByRole('group', { name: '과목 선택' }).getByRole('button', { name: '네트워크' }).click()
+  await expect(page).toHaveURL(/subject_id=1/)
+  release()
+  // 받은 뒤에도 목록에 머물고, 항목은 원래 모양으로 돌아온다
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(0)
+  await page.waitForTimeout(300)
+  await expect(page).toHaveURL(/\/\?subject_id=1$/)
+  await expect(guideLink(page)).toBeVisible()
+  await expect(guideArea(page).getByRole('status')).toHaveText('')
+})
+
+test('불러오는 중에 과목을 바꿨다가 처음 과목으로 돌아와도 이동하지 않는다 (흐름 E7)', async ({ page }) => {
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route(GUIDE_FILE, async (route) => { await held; await route.continue() })
+  await page.goto('/')
+  await guideLink(page).click()
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(1)
+  const chips = page.getByRole('group', { name: '과목 선택' })
+  await chips.getByRole('button', { name: '네트워크' }).click()
+  await expect(page).toHaveURL(/subject_id=1/)
+  await chips.getByRole('button', { name: '전체' }).click()
+  await expect(page).toHaveURL(/\/$/)
+  release()
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(0)
+  await page.waitForTimeout(300)
+  await expect(page).toHaveURL(/\/$/)
+})
+
+test('불러오는 중에 과목을 바꾼 뒤 실패하면 오류를 띄우지 않고 원래 모양으로 돌아온다 (흐름 E7)', async ({ page }) => {
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route(GUIDE_FILE, async (route) => { await held; await route.abort() })
+  await page.goto('/')
+  await guideLink(page).click()
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(1)
+  const chip = page.getByRole('group', { name: '과목 선택' }).getByRole('button', { name: '네트워크' })
+  await chip.click()
+  await expect(page).toHaveURL(/subject_id=1/)
+  release()
+  await expect(guideArea(page).locator('[data-guide-target="link"]').filter({ hasText: '여는 중…' })).toHaveCount(0)
+  await expect(guideArea(page).getByRole('alert')).toHaveCount(0)
+  await expect(guideLink(page)).toBeVisible()
+})
+
 test('AC-10 목록에서 두 번 실패하면 다시 시도가 가이드 주소를 새로 불러와 연다 (MEG-305 대체 경로)', async ({ page }) => {
   let blocked = true
   let aborts = 0
@@ -474,9 +557,121 @@ test('AC-11 가이드를 보는 동안 기록 요청을 보내지 않는다', as
     await nextButton(page).click()
     await expectStep(page, n)
   }
-  await page.getByRole('group', { name: '단계 고르기' }).getByRole('button', { name: '1 준비' }).click()
+  await progress(page).getByRole('button', { name: '1 단계 준비' }).click()
   await expectStep(page, 0)
   const calls = await page.evaluate(() => (globalThis as { __mockApiCalls?: string[] }).__mockApiCalls ?? [])
   expect(calls).toEqual([])
   expect(network).toEqual([])
+})
+
+// MEG-328 진행 바와 덩어리 형식(캔버스 G3, 2026-12-02 김준성 승인). 덩어리 형식 합성 예시(fixtures/valid/sample-blocks)는
+// 개발 미리보기로 연다(공개 목록에 없는 예시라서). 예전 형식(sample-handshake)은 위 시험들이 그대로 확인한다.
+test.describe('MEG-328 진행 바와 덩어리 형식', () => {
+  const BLOCKS = '/dev/guide?slug=sample-blocks'
+  const blockHeading = (page: Page, name: string) => page.getByRole('heading', { level: 2, name })
+
+  test('AC-1·AC-9 칸을 누르면 그 단계로 가고 제목으로 초점이 가며, 지나온 칸을 화면 낭독기에도 알린다', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 900 })
+    await page.goto(BLOCKS)
+    await expect(blockHeading(page, STEPS[0])).toBeVisible()
+    await expect(progress(page).locator('ol').getByRole('button')).toHaveCount(4)
+    await progress(page).getByRole('button', { name: '3 단계 답' }).click()
+    await expect(blockHeading(page, STEPS[2])).toBeFocused()
+    await expect(progress(page).locator('[aria-current="step"]')).toHaveCount(1)
+    await expect(progress(page).locator('[aria-current="step"]')).toHaveAccessibleName('3 단계 답')
+    await expect(progress(page).getByRole('button', { name: '1 단계 준비 (지나옴)' })).toBeVisible()
+    await expect(progress(page).getByRole('button', { name: '부록 전체 흐름' })).not.toHaveAccessibleName(/지나옴/)
+  })
+
+  test('AC-3 아래 「다음: …」 링크로 넘기면 제목으로 초점이 가고, 마지막 칸에는 링크가 없으며 다음이 막힌다', async ({ page }) => {
+    await page.goto(BLOCKS)
+    const link = page.getByRole('button', { name: '다음: 인사' })
+    await link.scrollIntoViewIfNeeded()
+    await link.click()
+    await expect(blockHeading(page, STEPS[1])).toBeFocused()
+    await page.getByRole('button', { name: '다음: 답' }).click()
+    await page.getByRole('button', { name: '다음: 전체 흐름' }).click()
+    await expect(blockHeading(page, '1~3단계를 시간 순서로 다시 봐요')).toBeVisible()
+    await expect(page.getByRole('button', { name: /^다음: / })).toHaveCount(0)
+    await expect(nextButton(page)).toBeDisabled()
+    await expect(prevButton(page)).toBeEnabled()
+  })
+
+  test('AC-4·AC-5 이번 상황·알아 둘 개념·용어 설명·직접 확인을 그린다', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 900 })
+    await page.goto(BLOCKS)
+    // 1단계: 상황 2줄, 본문에 번호 목록이 없어 번호를 붙인다
+    await expect(page.getByRole('heading', { level: 3, name: '이번 상황' })).toBeVisible()
+    await expect(page.locator('ol').filter({ hasText: '클라이언트와 서버가 막 켜졌어요.' })).toHaveCount(1)
+    await expect(page.getByRole('heading', { level: 3, name: '알아 둘 개념' })).toBeVisible()
+    await expect(page.locator('strong', { hasText: '번호' }).first()).toBeVisible()
+    const check = page.getByRole('complementary', { name: '예시 서버에서는?' })
+    await expect(check).toContainText('직접 확인')
+    await expect(check.locator('time')).toHaveAttribute('datetime', '2026-12-02')
+
+    // 2단계: 장면 두 개, 본문에 번호 목록이 있어 상황은 번호 없는 줄. 용어 상자와 그림이 본문 사이에 온다
+    await progress(page).getByRole('button', { name: '2 단계 인사' }).click()
+    await expect(page.getByRole('heading', { level: 3, name: '이번 상황 · 장면 1 · 보내기 전' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 3, name: '이번 상황 · 장면 2 · 보낸 뒤' })).toBeVisible()
+    await expect(page.locator('ul').filter({ hasText: '서버에 인사가 닿았어요.' })).toHaveCount(1)
+    await expect(page.locator('ol').filter({ hasText: '서버에 인사가 닿았어요.' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { level: 3, name: '알아 둘 개념(이어서)' })).toHaveCount(1)
+    const term = page.getByRole('complementary', { name: '번호란?' })
+    await expect(term).toContainText('용어 설명')
+    await expect(term.locator('time')).toHaveCount(0)
+    await expect(page.locator('li li', { hasText: '번호 100을 실어요.' })).toHaveCount(1)
+  })
+
+  for (const [width, narrow] of [[1366, false], [1200, false], [1199, true], [1024, true], [375, true]] as const) {
+    test(`AC-2 ${width}px: 가로로 넘치지 않고 ${narrow ? '좁은' : '넓은'} 진행 바이며 칸과 버튼이 44px 이상이다`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.goto(BLOCKS)
+      await expect(blockHeading(page, STEPS[0])).toBeVisible()
+      const pos = progress(page).getByText('1 / 3단계 · 준비', { exact: true })
+      if (narrow) await expect(pos).toBeVisible()
+      else await expect(pos).toBeHidden()
+      for (const n of [0, 1, 2, 3]) {
+        if (n > 0) await nextButton(page).click()
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+      }
+      // 마지막 칸으로 왔을 때 지금 칸이 진행 바 안에 보인다(좁은 화면은 가로로 밀어 보여 준다)
+      const current = progress(page).locator('[aria-current="step"]')
+      const inStrip = await current.evaluate((el) => {
+        const strip = el.closest('ol')!.parentElement!.getBoundingClientRect()
+        const r = el.getBoundingClientRect()
+        return r.left >= strip.left - 1 && r.right <= strip.right + 1
+      })
+      expect(inStrip).toBe(true)
+      for (const box of await progress(page).getByRole('button').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))) {
+        expect(box).toBeGreaterThanOrEqual(44)
+      }
+    })
+  }
+
+  // 320px: 칸 네 개(84px 이상)가 진행 바보다 넓어 가로로 밀린다. 부록까지 갔다가 첫 칸으로 돌아와도 지금 칸이 보여야 한다.
+  test('AC-2 320px: 진행 바가 가로로 밀리고 지금 칸이 늘 보인다', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 })
+    await page.goto(BLOCKS)
+    await expect(blockHeading(page, STEPS[0])).toBeVisible()
+    const strip = progress(page).locator('ol').locator('..')
+    expect(await strip.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+    const currentInStrip = () =>
+      progress(page)
+        .locator('[aria-current="step"]')
+        .evaluate((el) => {
+          const s = el.closest('ol')!.parentElement!.getBoundingClientRect()
+          const r = el.getBoundingClientRect()
+          return r.left >= s.left - 1 && r.right <= s.right + 1
+        })
+    for (let n = 1; n <= 3; n++) {
+      await nextButton(page).click()
+      expect(await currentInStrip()).toBe(true)
+    }
+    expect(await strip.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
+    for (let n = 1; n <= 3; n++) {
+      await page.getByRole('button', { name: '이전' }).click()
+      expect(await currentInStrip()).toBe(true)
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+  })
 })

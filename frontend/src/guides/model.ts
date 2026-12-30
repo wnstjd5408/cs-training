@@ -13,6 +13,39 @@ export function guideViews(guide: GuideFile): GuideView[] {
   return views
 }
 
+// 진행 바 칸 이름(단계 short, 부록은 부록 short)과 보이는 번호.
+export function viewName(guide: GuideFile, view: GuideView): string {
+  return view.kind === 'step' ? view.step.short : (guide.sequence?.appendix?.short ?? '부록')
+}
+
+// 「이번 상황」에 번호를 붙이는지(MEG-328): 줄이 2개 이상이고, 이 단계 본문에 번호 목록이 없을 때만.
+// 번호 목록이 있는 단계에서 상황에도 번호를 붙이면 「이 중 1번」이 어느 목록인지 헷갈린다.
+export function situationNumbered(step: GuideStep, items: string[]): boolean {
+  if (items.length < 2) return false
+  const hasOrdered = (step.blocks ?? []).some((b) => b.kind === 'body' && b.paragraphs.some((t) => t.startsWith('#. ')))
+  return !hasOrdered
+}
+
+export type ParagraphItem = { text: string; sub: string[] }
+export type ParagraphPart = { p: string } | { ol: ParagraphItem[] } | { ul: string[] }
+
+// 덩어리 형식 본문(MEG-328): 문단 목록을 문단·번호 목록·점 목록으로 묶는다.
+export function groupParagraphs(paragraphs: string[]): ParagraphPart[] {
+  const parts: ParagraphPart[] = []
+  for (const t of paragraphs) {
+    const last = parts[parts.length - 1]
+    if (t.startsWith('#- ') && last && 'ol' in last) last.ol[last.ol.length - 1].sub.push(t.slice(3))
+    else if (t.startsWith('#. ')) {
+      if (last && 'ol' in last) last.ol.push({ text: t.slice(3), sub: [] })
+      else parts.push({ ol: [{ text: t.slice(3), sub: [] }] })
+    } else if (t.startsWith('· ')) {
+      if (last && 'ul' in last) last.ul.push(t.slice(2))
+      else parts.push({ ul: [t.slice(2)] })
+    } else parts.push({ p: t })
+  }
+  return parts
+}
+
 // 이 칸에서 지도 대신 전체 흐름(시퀀스)을 보여 주는지.
 export function showsSequence(guide: GuideFile, view: GuideView): boolean {
   if (!guide.sequence) return false
