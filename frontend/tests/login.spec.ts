@@ -241,6 +241,38 @@ test('MEG-407 AC-5 노트의 로그인 안내 시트에서 로그인하면 그 �
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
+for (const [name, path] of [['노트 목록', '/'], ['노트', '/notes/11']]) {
+  test(`MEG-407 AC-5 ${name}에서 오늘의 퀴즈를 눌러 로그인하면 퀴즈로 가고, 뒤로 가면 ${name}이다`, async ({ page }) => {
+    // 노트의 '오늘의 퀴즈'는 PC 폭 사이드바에만 있다.
+    if (path !== '/') await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(path)
+    await page.getByRole('button', { name: '오늘의 퀴즈' }).first().click()
+    await page.getByRole('dialog', { name: '로그인이 필요해요' }).getByRole('link', { name: '로그인' }).click()
+    await expect(page).toHaveURL(/\/login$/)
+    await submit(page, 'member@example.test', PASSWORD)
+    await expect(page).toHaveURL(/\/quiz$/)
+    await expect(account(page)).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.goBack()
+    await expect.poll(() => urlPart(page)).toBe(path)
+  })
+}
+
+test('MEG-407 AC-5 퀴즈 안내를 닫고 다른 안내에서 로그인하면 퀴즈가 아니라 보던 노트로 돌아간다', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/notes/11')
+  const prompt = page.getByRole('dialog', { name: '로그인이 필요해요' })
+  await page.getByRole('button', { name: '오늘의 퀴즈' }).first().click()
+  await expect(prompt).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(prompt).toBeHidden()
+  await page.getByRole('link', { name: 'ExampleTerm' }).click()
+  await page.getByRole('button', { name: '즐겨찾기', exact: true }).click()
+  await prompt.getByRole('link', { name: '로그인' }).click()
+  await submit(page, 'member@example.test', PASSWORD)
+  await expect(page).toHaveURL(/\/notes\/11$/)
+})
+
 test('MEG-407 내 정보를 주소로 연 방문자는 로그인한 뒤 내 정보로 돌아온다', async ({ page }) => {
   await page.goto('/me')
   await expect(page).toHaveURL(/\/login$/)

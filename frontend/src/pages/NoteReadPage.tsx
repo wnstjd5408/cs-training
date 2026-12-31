@@ -438,7 +438,7 @@ function NoteRead({ noteId }: { noteId: string }) {
   const askQuizLogin = (button: HTMLElement) => {
     lastTermLink.current = button
     closeOthers()
-    openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })
+    openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody, from: userPaths.quiz })
   }
   // 접고 펴면 본문 자리가 바뀌므로 고른 글 옆의 버튼을 지운다.
   const onToggleSidebar = () => {

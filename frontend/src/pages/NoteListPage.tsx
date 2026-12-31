@@ -95,7 +95,7 @@ function NoteList() {
 
   function quizEntry(className: string, visitorClassName: string, label: ReactNode = '오늘의 퀴즈') {
     return auth.role === 'visitor'
-      ? <button type="button" className={visitorClassName} onClick={() => openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })}>{label}</button>
+      ? <button type="button" className={visitorClassName} onClick={() => openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody, from: userPaths.quiz })}>{label}</button>
       : <Link className={className} to={userPaths.quiz}>{label}</Link>
   }
 

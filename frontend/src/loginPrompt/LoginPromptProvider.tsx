@@ -16,6 +16,7 @@ import styles from './LoginPromptProvider.module.css'
 export function LoginPromptProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const [body, setBody] = useState<string>(LOGIN_PROMPT_MESSAGES.body)
+  const [from, setFrom] = useState<string | undefined>(undefined)
   const [panel, setPanel] = useState(false)
   const [returnFocus, setReturnFocus] = useState<(() => HTMLElement | null) | undefined>(undefined)
   const wide = useWideLayout()
@@ -32,6 +33,7 @@ export function LoginPromptProvider({ children }: { children: ReactNode }) {
   const openLoginPrompt = useCallback((options?: LoginPromptOptions) => {
     // 호출마다 본문을 새로 정한다. 퀴즈 문구로 열었다 닫은 뒤 기본 호출을 해도 이전 문구가 남지 않는다.
     setBody(options?.body ?? LOGIN_PROMPT_MESSAGES.body)
+    setFrom(options?.from)
     setPanel(options?.panel ?? false)
     // 함수를 상태로 두려면 감싸서 넣는다(그냥 넣으면 갱신 함수로 읽힌다)
     setReturnFocus(options?.returnFocus ? () => options.returnFocus : undefined)
@@ -56,7 +58,7 @@ export function LoginPromptProvider({ children }: { children: ReactNode }) {
       <ResponsiveSheet open={open} onClose={() => setOpen(false)} title={LOGIN_PROMPT_MESSAGES.title} allowPanel={panel} returnFocus={returnFocus}>
         <p className={panelOpen ? styles.panelBody : styles.body}>{body}</p>
         <div className={panelOpen ? styles.panelActions : styles.actions}>
-          <LoginLink variant="primary" onClick={() => setOpen(false)}>{LOGIN_PROMPT_MESSAGES.login}</LoginLink>
+          <LoginLink from={from} variant="primary" onClick={() => setOpen(false)}>{LOGIN_PROMPT_MESSAGES.login}</LoginLink>
         </div>
       </ResponsiveSheet>
     </LoginPromptContext.Provider>
