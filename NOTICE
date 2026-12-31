@@ -1,0 +1,25 @@
+CS Training 서드파티 고지
+
+이 저장소에는 아래 서드파티 저작물이 들어 있습니다.
+
+--------------------------------------------------------------------------------
+Material Symbols Outlined (Google)
+--------------------------------------------------------------------------------
+
+출처: https://github.com/google/material-design-icons
+라이선스: Apache License 2.0
+라이선스 전문: LICENSES/Apache-2.0.txt
+쓰는 곳: frontend/src/guides/icons.ts (단계별 지도 가이드의 아이콘 SVG path)
+
+아이콘 이름:
+- admin_panel_settings
+- api
+- cable
+- computer
+- dns
+- fact_check
+- inventory_2
+- key
+- license
+- list_alt
+- person
