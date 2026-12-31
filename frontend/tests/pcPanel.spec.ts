@@ -7,9 +7,7 @@ const PC = { width: 1280, height: 800 }
 const term = (page: Page) => page.getByRole('link', { name: 'ExampleTerm' })
 const panel = (page: Page) => page.getByRole('dialog', { name: 'ExampleTerm' })
 
-// 설명이나 안내를 열면 사이드바가 접히며 본문이 0.2초 동안 옮겨 간다(MEG-398). 움직임이 끝난 뒤에 잰다.
 async function box(locator: Locator) {
-  await locator.page().waitForFunction(() => document.getAnimations().every((animation) => !(animation instanceof CSSTransition) || animation.playState !== 'running'))
   const result = await locator.boundingBox()
   if (!result) throw new Error('보이지 않는 요소다')
   return result

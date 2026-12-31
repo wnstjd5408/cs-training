@@ -571,6 +571,7 @@ test.describe('MEG-398 1261px', () => {
   }
 
   test('접을 때는 부드럽게 옮겨 가고, 창 폭이 바뀌거나 「동작 줄이기」를 켜면 바로 바뀐다', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
     await start(page)
     await expect(heading(page)).toHaveText('용어 노트')
     await watch(page)
@@ -591,6 +592,7 @@ test.describe('MEG-398 1261px', () => {
 
 // 폭 550px과 640px에서 줄 수가 달라지는 긴 노트로 본다. 재는 곳은 글자 높이 하나(약 28px)보다 적게 움직여야 한다.
 test.describe('MEG-398 읽던 자리', () => {
+  test.beforeEach(({ page }) => page.emulateMedia({ reducedMotion: 'no-preference' }))
   const topOf = (page: Page, text: string) => page.locator('[data-note-body] :is(p, li)').filter({ hasText: text }).last().evaluate((element) => element.getBoundingClientRect().top)
   const bodyHeight = (page: Page) => page.locator('[data-note-body]').evaluate((element) => element.getBoundingClientRect().height)
   // 고른 문단을 헤더 조금 아래에 두고, 바꾼 뒤 움직임이 끝났을 때 얼마나 옮겨졌는지 잰다.
@@ -735,6 +737,7 @@ test('MEG-398 노트 목록 1110px: 즐겨찾기 용어를 열면 잠시 접히�
 })
 
 test('MEG-398 노트 목록: 내려도 사이드바가 남고, 접으면 버튼이 가로줄로 바뀌며 목록이 부드럽게 옮겨 간다', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.setViewportSize({ width: 1110, height: 500 })
   const server = new Server()
   server.list = (route) => route.fulfill({ json: { subjects, notes: Array.from({ length: 40 }, (_, index) => ({ id: index + 100, title: `합성 노트 ${index}`, studied_on: null, subjects: [subjects[0]] })) } })
