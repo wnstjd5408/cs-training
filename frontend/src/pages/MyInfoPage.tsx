@@ -1,5 +1,5 @@
 // F4-5 내 정보(MEG-65). 로그인한 사용자의 표시 이름과 역할만 읽기 전용으로 보여 준다. 이메일은 MVP에서 뺐다.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import { AppHeader, Button, StateMessage } from '../components/index.ts'
@@ -33,11 +33,15 @@ export default function MyInfoPage() {
   }, [signedIn])
 
   // 계정 메뉴로 들어왔으면 브라우저 기록에서 한 칸 돌아간다. 연 화면이 자기 상태(가이드의 닫기 목적지, 목록의 과목·위치)를 그대로 되찾는다.
+  // 화면이 바뀌기 전에 한 번 더 눌러도 두 칸 돌아가지 않게 한 번만 이동한다.
+  const leaving = useRef(false)
   function goBack(event: MouseEvent) {
     const historyIndex = (window.history.state as { idx?: number } | null)?.idx ?? 0
     const fromMenu = Boolean((location.state as { from?: unknown } | null)?.from)
     if (!fromMenu || !(historyIndex > 0) || !isPlainClick(event)) return
     event.preventDefault()
+    if (leaving.current) return
+    leaving.current = true
     void navigate(-1)
   }
 

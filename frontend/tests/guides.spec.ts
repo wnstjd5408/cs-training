@@ -709,6 +709,15 @@ test('MEG-400 방문자의 가이드에는 계정 아이콘이 없다', async ({
   await expect(account(page)).toHaveCount(0)
 })
 
+test('MEG-400 방문자의 볼 수 없는 가이드는 PC에서도 헤더가 그대로다', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto('/guides/not-listed')
+  await expect(page.getByRole('heading', { level: 1, name: '이 가이드는 지금 볼 수 없어요' })).toBeVisible()
+  await expect(account(page)).toHaveCount(0)
+  // 로그인한 사용자의 넓은 헤더(왼쪽 여백 16px)가 아니라 원래 여백이다.
+  expect((await page.getByRole('banner').getByRole('link', { name: '목록' }).boundingBox())?.x).toBe(8)
+})
+
 test('MEG-400 가이드에서 내 정보를 다녀와도 닫기는 연 목록으로 돌아간다', async ({ page }) => {
   // 라우터의 기록 번호가 이어지도록 goInApp을 쓰지 않는다. 운영자는 로그인하면 바로 노트 목록으로 간다.
   await login(page, 'operator@example.test')
@@ -719,7 +728,8 @@ test('MEG-400 가이드에서 내 정보를 다녀와도 닫기는 연 목록으
   await account(page).click()
   await page.getByRole('menuitem', { name: '내 정보' }).click()
   await expect(page.getByRole('heading', { level: 1, name: '내 정보' })).toBeVisible()
-  await page.getByRole('link', { name: '돌아가기' }).click()
+  // 빠르게 두 번 눌러도 한 칸만 돌아간다
+  await page.getByRole('link', { name: '돌아가기' }).evaluate((el: HTMLElement) => { el.click(); el.click() })
   await expect(stepHeading(page, 0)).toBeVisible()
   await page.getByRole('button', { name: '닫기' }).click()
   await expect(page).toHaveURL(/\/\?subject_id=1$/)
