@@ -2,6 +2,8 @@
    줄 높이 36px는 1200px 이상에서만 쓰는 44px 규칙의 예외다(2026-12-30 디자인 승인). */
 .sidebar { flex: 0 0 248px; box-sizing: border-box; width: 248px; padding: var(--space-4) var(--space-3); border-right: 1px solid var(--surface-300); }
 .sidebar[hidden] { display: none; }
+/* 노트 읽기: 긴 노트를 내려도 헤더 아래에 남고, 항목이 창보다 길면 안에서 스크롤한다(MEG-393) */
+.sticky { position: sticky; top: var(--app-header-height); align-self: flex-start; height: calc(100svh - var(--app-header-height)); overflow-y: auto; }
 .group { margin-bottom: var(--space-4); }
 .heading { display: flex; align-items: center; min-height: 28px; margin: 0; padding: 0 var(--space-3); color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
 .list { margin: 0; padding: 0; list-style: none; }
@@ -54,6 +56,7 @@
   color: var(--ink);
   cursor: pointer;
 }
+.concealed { visibility: hidden; }
 .toggle:hover { background: var(--surface-200); }
 .toggle:active { background: var(--surface-300); }
 

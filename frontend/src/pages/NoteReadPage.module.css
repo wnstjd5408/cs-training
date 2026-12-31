@@ -39,3 +39,27 @@
     user-select: none;
   }
 }
+
+/* 왼쪽 사이드바가 있는 폭(MEG-393). useReadSidebarLayout의 값과 같아야 한다.
+   본문은 오른쪽 자리(--right)를 뺀 폭의 가운데에 두되 사이드바의 선에서 40px 이상 띄운다. 그래서 창이 넓으면 접고 펴도 본문이 움직이지 않는다.
+   오른쪽 자리는 위의 margin-right와 같은 값이다. 본문 폭에서 이미 뺐으므로 여백이 함께 걸려도 넘치지 않는다. */
+@media (min-width: 1440px) {
+  .layout {
+    --side: 248px;
+    --right: 0px;
+    --left: max(var(--side) + var(--gutter), (100% - var(--right) - 640px) / 2);
+    display: flex;
+    min-height: calc(100svh - var(--app-header-height));
+  }
+  .sidebarClosed { --side: 0px; }
+  .panelOpen .layout { --right: var(--agent-panel-width, 480px); }
+  .floatingOpen .layout { --right: calc(420px + var(--space-6)); }
+  .reserved:has([data-note-body] a[data-term-id]) .layout { --right: max(480px, var(--agent-panel-width, 480px)); }
+  .main {
+    flex: none;
+    box-sizing: border-box;
+    width: min(640px, 100% - var(--left) - var(--right) - var(--gutter));
+    margin-left: calc(var(--left) - var(--side));
+    padding-inline: 0;
+  }
+}
