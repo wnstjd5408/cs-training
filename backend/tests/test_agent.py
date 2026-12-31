@@ -164,9 +164,9 @@ class AgentFake(FakeSupabase):
             if max_seq is not None and row["seq"] > max_seq:
                 continue
             sources = sorted((dict(s) for s in self.sources if s["turn_id"] == row["id"]), key=lambda s: s["ref"])
-            rows.append({**row, "ai_turn_sources": [{k: s[k] for k in ("ref", "source_kind", "source_id",
+            rows.append({**row, "ai_turn_sources": [{k: s.get(k) for k in ("ref", "source_kind", "source_id",
                                                                          "cited_revision", "title", "section",
-                                                                         "excerpt")} for s in sources]})
+                                                                         "excerpt", "url")} for s in sources]})
         return rows
 
     def expire_agent_turns(self, user_id, conversation_id, lapsed_before, now_iso):

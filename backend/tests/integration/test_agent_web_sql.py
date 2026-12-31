@@ -133,6 +133,15 @@ def test_finish_keeps_the_web_state_the_app_wrote_earlier(clean):
     assert web_state(clean, second) == "cancelled|t|skipped|too_long"
 
 
+def test_a_turn_stopped_without_the_request_mark_stays_unrequested(clean):
+    """앱이 web_requested를 적지 못한 턴이 먼저 중단되면, 늦은 저장은 아무것도 바꾸지 않는다(MEG-389)."""
+    a = new_user(clean)
+    first = running_turn(clean, a)
+    assert app(clean, f"select public.agent_finish_turn('{a}', '{first}', 'cancelled');") == "t"
+    assert app(clean, finish_call(a, first, [NOTE, WEB], ", p_web_status => 'cited'")) == "f"
+    assert web_state(clean, first) == "cancelled|f|-|-"
+
+
 @pytest.mark.parametrize("change", [
     {"url": None}, {"excerpt": None}, {"excerpt": ""}, {"paragraph_snapshot": "발췌를 두 곳에 저장"},
     {"source_kind": "note"}, {"source_kind": "note", "url": None}, {"source_kind": "other"},

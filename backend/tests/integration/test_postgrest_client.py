@@ -616,6 +616,45 @@ def test_agent_turns(stack, client):
     assert [row["seq"] for row in client.list_agent_turns(user, conversation, 2)] == [1, 2]
 
 
+def test_agent_web_search(stack, client):
+    """웹 검색 예약·기록·세기와 웹 출처 저장(MEG-389)."""
+    user, other = new_user(stack), new_user(stack)
+    conversation = new_conversation(client, user)
+    turn = client.claim_agent_turn(claim_payload(user, conversation))["turn_id"]
+    client.request_agent_turn_web(other, turn)
+    assert client.list_agent_turns(user, conversation)[0]["web_requested"] is False
+    client.request_agent_turn_web(user, turn)
+    [row] = client.list_agent_turns(user, conversation)
+    assert (row["web_requested"], row["web_status"], row["web_reason"]) == (True, None, None)
+
+    today = datetime.fromisoformat(stack.value("select (now() at time zone 'Asia/Seoul')::date")).date()
+    tomorrow = today + timedelta(days=1)
+    total = client.count_web_searches(today, tomorrow)
+    assert client.reserve_web_search(other, turn, 10, 3000, Decimal("0.007")) == "not_running"
+    assert client.reserve_web_search(user, turn, 10, 3000, Decimal("0.007")) == "reserved"
+    assert client.reserve_web_search(user, turn, 10, 3000, Decimal("0.007")) == "exists"
+    assert client.count_web_searches(today, tomorrow) == total + 1
+    assert client.count_web_searches(today, tomorrow, user_id=user) == 1
+    assert client.count_web_searches(today, tomorrow, user_id=other) == 0
+    assert client.count_web_searches(tomorrow, tomorrow + timedelta(days=1), user_id=user) == 0
+    client.finish_web_search(turn, "ok", 10, 3, in_utc())
+    client.finish_web_search(turn, "failed", None, None, in_utc())  # 끝난 기록은 그대로다
+    assert stack.value(f"select concat_ws(',', status, result_count, kept_count, cost_usd, finished_at is not null) "
+                       f"from public.ai_web_searches where turn_id = '{turn}'") == "ok,10,3,0.007000,t"
+
+    source = {"ref": 1, "source_kind": "web", "source_id": "web:" + "0" * 64, "cited_revision": "2026-12-30T00:00:00Z",
+              "title": "제목", "excerpt": "발췌", "url": "https://web.dev/a"}
+    assert client.finish_agent_turn({"p_user_id": user, "p_turn_id": turn, "p_status": "completed", "p_result": {"답": 1},
+                                     "p_sources": [source], "p_web_status": "cited", "p_web_reason": None}) is True
+    [row] = client.list_agent_turns(user, conversation)
+    assert (row["web_status"], row["web_reason"]) == ("cited", None)
+    assert (row["ai_turn_sources"][0]["url"], row["ai_turn_sources"][0]["excerpt"]) == ("https://web.dev/a", "발췌")
+
+    second = client.claim_agent_turn(claim_payload(user, conversation))["turn_id"]
+    assert client.reserve_web_search(user, second, 1, 3000, Decimal("0.007")) == "daily_limit"
+    assert client.reserve_web_search(user, second, 10, 1, Decimal("0.007")) == "monthly_limit"
+
+
 def test_a_custom_error_code_arrives_in_the_body(stack, client):
     """설계 9절의 미확인 항목: 함수가 올린 MEG02가 PostgREST를 지나도 본문 code로 온다."""
     payload = claim_payload(new_user(stack), str(uuid.uuid4()))

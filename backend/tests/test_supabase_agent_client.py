@@ -4,6 +4,8 @@
 """
 
 import json
+from datetime import date
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -110,7 +112,8 @@ def test_listing_turns_reads_sources_without_internal_columns():
     assert first["order"] == "seq.asc" and first["ai_turn_sources.order"] == "ref.asc"
     assert "seq" not in first and second["seq"] == "lte.4"
     select = first["select"]
-    assert "ai_turn_sources(ref,source_kind,source_id,cited_revision,title,section,excerpt)" in select
+    assert "ai_turn_sources(ref,source_kind,source_id,cited_revision,title,section,excerpt,url)" in select
+    assert "web_requested,web_status,web_reason" in select
     for internal in ("ledger_id", "model_id", "prompt_version", "retrieval_version", "paragraph_snapshot",
                      "idempotency_key", "reply"):
         assert internal not in select
@@ -306,6 +309,56 @@ def test_touching_a_turn_is_a_conditional_update_on_running():
     assert json.loads(first.content) == {"step": "retrieve", "lease_expires_at": lease, "paragraph_count": 2}
     # 문단 수를 모르는 단계에서는 이미 적은 값을 지우지 않는다.
     assert json.loads(second.content) == {"step": "compose", "lease_expires_at": lease}
+
+
+def test_marking_a_turn_as_a_web_question_updates_only_the_running_turn():
+    client, seen = recording_client([httpx.Response(204), httpx.Response(500)])
+    client.request_agent_turn_web(USER_ID, TURN)
+    params = dict(seen[0].url.params)
+    assert seen[0].method == "PATCH" and seen[0].url.path == "/rest/v1/ai_turns"
+    assert params == {"id": f"eq.{TURN}", "user_id": f"eq.{USER_ID}", "status": "eq.running"}
+    assert json.loads(seen[0].content) == {"web_requested": True}
+    with pytest.raises((SupabaseConfigError, SupabaseUnavailable)):
+        client.request_agent_turn_web(USER_ID, TURN)
+
+
+def test_reserving_a_web_search_passes_the_limits_and_the_exact_cost():
+    client, seen = recording_client([httpx.Response(200, json="reserved")])
+    assert client.reserve_web_search(USER_ID, TURN, 10, 3000, Decimal("0.007")) == "reserved"
+    assert seen[0].url.path == "/rest/v1/rpc/ai_web_reserve"
+    assert json.loads(seen[0].content) == {
+        "p_user_id": USER_ID, "p_turn_id": TURN, "p_user_daily_limit": 10, "p_monthly_limit": 3000, "p_cost_usd": "0.007",
+    }
+
+
+def test_finishing_a_web_search_never_overwrites_a_finished_record():
+    client, seen = recording_client([httpx.Response(204), httpx.Response(400)])
+    client.finish_web_search(TURN, "ok", 10, 3, "2026-12-30T00:00:00.000000Z")
+    assert seen[0].method == "PATCH" and seen[0].url.path == "/rest/v1/ai_web_searches"
+    assert dict(seen[0].url.params) == {"turn_id": f"eq.{TURN}", "status": "eq.reserved"}
+    assert json.loads(seen[0].content) == {
+        "status": "ok", "result_count": 10, "kept_count": 3, "finished_at": "2026-12-30T00:00:00.000000Z",
+    }
+    with pytest.raises(SupabaseConfigError):
+        client.finish_web_search(TURN, "failed", None, None, "2026-12-30T00:00:00.000000Z")
+
+
+def test_counting_web_searches_uses_the_exact_total_and_not_the_returned_rows():
+    client, seen = recording_client([
+        httpx.Response(206, json=[{"turn_id": TURN}], headers={"Content-Range": "0-0/2999"}),
+        httpx.Response(200, json=[], headers={"Content-Range": "*/0"}),
+        httpx.Response(200, json=[]),
+    ])
+    first, end = date(2026, 12, 1), date(2027, 1, 1)
+    assert client.count_web_searches(first, end) == 2999
+    assert client.count_web_searches(first, end, user_id=USER_ID) == 0
+    params = dict(seen[0].url.params)
+    assert params == {"select": "turn_id", "and": "(kst_date.gte.2026-12-01,kst_date.lt.2027-01-01)", "limit": "1"}
+    assert seen[0].headers["Prefer"] == "count=exact"
+    assert dict(seen[1].url.params)["user_id"] == f"eq.{USER_ID}"
+    # 전체 수를 읽지 못하면 0으로 보지 않는다.
+    with pytest.raises(SupabaseConfigError):
+        client.count_web_searches(first, end)
 
 
 def test_finishing_a_turn_calls_the_conditional_finish_function():
