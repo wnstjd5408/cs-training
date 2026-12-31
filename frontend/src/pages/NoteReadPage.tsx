@@ -6,7 +6,7 @@ import type { NoteReadResponse } from '../api/types.ts'
 import { AccountMenu } from '../account/AccountMenu.tsx'
 import { useAuth } from '../auth/useAuth.ts'
 import { AiExplainSheet } from '../ai/AiExplainSheet.tsx'
-import { useReadSidebarLayout, useWideLayout } from '../components/useWideLayout.ts'
+import { isReadSidebarWidth, useReadSidebarLayout, useWideLayout } from '../components/useWideLayout.ts'
 import { toCodePointRange } from '../ai/explain.ts'
 import { AppHeader, Button, LinkButton, SelectionAction, StateMessage } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
@@ -117,13 +117,14 @@ function NoteRead({ noteId }: { noteId: string }) {
   const [agentOpen, setAgentOpen] = useState(false)
   // PC 패널 보기의 폭(MEG-285). 기억하지 않고 패널을 닫으면 기본 폭으로 되돌린다(사람 결정). 화면을 줄여 최대를 넘으면 최대로 맞춘다.
   const [agentWidth, setAgentWidth] = useState(PANEL_WIDTH_DEFAULT)
-  // 사이드바가 펼쳐지거나 창이 1440px를 넘어 새로 생길 때도 맞춘다. 브라우저가 resize를 미디어 쿼리 변경보다 먼저 알려 resize만으로는 늦다.
+  // 사이드바를 펼칠 때도 맞춘다. 브라우저가 resize를 미디어 쿼리 변경보다 먼저 알리므로, 사이드바가 있는지는 그린 값이 아니라 그때의 창 폭으로 정한다.
+  // 그러지 않으면 창을 1440px 아래로 줄일 때 곧 사라질 사이드바 폭까지 빼서 패널이 좁아진 채로 남는다.
   useLayoutEffect(() => {
-    const fit = () => setAgentWidth((current) => clampPanelWidth(current, viewportWidth() - sidebarWidth))
+    const fit = () => setAgentWidth((current) => clampPanelWidth(current, viewportWidth() - (isReadSidebarWidth() && !sidebarClosed ? READ_SIDEBAR_WIDTH : 0)))
     if (sidebarWidth > 0) fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
-  }, [sidebarWidth])
+  }, [sidebarWidth, sidebarClosed])
   const [agentUi, setAgentUi] = useState<AgentUi>(INITIAL_AGENT_UI)
   const onAgentUi = useCallback((patch: Partial<AgentUi> | ((ui: AgentUi) => Partial<AgentUi>)) => setAgentUi((previous) => ({ ...previous, ...(typeof patch === 'function' ? patch(previous) : patch) })), [])
   const [agentSource, setAgentSource] = useState<OpenSource | null>(null)

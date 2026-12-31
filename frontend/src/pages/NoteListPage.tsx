@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { apiFetch, isApiError } from '../api/client.ts'
 import type { NoteListResponse } from '../api/types.ts'
+import { currentSession } from '../auth/sessionGeneration.ts'
 import { useAuth } from '../auth/useAuth.ts'
 import { AppHeader, Button, LinkButton, NoteListItem, StateMessage } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
@@ -22,6 +23,7 @@ import { SidebarFavorites } from './SidebarFavorites.tsx'
 import { SidebarIcon } from './SidebarIcon.tsx'
 import sidebarStyles from './NoteListSidebar.module.css'
 import { useSidebarClosed } from './sidebarState.ts'
+import { rememberSubjects } from './sidebarSubjects.ts'
 import styles from './NoteListPage.module.css'
 
 type Result = { query: string; data: NoteListResponse } | { query: string; error: string }
@@ -61,11 +63,13 @@ function NoteList() {
   useEffect(() => {
     if (auth.status === 'loading') return
     const controller = new AbortController()
+    const session = currentSession()
     apiFetch<NoteListResponse>('/api/notes', {
       query: { subject_id: subject || undefined }, signal: controller.signal,
     }).then((data) => {
       if (controller.signal.aborted) return
       setSubjects(data.subjects)
+      rememberSubjects(session, auth.role, data.subjects)
       setResult({ query, data })
     }).catch((error: unknown) => {
       if (controller.signal.aborted || handleMaintenance(error)) return
@@ -75,7 +79,7 @@ function NoteList() {
       setResult({ query, error: message })
     })
     return () => controller.abort()
-  }, [subject, query, auth.status, handleMaintenance])
+  }, [subject, query, auth.status, auth.role, handleMaintenance])
 
   function withSubject(previous: URLSearchParams, id?: number) {
     const next = new URLSearchParams(previous)

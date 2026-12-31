@@ -4,7 +4,7 @@ import type { Page, Route } from '@playwright/test'
 // MEG-393 PC 노트 읽기(1440px 이상)의 왼쪽 사이드바. playwright.notes.config.ts(가짜 API 끔)에서 합성 HTTP 응답으로 돈다.
 // 'AI에게 질문' 패널·떠 있는 창·전체 화면과 함께 쓰는 경우는 agentPanelResize.spec.ts가 본다.
 // 자리와 폭은 스크롤 막대를 뺀 폭(clientWidth)으로 계산해 비교한다.
-type Role = 'visitor' | 'member'
+type Role = 'visitor' | 'member' | 'operator'
 const LABELS = ['TLS', 'DNS', '캐시']
 const error = (code: string) => ({ error: { code, message: '합성 오류', request_id: 'r' } })
 const subjects = [{ id: 1, name: '네트워크', note_count: 2 }, { id: 2, name: 'AI', note_count: 1 }]
@@ -18,6 +18,8 @@ const NOTES: Record<number, { title: string; body: string; term: boolean }> = {
 
 class Server {
   role: Role = 'member'
+  meStatus = 200
+  subjects = subjects
   calls: string[] = []
   list: ((route: Route) => Promise<void>) | null = null
   note: ((route: Route) => Promise<void>) | null = null
@@ -30,10 +32,12 @@ class Server {
     await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
       const path = new URL(route.request().url()).pathname
       this.calls.push(`${route.request().method()} ${path}`)
+      if (path === '/api/me' && this.meStatus !== 200) return route.fulfill({ status: this.meStatus, json: error('internal_error') })
+      if (path === '/api/auth/logout') { this.role = 'visitor'; return route.fulfill({ status: 204 }) }
       if (path === '/api/me') return route.fulfill({ json: this.role === 'visitor' ? { authenticated: false } : { authenticated: true, role: this.role, display_name: '합성 사용자' } })
       if (path === '/api/notes') {
         if (this.list) return this.list(route)
-        return route.fulfill({ json: { subjects, notes: Object.entries(NOTES).map(([id, note]) => ({ id: Number(id), title: note.title, studied_on: null, subjects: [subjects[0]] })) } })
+        return route.fulfill({ json: { subjects: this.role === 'operator' ? [...this.subjects, { id: 9, name: '운영자만 보는 과목', note_count: 0 }] : this.subjects, notes: Object.entries(NOTES).map(([id, note]) => ({ id: Number(id), title: note.title, studied_on: null, subjects: [subjects[0]] })) } })
       }
       const id = Number(path.split('/').at(-1))
       if (path.startsWith('/api/notes/')) {
@@ -119,6 +123,14 @@ for (const width of [390, 1024, 1200, 1439]) {
     await expect(sidebar(page)).toHaveCount(0)
     await expect(toggle(page)).toHaveCount(0)
     expect(server.count('GET /api/notes')).toBe(0)
+    // 사이드바를 넣기 전과 같은 자리다(용어가 있는 노트는 1200px 이상에서 오른쪽 480px를 비운다)
+    const client = await page.evaluate(() => document.documentElement.clientWidth)
+    const gutter = width < 1024 ? 16 : 40
+    const free = client - (width >= 1200 ? 480 : 0)
+    const expectedWidth = Math.min(640, free - 2 * gutter)
+    const rect = await column(page)
+    expect(rect.width).toBe(expectedWidth)
+    expect(Math.abs(rect.x - (free - expectedWidth) / 2)).toBeLessThanOrEqual(1)
   })
 }
 
@@ -332,5 +344,71 @@ test.describe('1440px', () => {
       await expect(login(page)).toBeHidden()
       if (opener === 'note') await expect(noteTerm(page)).toBeFocused()
     }
+  })
+
+  test('로그아웃하면 운영자의 과목이 비로그인 화면에 남지 않는다', async ({ page }) => {
+    await start(page, '/notes/11', (item) => { item.role = 'operator' })
+    const secret = sidebar(page).getByRole('link', { name: /운영자만 보는 과목/ })
+    await expect(secret).toBeVisible()
+    await page.getByRole('button', { name: '내 계정' }).click()
+    await page.getByRole('menuitem', { name: '로그아웃' }).click()
+    await page.goto('/notes/11')
+    await expect(sidebar(page).getByRole('button', { name: '오늘의 퀴즈' })).toBeVisible()
+    await expect(sidebar(page).getByRole('link', { name: /네트워크/ })).toBeVisible()
+    await expect(secret).toHaveCount(0)
+  })
+
+  test('로그아웃 확인이 실패하면 설명은 닫히고 포커스는 계정 메뉴에 남으며, 과목은 새로 받을 때까지 비운다', async ({ page }) => {
+    const server = await start(page, '/notes/11', (item) => { item.role = 'operator' })
+    const secret = sidebar(page).getByRole('link', { name: /운영자만 보는 과목/ })
+    await expect(secret).toBeVisible()
+    await noteTerm(page).click()
+    await fold(page).click()
+    await favorite(page, 'TLS').click()
+    await expect(sheet(page, 'TLS')).toBeVisible()
+    server.meStatus = 500
+    await page.getByRole('button', { name: '내 계정' }).click()
+    await page.getByRole('menuitem', { name: '로그아웃' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(secret).toHaveCount(0)
+    expect(await page.evaluate(() => document.activeElement?.closest('header') !== null && document.activeElement !== document.body)).toBe(true)
+  })
+
+  test('노트 목록이 새로 받은 노트 수를 읽기 화면도 쓴다', async ({ page }) => {
+    const server = await start(page)
+    await expect(sidebar(page).getByRole('link', { name: /네트워크/ })).toContainText('2')
+    server.subjects = [{ id: 1, name: '네트워크', note_count: 9 }]
+    await page.getByRole('link', { name: '목록', exact: true }).click()
+    await expect(sidebar(page).getByRole('link', { name: /네트워크/ })).toContainText('9')
+    await page.getByRole('link', { name: /용어 노트/ }).click()
+    await expect(heading(page)).toHaveText('용어 노트')
+    await expect(sidebar(page).getByRole('link', { name: /네트워크/ })).toContainText('9')
+  })
+
+  test('AI 설명과 즐겨찾기 설명은 하나만 열리고, 글을 고른 채 사이드바를 접으면 선택 버튼이 사라진다', async ({ page }) => {
+    await start(page, '/notes/12')
+    const ai = page.getByRole('button', { name: 'AI 설명', exact: true })
+    const select = () => page.locator('[data-note-body] p').first().dblclick({ position: { x: 20, y: 12 } })
+    await select()
+    await expect(ai).toBeVisible()
+    await toggle(page).click()
+    await expect(ai).toHaveCount(0)
+    await toggle(page).click()
+    await fold(page).click()
+    await favorite(page, 'TLS').click()
+    await expect(sheet(page, 'TLS')).toBeVisible()
+    await select()
+    await ai.click()
+    await expect(sheet(page, 'TLS')).toBeHidden()
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    await favorite(page, 'TLS').click()
+    await expect(sheet(page, 'TLS')).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+  })
+
+  test('로그인한 사용자가 오늘의 퀴즈를 누르면 퀴즈로 간다', async ({ page }) => {
+    await start(page)
+    await sidebar(page).getByRole('link', { name: '오늘의 퀴즈' }).click()
+    await expect(page).toHaveURL(/\/quiz$/)
   })
 })

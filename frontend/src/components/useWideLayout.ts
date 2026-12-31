@@ -28,6 +28,9 @@ export function useSidebarLayout(): boolean {
   return useSyncExternalStore(subscribeSidebar, () => window.matchMedia(SIDEBAR_QUERY).matches, () => false)
 }
 
+// 지금 창 폭으로 바로 답한다. resize는 위 훅이 다시 그리기 전에 오므로, 그 안에서 폭을 계산할 때 쓴다.
+export const isReadSidebarWidth = () => window.matchMedia(READ_SIDEBAR_QUERY).matches
+
 export function useReadSidebarLayout(): boolean {
-  return useSyncExternalStore(subscribeReadSidebar, () => window.matchMedia(READ_SIDEBAR_QUERY).matches, () => false)
+  return useSyncExternalStore(subscribeReadSidebar, isReadSidebarWidth, () => false)
 }

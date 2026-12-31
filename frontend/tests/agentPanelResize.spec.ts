@@ -261,8 +261,11 @@ test('MEG-393 사이드바를 펼치면 패널 최대 폭이 248px 줄고, 펴�
   await readToggle(page).click()
   await expectWidth(page, panel, max)
 
-  await page.setViewportSize({ width: 1439, height: 900 })
+  // 창을 1440px 아래로 줄여 사이드바가 사라질 때, 그 폭까지 빼서 패널을 더 좁히지 않는다
+  await page.setViewportSize({ width: 1300, height: 900 })
   await expect(readSidebar(page)).toHaveCount(0)
+  await expectWidth(page, panel, max)
+  await page.setViewportSize({ width: 1439, height: 900 })
   await handle(page).focus()
   await page.keyboard.press('End')
   await expectWidth(page, panel, 720)
@@ -312,4 +315,14 @@ test('MEG-393 패널을 연 채 즐겨찾기 용어를 누르면 패널을 닫�
   await expect(term).toBeHidden()
   await expect(input(again)).toHaveValue('쓰던 질문')
   await expect(page.getByRole('dialog')).toHaveCount(1)
+})
+
+test('MEG-393 사이드바를 펼친 채 창을 크게 줄였다가 되돌려도 패널은 기본 480px로 열린다', async ({ page }) => {
+  await login(page, { width: 1920, height: 900 })
+  await expect(readSidebar(page)).toBeVisible()
+  await page.setViewportSize({ width: 1040, height: 900 })
+  await expect(readSidebar(page)).toHaveCount(0)
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await expect(readSidebar(page)).toBeVisible()
+  await expectWidth(page, await openPanel(page), 480)
 })
