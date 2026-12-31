@@ -112,12 +112,14 @@ def test_tables_constraints_and_indexes_match_the_design(database):
         ("id", "user_id", "origin", "note_id", "note_revision", "wiki_ref", "topic_label", "created_at", "last_active_at")
     ] + [
         "ai_turn_sources." + c for c in
-        ("turn_id", "ref", "source_kind", "source_id", "cited_revision", "title", "section", "excerpt", "paragraph_snapshot")
+        ("turn_id", "ref", "source_kind", "source_id", "cited_revision", "title", "section", "excerpt", "paragraph_snapshot",
+         "url")
     ] + [
         "ai_turns." + c for c in
         ("id", "conversation_id", "user_id", "seq", "idempotency_key", "question_kind", "question_text", "preset",
          "from_turn_id", "reply", "retry_of_turn_id", "status", "failure", "step", "paragraph_count", "result",
-         "ledger_id", "model_id", "prompt_version", "retrieval_version", "lease_expires_at", "created_at", "finished_at")
+         "ledger_id", "model_id", "prompt_version", "retrieval_version", "lease_expires_at", "created_at", "finished_at",
+         "web_requested", "web_status", "web_reason")
     ]
 
     indexes = sql(database, """

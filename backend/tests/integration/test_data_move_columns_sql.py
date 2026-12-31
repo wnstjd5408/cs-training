@@ -19,8 +19,8 @@ pytestmark = pytest.mark.skipif(not CONTAINER, reason="dedicated local PostgreSQ
 
 # profiles.user_id와 그 값을 참조하는 외래 키의 열. 이전할 때 새 ID로 바꾼다.
 USER_COLUMNS = {
-    "ai_conversations.user_id", "ai_turns.user_id", "ai_usage_ledger.user_id", "favorite_events.user_id", "favorites.user_id",
-    "glossary_entries.updated_by", "profiles.user_id", "quiz_sets.user_id", "reports.user_id", "term_views.user_id",
+    "ai_conversations.user_id", "ai_turns.user_id", "ai_usage_ledger.user_id", "ai_web_searches.user_id", "favorite_events.user_id",
+    "favorites.user_id", "glossary_entries.updated_by", "profiles.user_id", "quiz_sets.user_id", "reports.user_id", "term_views.user_id",
 }
 # 글자 안에 사용자 ID가 섞인 열. move.sql이 앞부분을 바꾼다.
 USER_ID_IN_TEXT = {"ai_usage_ledger.idempotency_key"}
@@ -29,10 +29,11 @@ OTHER_COLUMNS = {
     "ai_conversation_selections": "conversation_id id text_snapshot",
     "ai_conversations": "id origin topic_label wiki_ref",
     "ai_explanations": "body model prompt_version review_status sentence_hash term_key_snapshot",
-    "ai_turn_sources": "cited_revision excerpt paragraph_snapshot section source_id source_kind title turn_id",
+    "ai_turn_sources": "cited_revision excerpt paragraph_snapshot section source_id source_kind title turn_id url",
     "ai_turns": "conversation_id failure from_turn_id id idempotency_key model_id preset prompt_version question_kind question_text "
-                "reply result retrieval_version retry_of_turn_id status step",
+                "reply result retrieval_version retry_of_turn_id status step web_reason web_status",
     "ai_usage_ledger": "kind settle_basis status",
+    "ai_web_searches": "status turn_id",
     "glossary_entries": "body_markdown",
     "glossary_images": "alt storage_path",
     "note_images": "alt notion_block_id storage_path",
