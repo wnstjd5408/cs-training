@@ -1,0 +1,43 @@
+/* '웹도 함께 찾기'(MEG-390). 크기·간격·글자는 캔버스 F6-24 보드를 따른다. */
+
+/* + 메뉴(F6-24a): 입력 칸 바로 위에 띄운다. 자리는 AgentPanel의 .composerAnchor 기준이다 */
+.menu { position: absolute; left: 0; bottom: calc(100% + var(--space-2)); z-index: 2; box-sizing: border-box; width: 100%; max-width: 360px; padding: var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-md); background: var(--surface-200); }
+.switch { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: 44px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 22px; font-weight: 600; text-align: left; cursor: pointer; }
+.switch[aria-disabled='true'] { color: var(--ink-muted); cursor: not-allowed; }
+.switchName { flex: 1; }
+.unavailable { color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
+.track { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: flex-start; box-sizing: border-box; width: 40px; height: 24px; padding: 3px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--surface-200); }
+.knob { width: 16px; height: 16px; border-radius: 50%; background: var(--line-strong); }
+.switch[aria-checked='true'] .track { justify-content: flex-end; border-color: var(--ink); background: var(--ink); }
+.switch[aria-checked='true'] .knob { background: var(--surface-200); }
+.tip { margin: 0; padding: 0 var(--space-2) var(--space-2) 40px; color: var(--ink-muted); font-size: 13px; line-height: 18px; }
+
+/* 입력 칸의 '웹 ×'(F6-24p): 보이는 알약보다 누르는 높이(44px)를 넓게 둔다 */
+.chipButton { display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+.chip { display: inline-flex; align-items: center; gap: var(--space-2); padding: 3px var(--space-3); border: 1px solid var(--ink); border-radius: var(--radius-pill); font-size: 13px; line-height: 18px; font-weight: 600; }
+
+/* 진행 단계(F6-24b·F6-24d) */
+.stepIcon { flex-shrink: 0; margin-top: 1px; }
+.searching { flex-shrink: 0; height: 20px; margin-top: 1px; animation: web-pulse 1.4s ease-in-out infinite; }
+@keyframes web-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .searching { animation: none; } }
+.found { margin: var(--space-1) 0 0; padding: 0; list-style: none; }
+.foundItem { display: flex; align-items: center; gap: var(--space-2); padding: 3px 0; font-size: 13px; line-height: 20px; }
+.foundTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foundSite { flex-shrink: 0; max-width: 50%; overflow: hidden; color: var(--ink-muted); text-overflow: ellipsis; white-space: nowrap; }
+
+/* 참고 자료(F6-24c) */
+/* 제목 '참고 자료'와 묶음 이름 사이 */
+.references { margin-top: var(--space-2); }
+.group { color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
+.docs { margin-bottom: var(--space-3); border-bottom: 1px solid var(--surface-300); }
+.doc { display: flex; align-items: center; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 22px; font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.webs { margin: 0; padding: 0; list-style: none; }
+.web { display: flex; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--surface-300); }
+.web:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.webBody { min-width: 0; }
+.webLink, .webName { display: inline-block; font-size: 14px; line-height: 22px; font-weight: 600; }
+/* 줄 간격을 바꾸지 않고 터치 목표만 위아래로 넓힌다 */
+.webLink { margin: -11px 0; padding: 11px 0; color: var(--ink); text-underline-offset: 3px; }
+.webMeta { color: var(--ink-muted); font-size: 13px; line-height: 18px; }
+.excerpt { margin-top: var(--space-1); }

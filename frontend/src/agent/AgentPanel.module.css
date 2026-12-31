@@ -228,6 +228,18 @@
 .composer { display: flex; align-items: flex-end; gap: var(--space-3); box-sizing: border-box; padding: var(--space-1); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface-100); }
 .composer:has(textarea:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
 .input { flex: 1; min-width: 0; box-sizing: border-box; padding: var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font: inherit; font-size: 16px; line-height: 24px; resize: none; }
+/* + 버튼이 있으면(MEG-390, F6-24) 글 아래에 조작 줄을 따로 둔다. 없으면 위의 한 줄 배치 그대로다. */
+.composerAnchor { position: relative; }
+.composerStacked { flex-direction: column; align-items: stretch; gap: 0; }
+.composerStacked .input { flex: none; width: 100%; }
+.composerRow { display: flex; align-items: center; gap: var(--space-2); }
+.composerSpace { flex: 1; }
+.plus { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--ink); cursor: pointer; }
+.plus[aria-expanded='true'] { background: var(--surface-300); }
+.composerNote { margin: 0; color: var(--ink-muted); font-size: 13px; line-height: 18px; }
+.mobileComposerArea .composerNote { margin-top: var(--space-1); }
+.badges { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.stepBody { flex: 1; min-width: 0; }
 .input:focus-visible { outline: none; }
 .input::placeholder { color: var(--ink-muted); }
 .send { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 44px; height: 44px; padding: 0; border: 1px solid var(--ink); border-radius: var(--radius-md); background: var(--ink); color: var(--surface-200); cursor: pointer; }

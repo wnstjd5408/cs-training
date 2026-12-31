@@ -108,6 +108,7 @@ export function toTurnEvent(message: SseMessage): TurnEvent | null {
   switch (message.event) {
     case 'turn':
     case 'step':
+    case 'web':
     case 'result':
     case 'error': {
       const data = JSON.parse(message.data) as unknown
