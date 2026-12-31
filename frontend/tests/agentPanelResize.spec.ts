@@ -65,8 +65,14 @@ async function openPanel(page: Page): Promise<Locator> {
 const handle = (page: Page) => page.getByRole('separator', { name: 'AI에게 질문 패널 폭' })
 const input = (panel: Locator) => panel.getByRole('textbox')
 const widthOf = (locator: Locator) => locator.evaluate((element) => Math.round(element.getBoundingClientRect().width))
-// 노트 본문 오른쪽에 비어 있는 폭. 본문은 비운 자리에서 40px를 더 띄운다. 사이드바가 접히는 0.2초 동안 바뀌므로 poll로 잰다.
-const noteFree = (page: Page) => page.locator('main').first().evaluate((element) => Math.round(document.documentElement.clientWidth - element.getBoundingClientRect().right))
+// 노트 본문의 자리가 배치 규칙(MEG-398)과 몇 px 다른지 잰다. right는 오른쪽에 비워야 할 폭이다. 사이드바가 접히는 0.2초 동안 바뀌므로 poll로 잰다.
+const noteOff = (page: Page, right: number) => page.locator('main').first().evaluate((element, right) => {
+  const client = document.documentElement.clientWidth
+  const open = window.matchMedia('(min-width: 1360px)').matches && localStorage.getItem('note-list.sidebar') !== 'closed'
+  const left = Math.max((open ? 248 : 0) + 40, (client - right - 640) / 2)
+  const rect = element.getBoundingClientRect()
+  return Math.max(Math.abs(rect.x - left), Math.abs(rect.width - Math.min(640, client - left - right - 40)))
+}, right)
 
 // 손잡이를 dx만큼 끈다(음수면 왼쪽 = 넓힘). 손잡이 안쪽 가운데를 잡는다.
 async function drag(page: Page, dx: number) {
@@ -86,7 +92,7 @@ async function expectWidth(page: Page, panel: Locator, width: number) {
   expect(await widthOf(panel)).toBe(width)
   // 노트 본문은 패널 폭만큼 비운다(가리지 않음, F6-21b). 사전 용어가 있는 노트는 1200px 이상에서 480px보다 좁혀도 480px를 비워 둔다(MEG-372).
   const reserved = await page.evaluate(() => window.matchMedia('(min-width: 1200px)').matches)
-  await expect.poll(() => noteFree(page)).toBeGreaterThanOrEqual((reserved ? Math.max(480, width) : width) + 39)
+  await expect.poll(() => noteOff(page, reserved ? Math.max(480, width) : width)).toBeLessThanOrEqual(1)
 }
 
 async function shot(page: Page, testInfo: TestInfo, name: string) {

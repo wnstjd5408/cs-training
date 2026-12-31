@@ -10,11 +10,14 @@ const error = (code: string) => ({ error: { code, message: '합성 오류', requ
 const subjects = [{ id: 1, name: '네트워크', note_count: 2 }, { id: 2, name: 'AI', note_count: 1 }]
 const HINT = '밑줄 친 용어를 누르면 여기에 설명이 나와요.'
 const LONG = Array.from({ length: 60 }, (_, index) => `긴 문단 ${index + 1}번입니다. 화면을 넘기려고 넣은 합성 문장이에요.`).join('\n\n')
+// 폭이 조금만 바뀌어도 줄 수가 달라지게 문장 길이를 조금씩 다르게 둔다.
+const wrap = (name: string, count: number, mark = '', gap = '\n\n') => Array.from({ length: count }, (_, index) =>
+  `${mark}${name} ${index + 1}번입니다. ${'줄바꿈을 보려고 길게 이어 쓴 합성 문장입니다. '.repeat(6 + index % 5)}`.trim()).join(gap)
 const NOTES: Record<number, { title: string; body: string; term: boolean }> = {
   11: { title: '용어 노트', body: 'DNS에 물어 주소를 찾아요. 이 문장은 합성 자료이고 줄을 채우려고 조금 길게 적었어요.', term: true },
   12: { title: '용어 없는 노트', body: '강조한 용어가 없는 합성 노트예요. 줄을 채우려고 문장을 조금 길게 적었어요.', term: false },
   13: { title: '긴 노트', body: `DNS로 시작하는 긴 노트예요.\n\n${LONG}`, term: true },
-  14: { title: '가운데에 DNS가 있는 노트', body: `${LONG}\n\nDNS가 가운데에 있는 문단이에요.\n\n${LONG}`, term: true },
+  14: { title: '줄바꿈이 많은 노트', body: `${wrap('앞 문단', 20)}\n\nDNS가 가운데에 있는 문단이에요.\n\n${wrap('뒤 문단', 20)}\n\n${wrap('긴 항목', 40, '1. ', '\n')}\n\n${wrap('끝 문단', 10)}`, term: true },
 }
 
 class Server {
@@ -586,21 +589,115 @@ test.describe('MEG-398 1261px', () => {
   })
 })
 
-test('MEG-398 1110px: 줄바꿈이 바뀌어도 누른 용어가 화면에서 같은 높이에 남는다', async ({ page }) => {
+// 폭 550px과 640px에서 줄 수가 달라지는 긴 노트로 본다. 재는 곳은 글자 높이 하나(약 28px)보다 적게 움직여야 한다.
+test.describe('MEG-398 읽던 자리', () => {
+  const topOf = (page: Page, text: string) => page.locator('[data-note-body] :is(p, li)').filter({ hasText: text }).last().evaluate((element) => element.getBoundingClientRect().top)
+  const bodyHeight = (page: Page) => page.locator('[data-note-body]').evaluate((element) => element.getBoundingClientRect().height)
+  // 고른 문단을 헤더 조금 아래에 두고, 바꾼 뒤 움직임이 끝났을 때 얼마나 옮겨졌는지 잰다.
+  async function moved(page: Page, text: string, change: () => Promise<void>) {
+    await page.locator('[data-note-body] :is(p, li)').filter({ hasText: text }).last().evaluate((element) => window.scrollBy({ top: element.getBoundingClientRect().top - 90, behavior: 'instant' }))
+    await page.waitForTimeout(100)
+    const before = await topOf(page, text)
+    const height = await bodyHeight(page)
+    await change()
+    await page.waitForTimeout(500)
+    expect(Math.abs((await bodyHeight(page)) - height)).toBeGreaterThan(100) // 줄바꿈이 실제로 바뀌었다
+    return Math.abs((await topOf(page, text)) - before)
+  }
+
+  for (const close of ['Esc', '닫기'] as const) {
+    test(`1110px: 누른 용어는 열고 ${close}로 닫아도 같은 높이에 있고, 멀리 내려가 읽었으면 읽던 문단을 지킨다`, async ({ page }) => {
+      await page.setViewportSize({ width: 1110, height: 900 })
+      await start(page, '/notes/14')
+      const closeIt = async () => {
+        if (close === 'Esc') await page.keyboard.press('Escape')
+        else await sheet(page, 'DNS').getByRole('button', { name: '닫기' }).click()
+        await expect(sheet(page, 'DNS')).toBeHidden()
+      }
+      await noteTerm(page).evaluate((element) => element.scrollIntoView({ block: 'center' }))
+      const top = async () => (await noteTerm(page).boundingBox())!.y
+      const before = await top()
+      const height = await bodyHeight(page)
+      await noteTerm(page).click()
+      await expect(sheet(page, 'DNS')).toBeVisible()
+      await page.waitForTimeout(500)
+      expect(Math.abs((await bodyHeight(page)) - height)).toBeGreaterThan(100)
+      expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(2)
+      await closeIt()
+      await page.waitForTimeout(500)
+      expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(2)
+
+      await noteTerm(page).click()
+      await expect(sheet(page, 'DNS')).toBeVisible()
+      await page.waitForTimeout(500)
+      expect(await moved(page, '긴 항목 25번', closeIt)).toBeLessThanOrEqual(28) // 긴 목록의 가운데
+    })
+  }
+
+  test('1370px: 버튼으로 접고 펼 때 읽던 문단을 지키고, 그 사이 다른 스크롤은 되돌리지 않는다', async ({ page }) => {
+    await page.setViewportSize({ width: 1370, height: 900 })
+    await start(page, '/notes/14')
+    for (const text of ['뒤 문단 9번', '긴 항목 20번']) {
+      for (let count = 0; count < 2; count += 1) expect(await moved(page, text, () => toggle(page).click())).toBeLessThanOrEqual(28)
+    }
+    await toggle(page).click()
+    await page.evaluate(() => window.scrollTo({ top: 900, behavior: 'instant' }))
+    await page.waitForTimeout(500)
+    expect(await page.evaluate(() => window.scrollY)).toBe(900)
+  })
+
+  test('1110px: 저장하다 세션이 끝나 열린 로그인 안내를 닫아도 읽던 문단을 지킨다', async ({ page }) => {
+    await page.setViewportSize({ width: 1110, height: 900 })
+    const server = await start(page, '/notes/14')
+    server.save = (route) => route.fulfill({ status: 401, json: error('login_required') })
+    await noteTerm(page).click()
+    await sheet(page, 'DNS').getByRole('button', { name: /^즐겨찾기/ }).click()
+    await expect(login(page)).toBeVisible()
+    await expect(sidebar(page)).toBeHidden() // 로그인 안내가 오른쪽에 있는 동안에도 잠시 접힌다
+    await page.waitForTimeout(500)
+    expect(await moved(page, '뒤 문단 9번', async () => {
+      await page.keyboard.press('Escape')
+      await expect(sidebar(page)).toBeVisible()
+    })).toBeLessThanOrEqual(28)
+  })
+
+  test('비로그인: 퀴즈 안내를 닫고 더 내려 읽다가 접어도 옛 자리로 돌아가지 않는다', async ({ page }) => {
+    await page.setViewportSize({ width: 1370, height: 900 })
+    await start(page, '/notes/14', (item) => { item.role = 'visitor' })
+    await page.evaluate(() => window.scrollTo({ top: 800, behavior: 'instant' }))
+    await sidebar(page).getByRole('button', { name: '오늘의 퀴즈' }).click()
+    await page.keyboard.press('Escape')
+    await expect(login(page)).toBeHidden()
+    expect(await moved(page, '긴 항목 25번', () => toggle(page).click())).toBeLessThanOrEqual(28)
+  })
+})
+
+test('MEG-398 1110px: AI 설명을 열어도 사이드바가 잠시 접혔다가 돌아온다', async ({ page }) => {
   await page.setViewportSize({ width: 1110, height: 900 })
-  await start(page, '/notes/14')
-  await noteTerm(page).evaluate((element) => element.scrollIntoView({ block: 'center' }))
-  const top = async () => (await noteTerm(page).boundingBox())!.y
-  const before = await top()
-  await noteTerm(page).click()
-  await expect(sheet(page, 'DNS')).toBeVisible()
-  await expect.poll(() => column(page)).toEqual(await expected(page, 0, 480))
-  await page.waitForTimeout(350)
-  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(2)
+  await start(page, '/notes/12')
+  await page.locator('[data-note-body] p').first().click({ clickCount: 3 })
+  await page.getByRole('button', { name: 'AI 설명', exact: true }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(sidebar(page)).toBeHidden()
   await page.keyboard.press('Escape')
-  await expect.poll(() => column(page)).toEqual(await expected(page, 248, 0))
-  await page.waitForTimeout(350)
-  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(2)
+  await expect(sidebar(page)).toBeVisible()
+})
+
+test('MEG-398 접힌 채 인쇄해도 사이드바 자리가 남지 않고, 글을 끌어 왼쪽 끝에 닿아도 나오지 않는다', async ({ page }) => {
+  await page.setViewportSize({ width: 1110, height: 900 })
+  await page.addInitScript(() => localStorage.setItem('note-list.sidebar', 'closed'))
+  await start(page)
+  await expect(heading(page)).toHaveText('용어 노트')
+  await page.mouse.move(700, 500)
+  await page.mouse.down()
+  await page.mouse.move(5, 500, { steps: 5 })
+  await page.waitForTimeout(300)
+  await expect(sidebar(page)).toBeHidden()
+  await page.mouse.up()
+  await page.emulateMedia({ media: 'print' })
+  await page.setViewportSize({ width: 720, height: 1000 })
+  const banner = (await page.getByRole('banner').boundingBox())!
+  expect((await page.getByRole('main').boundingBox())!.y).toBeLessThanOrEqual(banner.y + banner.height + 1)
 })
 
 test('MEG-398 1110px: 창이 좁아져 접히면 사이드바 안의 포커스는 버튼으로 간다', async ({ page }) => {
@@ -635,6 +732,33 @@ test('MEG-398 노트 목록 1110px: 즐겨찾기 용어를 열면 잠시 접히�
   await expect(favorite(page, '캐시')).toBeFocused()
   await expect.poll(async () => (await main.boundingBox())!.x).toBe(296)
   expect(await noOverflow(page)).toBe(true)
+})
+
+test('MEG-398 노트 목록: 내려도 사이드바가 남고, 접으면 버튼이 가로줄로 바뀌며 목록이 부드럽게 옮겨 간다', async ({ page }) => {
+  await page.setViewportSize({ width: 1110, height: 500 })
+  const server = new Server()
+  server.list = (route) => route.fulfill({ json: { subjects, notes: Array.from({ length: 40 }, (_, index) => ({ id: index + 100, title: `합성 노트 ${index}`, studied_on: null, subjects: [subjects[0]] })) } })
+  await server.attach(page)
+  await page.goto('/')
+  await expect(page.getByRole('link', { name: /합성 노트 39/ })).toBeAttached()
+  await page.evaluate(() => window.scrollTo({ top: 1200, behavior: 'instant' }))
+  await expect.poll(async () => (await sidebar(page).boundingBox())!.y).toBe(56)
+  const icon = () => toggle(page).locator('svg').innerHTML()
+  const open = await icon()
+  const seen = page.evaluate(() => new Promise<number>((resolve) => {
+    const places = new Set<number>()
+    const until = performance.now() + 700
+    const step = () => {
+      places.add(Math.round(document.querySelector('main')!.getBoundingClientRect().x))
+      if (performance.now() < until) requestAnimationFrame(step)
+      else resolve(places.size)
+    }
+    step()
+  }))
+  await toggle(page).click()
+  expect(await seen).toBeGreaterThan(3)
+  await expect(sidebar(page)).toBeHidden()
+  expect(await icon()).not.toBe(open)
 })
 
 test.describe('MEG-398 터치 기기', () => {

@@ -29,6 +29,10 @@
 @media (prefers-reduced-motion: reduce) {
   .moving, .moving.collapsed:not(.peeking) { transition: none; }
 }
+/* 접힌 사이드바도 자리(높이)를 차지하므로 인쇄에서는 뺀다 */
+@media print {
+  .sidebar, .edge { display: none; }
+}
 .group { margin-bottom: var(--space-4); }
 .heading { display: flex; align-items: center; min-height: 28px; margin: 0; padding: 0 var(--space-3); color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
 .list { margin: 0; padding: 0; list-style: none; }

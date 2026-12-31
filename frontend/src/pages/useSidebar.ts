@@ -65,7 +65,8 @@ export function useSidebar({ toggleRef, shown, compact, rightOpen, closeRight, c
     if (event.pointerType !== 'mouse') return
     hovering.current = true
     cancelClose()
-    if (collapsed) setPeek(true)
+    // 글을 끌어 고르다가 왼쪽 끝에 닿은 경우에는 꺼내지 않는다.
+    if (collapsed && event.buttons === 0) setPeek(true)
   }
   const leave = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse') return

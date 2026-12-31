@@ -37,7 +37,7 @@ import { SidebarFavorites } from './SidebarFavorites.tsx'
 import { SidebarIcon } from './SidebarIcon.tsx'
 import { useSidebarClosed } from './sidebarState.ts'
 import { useSidebarSubjects } from './sidebarSubjects.ts'
-import { useHoldPlace, useKeepPlace } from './useHoldPlace.ts'
+import { KeepReadingPlace } from './KeepReadingPlace.ts'
 import { useSidebar } from './useSidebar.ts'
 import sidebarStyles from './NoteListSidebar.module.css'
 import styles from './NoteReadPage.module.css'
@@ -100,8 +100,6 @@ function NoteRead({ noteId }: { noteId: string }) {
   const mainRef = useRef<HTMLElement>(null)
   const foldRef = useRef<HTMLButtonElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
-  // 사이드바가 접히거나 펴질 조작에서 hold를 불러 읽던 자리를 지킨다(MEG-398).
-  const { hold, take } = useHoldPlace(articleRef)
   const [brokenImages, setBrokenImages] = useState<ReadonlySet<string>>(new Set())
   const key = `${noteId}:${attempt}`
   const valid = /^\d+$/.test(noteId)
@@ -289,11 +287,10 @@ function NoteRead({ noteId }: { noteId: string }) {
     })
   }, [])
   const closeAgent = useCallback(() => {
-    hold()
     setAgentSource(null)
     setAgentOpen(false)
     setAgentWidth(PANEL_WIDTH_DEFAULT)
-  }, [hold])
+  }, [])
   // 사이드바의 즐겨찾기(MEG-380). 용어 설명은 노트 용어와 같은 자리에 열고, 패널은 따로 있어 id도 따로 둔다.
   // 설명을 닫을 때 누른 용어가 보이지 않으면 펼침 버튼, 접기 버튼, 본문 순으로 포커스를 준다. 본문이 없거나 숨었으면 안내의 버튼으로 간다.
   const favoritePanelId = useId()
@@ -308,14 +305,12 @@ function NoteRead({ noteId }: { noteId: string }) {
   })
   const favoritesShown = auth.role !== 'visitor' && !favorites.loginRequired
   // 오른쪽 자리에는 한 번에 하나만 연다(PC 폭에서는 모달이 아니라 다른 것을 연 채로 누를 수 있다). 곧 열 것(keep)만 두고 모두 닫는다.
-  // pressed는 누른 용어다. 사이드바가 접히며 본문이 옮겨 가도 화면에서 같은 높이에 둔다.
-  function closeOthers(keep?: 'agent' | 'favorite', pressed?: HTMLElement) {
+  function closeOthers(keep?: 'agent' | 'favorite') {
     setOpenTerm(null)
     setOpenAi(null)
     if (keep !== 'agent') closeAgent()
     if (keep !== 'favorite' && favorites.sheet.open) favorites.sheet.onClose()
     if (loginPanelOpen) closeLoginPrompt()
-    hold(pressed)
   }
   const openAgentSource = (turnId: string, ref: number, opener: HTMLElement) => {
     if (agentSource === null) noteScroll.current = window.scrollY
@@ -335,7 +330,7 @@ function NoteRead({ noteId }: { noteId: string }) {
   }, [closeAgent, openLoginPrompt])
   const showTerm = (termId: number, link: HTMLElement) => {
     lastTermLink.current = link
-    closeOthers(undefined, link)
+    closeOthers()
     openCount.current += 1
     setOpenTerm({ termId, openId: openCount.current })
   }
@@ -411,7 +406,6 @@ function NoteRead({ noteId }: { noteId: string }) {
     toggleRef, shown: wide, compact: !roomy, rightOpen: panelReserved || agentShown === 'floating', closeRight: () => closeOthers(),
     closed: sidebarClosed, toggleClosed, disabled: agentShown === 'fullscreen',
   })
-  useKeepPlace(take, side.collapsed)
   // 과목은 사이드바가 보일 때만 부른다.
   const subjects = useSidebarSubjects(wide && (!side.collapsed || side.peeking))
   // 접고 펴면 본문 자리가 바뀌므로 고른 글 옆의 버튼을 지운다.
@@ -467,6 +461,7 @@ function NoteRead({ noteId }: { noteId: string }) {
       auth.status === 'loading' ? null
         : auth.role === 'visitor' ? <LinkButton to={userPaths.login} className={styles.login}>로그인</LinkButton> : <AccountMenu />
     } />
+    <KeepReadingPlace articleRef={articleRef} pressedRef={lastTermLink} layout={`${side.collapsed} ${panelReserved} ${agentShown === 'floating'}`} />
     <div className={cx(styles.layout, side.collapsed && styles.sidebarClosed, side.moving && styles.moving)}>
     {wide ? <NoteListSidebar {...side.sidebarProps} id={sidebarId} subjects={subjects} selected={null} pathname={userPaths.noteList} subjectSearch={subjectSearch} inert={agentFullscreen}
       quiz={auth.role === 'visitor'
@@ -509,11 +504,11 @@ function NoteRead({ noteId }: { noteId: string }) {
       source={agentSource} sourceState={agentSourceState} onOpenSource={openAgentSource} onCloseSource={closeAgentSource}
       onClose={closeAgent} onLoginRequired={onAgentLoginRequired} returnFocus={() => articleRef.current} closed={agentClosed} onOpenTerm={openWikiTerm}
       width={agentWidth} onWidth={setAgentWidth} leftWidth={sidebarWidth} />}
-    <AiExplainSheet open={openAi !== null} onClose={() => { hold(); setOpenAi(null) }} openId={openAi?.openId ?? 0} target={openAi?.target ?? null} text={openAi?.text ?? ''} onLoginRequired={onAiLoginRequired} onReloadNote={onReloadNote} returnFocus={() => articleRef.current} />
+    <AiExplainSheet open={openAi !== null} onClose={() => setOpenAi(null)} openId={openAi?.openId ?? 0} target={openAi?.target ?? null} text={openAi?.text ?? ''} onLoginRequired={onAiLoginRequired} onReloadNote={onReloadNote} returnFocus={() => articleRef.current} />
     {/* 용어를 누르면 열리는 시트(F1-3). 시트 안 즐겨찾기 버튼(MEG-90)과 로그인 안내 연결(MEG-77)이 이 안에 있다. */}
-    <TermSheet open={termOpen} onClose={() => { hold(lastTermLink.current); setOpenTerm(null) }} openId={openTerm?.openId ?? 0} termId={openTerm?.termId ?? null} label={termLabel} onLoginRequired={onFavoriteLoginRequired}
+    <TermSheet open={termOpen} onClose={() => setOpenTerm(null)} openId={openTerm?.openId ?? 0} termId={openTerm?.termId ?? null} label={termLabel} onLoginRequired={onFavoriteLoginRequired}
       panelId={panelId} returnFocus={() => lastTermLink.current} ask={wikiSheetAsk} />
     {/* 사이드바의 즐겨찾기에서 연 설명. 위 시트보다 뒤에 두어, 노트 용어로 바뀔 때 먼저 열린 시트의 포커스를 빼앗지 않는다. */}
-    <TermSheet {...favorites.sheet} onClose={() => { hold(); favorites.sheet.onClose() }} panelId={favoritePanelId} />
+    <TermSheet {...favorites.sheet} panelId={favoritePanelId} />
   </div>
 }
