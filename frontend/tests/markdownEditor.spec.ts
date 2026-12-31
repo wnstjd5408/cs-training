@@ -183,6 +183,28 @@ for (const { name, start, hint } of [
   })
 }
 
+test('MEG-396 조합 중에도 커서가 없는 빈 제목 줄의 안내는 그대로 보이고, 확정하면 숨김이 풀린다', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', '입력기 명령(CDP)은 Chromium에만 있다')
+  await openNewNote(page)
+  await setDoc(body(page), '# \n\n본문')
+  await body(page).press('Control+End')
+  const headingHint = () => lines(page).first().evaluate((el) => {
+    const style = getComputedStyle(el, '::before')
+    return style.content === 'none' ? null : el.getAttribute('data-hint')
+  })
+  const composing = page.locator('.cm-lp-composing')
+  await expect.poll(headingHint).toBe('제목 1')
+  const ime = await page.context().newCDPSession(page)
+  await ime.send('Input.imeSetComposition', { text: '사', selectionStart: 1, selectionEnd: 1 })
+  await expect.poll(() => docOf(body(page))).toBe('# \n\n본문사')
+  await expect(composing).toHaveCount(1)
+  expect(await headingHint()).toBe('제목 1')
+  await ime.send('Input.insertText', { text: '사' })
+  await expect(composing).toHaveCount(0)
+  expect(await docOf(body(page))).toBe('# \n\n본문사')
+  expect(await headingHint()).toBe('제목 1')
+})
+
 test('AC-1 점검 3 메뉴 항목마다 원문이 맞게 들어간다', async ({ page }) => {
   await openNewNote(page)
   const cases: Array<[string, string]> = [

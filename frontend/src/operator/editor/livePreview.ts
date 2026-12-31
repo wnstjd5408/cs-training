@@ -162,7 +162,9 @@ const mark = (cls: string) => Decoration.mark({ class: cls })
 const line = (cls: string) => Decoration.line({ class: cls })
 // 흐린 안내 글자. 커서 옆에 요소를 끼우면 첫 글자를 칠 때 그 요소가 사라지며 Firefox가 다음 글자를 놓친다(2026-12-01 시험).
 // 그래서 글자 사이가 아니라 줄 속성으로 달고 CSS(::before, 겹쳐 그림)로 보인다.
-const hinted = (text: string) => Decoration.line({ class: 'cm-lp-hinted', attributes: { 'data-hint': text } })
+// here는 커서가 있는 줄이다. 조합 중에는 이 줄의 안내만 숨긴다(MEG-396).
+const hinted = (text: string, here: boolean) =>
+  Decoration.line({ class: here ? 'cm-lp-hinted cm-lp-hinted-here' : 'cm-lp-hinted', attributes: { 'data-hint': text } })
 // 제목 크기는 학습자 렌더러와 같다(# 20px, ## 18px, ### 이하 16px).
 const HEADING: Record<string, number> = { ATXHeading1: 1, ATXHeading2: 2, ATXHeading3: 3, ATXHeading4: 3, ATXHeading5: 3, ATXHeading6: 3 }
 const INLINE: Record<string, string> = { StrongEmphasis: 'cm-lp-strong', Emphasis: 'cm-lp-em', Strikethrough: 'cm-lp-strike', InlineCode: 'cm-lp-code', Link: 'cm-lp-link' }
@@ -188,7 +190,7 @@ function build(view: EditorView): { decorations: DecorationSet; numbers: Decorat
   const main = state.selection.main
   if (main.empty && view.hasFocus && state.facet(EditorView.editable)) {
     const current = state.doc.lineAt(main.head)
-    if (current.length === 0) items.push(hinted(LIVE_MESSAGES.slashHint).range(current.from))
+    if (current.length === 0) items.push(hinted(LIVE_MESSAGES.slashHint, true).range(current.from))
   }
   const tree = syntaxTree(state)
   for (const { from, to } of view.visibleRanges) {
@@ -201,7 +203,7 @@ function build(view: EditorView): { decorations: DecorationSet; numbers: Decorat
           const level = HEADING[name]
           const current = state.doc.lineAt(node.from)
           items.push(line(`cm-lp-h${level}`).range(current.from))
-          if (/^#{1,6}\s*$/.test(current.text)) items.push(hinted(LIVE_MESSAGES.headingHint(level)).range(current.from))
+          if (/^#{1,6}\s*$/.test(current.text)) items.push(hinted(LIVE_MESSAGES.headingHint(level), onActive(node.from)).range(current.from))
         } else if (name === 'HeaderMark' || name === 'QuoteMark') {
           // 뒤 띄어쓰기까지 숨긴다. `>글자`처럼 띄어쓰기가 없으면 기호만 숨긴다(글자를 숨기지 않게).
           const end = state.doc.sliceString(node.to, node.to + 1) === ' ' ? node.to + 1 : node.to
@@ -316,8 +318,8 @@ const redrawAfterComposition = EditorView.domEventHandlers({
 })
 
 // 조합 중에는 줄의 장식을 그대로 두므로 안내 글자(data-hint)가 친 글자와 겹친다(MEG-396).
-// 줄은 건드리지 않고 편집기 바깥 요소의 클래스만 바꿔 CSS로 숨긴다. 조합이 끝나면 redrawAfterComposition이 클래스를 뗀다.
-const composingClass = EditorView.editorAttributes.of((view) => (view.compositionStarted ? { class: 'cm-lp-composing' } : null))
+// 줄은 건드리지 않고 편집기 바깥 요소의 클래스만 바꿔 CSS로 숨긴다. 장식이 낡은 동안(pending)만 붙고, 다시 그리면 떨어진다.
+const composingClass = EditorView.editorAttributes.of((view) => (view.plugin(livePlugin)?.pending ? { class: 'cm-lp-composing' } : null))
 
 // 커서가 숨긴 줄 기호 앞으로 가지 않게 한다. 줄 처음에 친 글자가 기호 뒤에 들어가야 서식이 깨지지 않는다.
 // 기호 바로 뒤에서 왼쪽 방향키를 한 번 누를 때만 윗줄 끝으로 넘어가고, Home·클릭 등은 기호 뒤로 보낸다.
