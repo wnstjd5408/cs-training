@@ -145,6 +145,66 @@ test('AC-2 점검 1·2 `/` 메뉴로 「제목 1」을 고르면 그 줄이 바�
   await expect(lines(page).nth(1)).toHaveText('큰 제목')
 })
 
+// MEG-396: 한글 조합 중에는 장식을 다시 그리지 않으므로 안내 문구는 따로 숨긴다. 조합은 Chromium의 입력기 명령으로 흉내 낸다.
+for (const { name, start, hint } of [
+  { name: '빈 줄', start: '', hint: "'/'를 눌러 서식 고르기" },
+  { name: '빈 제목 줄', start: '# ', hint: '제목 1' },
+]) {
+  test(`MEG-396 한글 조합 중에는 ${name}의 안내 문구가 글자와 겹치지 않는다`, async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', '입력기 명령(CDP)은 Chromium에만 있다')
+    await openNewNote(page)
+    await setDoc(body(page), start)
+    const shownHint = () => lines(page).first().evaluate((el) => {
+      const style = getComputedStyle(el, '::before')
+      return style.display === 'none' || style.content === 'none' ? null : el.getAttribute('data-hint')
+    })
+    await expect.poll(shownHint).toBe(hint)
+    const ime = await page.context().newCDPSession(page)
+    const compose = (text: string) => ime.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    // 조합을 지워 취소하면 안내가 돌아온다
+    await compose('ㅅ')
+    await expect.poll(() => docOf(body(page))).toBe(`${start}ㅅ`)
+    expect(await shownHint()).toBeNull()
+    await compose('')
+    await expect.poll(() => docOf(body(page))).toBe(start)
+    await expect.poll(shownHint).toBe(hint)
+    // 여러 글자를 이어서 조합해도 겹치지 않고 원문이 그대로 들어간다
+    for (const [done, steps] of [['', ['ㅅ', '사']], ['사', ['ㄹ', '라', '랑']], ['사랑', ['ㅎ', '해']]] as const) {
+      for (const step of steps) {
+        await compose(step)
+        await expect.poll(() => docOf(body(page))).toBe(`${start}${done}${step}`)
+        expect(await shownHint()).toBeNull()
+      }
+      await ime.send('Input.insertText', { text: steps[steps.length - 1] })
+    }
+    await expect.poll(() => docOf(body(page))).toBe(`${start}사랑해`)
+    await expect(lines(page).first()).not.toHaveClass(/cm-lp-hinted/)
+    await expect(lines(page).first()).toHaveText('사랑해')
+  })
+}
+
+test('MEG-396 조합 중에도 커서가 없는 빈 제목 줄의 안내는 그대로 보이고, 확정하면 숨김이 풀린다', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', '입력기 명령(CDP)은 Chromium에만 있다')
+  await openNewNote(page)
+  await setDoc(body(page), '# \n\n본문')
+  await body(page).press('Control+End')
+  const headingHint = () => lines(page).first().evaluate((el) => {
+    const style = getComputedStyle(el, '::before')
+    return style.content === 'none' ? null : el.getAttribute('data-hint')
+  })
+  const composing = page.locator('.cm-lp-composing')
+  await expect.poll(headingHint).toBe('제목 1')
+  const ime = await page.context().newCDPSession(page)
+  await ime.send('Input.imeSetComposition', { text: '사', selectionStart: 1, selectionEnd: 1 })
+  await expect.poll(() => docOf(body(page))).toBe('# \n\n본문사')
+  await expect(composing).toHaveCount(1)
+  expect(await headingHint()).toBe('제목 1')
+  await ime.send('Input.insertText', { text: '사' })
+  await expect(composing).toHaveCount(0)
+  expect(await docOf(body(page))).toBe('# \n\n본문사')
+  expect(await headingHint()).toBe('제목 1')
+})
+
 test('AC-1 점검 3 메뉴 항목마다 원문이 맞게 들어간다', async ({ page }) => {
   await openNewNote(page)
   const cases: Array<[string, string]> = [
