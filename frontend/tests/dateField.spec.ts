@@ -52,6 +52,22 @@ async function open(page: Page, path = '/admin/notes/21', width = 1280, height =
   await expect(input(page)).toBeVisible()
 }
 
+// 「노트 삭제」 버튼의 자리. 편집기와 글꼴이 늦게 뜨면 버튼이 밀리므로, 다 뜨고 자리가 멈춘 뒤에 잰다.
+async function settledRemoveBox(page: Page) {
+  const remove = page.getByRole('button', { name: '노트 삭제' })
+  await expect(editor(page)).toBeVisible()
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  await remove.scrollIntoViewIfNeeded()
+  let last = -1
+  await expect.poll(async () => {
+    const y = (await remove.boundingBox())!.y
+    const still = y === last
+    last = y
+    return still
+  }, { intervals: [150] }).toBe(true)
+  return (await remove.boundingBox())!
+}
+
 test('날짜 계산: 형식, 없는 날짜, 윤년, 달 옮기기, 주 나누기', () => {
   expect(checkDate(' 20270101 ')).toEqual({ value: '2027-01-01', error: '' })
   expect(checkDate('2028-02-29').error).toBe('')
@@ -297,9 +313,7 @@ test('틀린 날짜를 친 뒤 아래 버튼의 위쪽 끝을 눌러도 클릭�
   await setup(page)
   await open(page)
   await input(page).fill('2027-0')
-  const remove = page.getByRole('button', { name: '노트 삭제' })
-  await remove.scrollIntoViewIfNeeded()
-  const box = (await remove.boundingBox())!
+  const box = await settledRemoveBox(page)
   await page.mouse.move(box.x + box.width / 2, box.y + 3)
   await page.mouse.down()
   await expect(page.getByText(/^오류:/)).toHaveCount(0)
@@ -362,9 +376,7 @@ test.describe('터치', () => {
     await setup(page)
     await open(page, '/admin/notes/21', 375, 900)
     await input(page).fill('2027-0')
-    const remove = page.getByRole('button', { name: '노트 삭제' })
-    await remove.scrollIntoViewIfNeeded()
-    const box = (await remove.boundingBox())!
+    const box = await settledRemoveBox(page)
     // 오류 줄이 click보다 먼저 생겼는지도 적어 둔다.
     await page.evaluate(() => window.addEventListener('click', () => (document.title = `alert ${document.querySelectorAll('form [role="alert"]').length}`), { capture: true, once: true }))
     await page.touchscreen.tap(box.x + box.width / 2, box.y + 3)
