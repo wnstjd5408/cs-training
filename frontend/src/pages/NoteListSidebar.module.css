@@ -1,9 +1,34 @@
-/* PC 노트 목록의 왼쪽 사이드바 (MEG-374, 모양은 MEG-380 캔버스 F3-4). 색은 tokens.css만 쓴다.
-   줄 높이 36px는 1200px 이상에서만 쓰는 44px 규칙의 예외다(2026-12-30 디자인 승인). */
-.sidebar { flex: 0 0 248px; box-sizing: border-box; width: 248px; padding: var(--space-4) var(--space-3); border-right: 1px solid var(--surface-300); }
-.sidebar[hidden] { display: none; }
-/* 노트 읽기: 긴 노트를 내려도 헤더 아래에 남고, 항목이 창보다 길면 안에서 스크롤한다(MEG-393) */
-.sticky { position: sticky; top: var(--app-header-height); align-self: flex-start; height: calc(100svh - var(--app-header-height)); overflow-y: auto; }
+/* PC 노트 목록과 노트 읽기의 왼쪽 사이드바 (MEG-374, 모양은 MEG-380 캔버스 F3-4). 색은 tokens.css만 쓴다.
+   줄 높이 36px는 PC 사이드바에서만 쓰는 44px 규칙의 예외다(2026-12-30 디자인 승인). 좁은 폭의 터치 기기는 아래에서 44px로 돌린다.
+   본문을 내려도 헤더 아래에 남고, 항목이 창보다 길면 안에서 스크롤한다(MEG-393).
+   오른쪽 여백을 폭만큼 빼 자리를 차지하지 않는다. 본문은 화면 CSS의 --left로 비켜 서므로 둘이 따로 부드럽게 움직인다(MEG-398). */
+.sidebar {
+  position: sticky;
+  top: var(--app-header-height);
+  z-index: 3;
+  flex: 0 0 248px;
+  align-self: flex-start;
+  box-sizing: border-box;
+  width: 248px;
+  height: calc(100svh - var(--app-header-height));
+  margin-right: -248px;
+  padding: calc(var(--space-4) - 1px) var(--space-3) calc(var(--space-4) - 1px) calc(var(--space-3) - 1px);
+  overflow-y: auto;
+  border: 1px solid transparent;
+  border-right-color: var(--surface-300);
+  background: var(--surface-100);
+}
+/* 접힘: 왼쪽 밖으로 들어간다. 떠서 나온 모습과 크기를 맞춰 둔다 */
+.collapsed { height: calc(100svh - var(--app-header-height) - 16px); border-color: var(--line-strong); border-radius: var(--radius-md); transform: translate(-264px, 8px); visibility: hidden; }
+/* 접힌 채 마우스를 올려 꺼낸 모습: 위와 왼쪽을 8px 띄운다 */
+.peeking { transform: translate(8px, 8px); visibility: visible; }
+.moving { transition: transform 0.2s ease, height 0.2s ease, visibility 0s; }
+.moving.collapsed:not(.peeking) { transition-delay: 0s, 0s, 0.2s; }
+/* 접혔을 때 마우스를 올리면 사이드바가 나오는 창 왼쪽 끝 */
+.edge { position: fixed; top: var(--app-header-height); bottom: 0; left: 0; z-index: 2; width: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  .moving, .moving.collapsed:not(.peeking) { transition: none; }
+}
 .group { margin-bottom: var(--space-4); }
 .heading { display: flex; align-items: center; min-height: 28px; margin: 0; padding: 0 var(--space-3); color: var(--ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
 .list { margin: 0; padding: 0; list-style: none; }
@@ -26,6 +51,10 @@
   text-align: left;
   text-decoration: none;
   cursor: pointer;
+}
+/* 태블릿처럼 손가락으로 쓰는 좁은 PC 폭에서는 누르는 자리를 44px로 둔다(MEG-398) */
+@media (max-width: 1199.98px) and (pointer: coarse) {
+  .row { min-height: 44px; }
 }
 .row:hover { background: var(--surface-200); }
 .row:active { background: var(--surface-300); }

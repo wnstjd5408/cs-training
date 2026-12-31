@@ -6,7 +6,7 @@ import type { NoteReadResponse } from '../api/types.ts'
 import { AccountMenu } from '../account/AccountMenu.tsx'
 import { useAuth } from '../auth/useAuth.ts'
 import { AiExplainSheet } from '../ai/AiExplainSheet.tsx'
-import { isReadSidebarWidth, useReadSidebarLayout, useWideLayout } from '../components/useWideLayout.ts'
+import { isRoomyReadWidth, useRoomyReadLayout, useWideLayout } from '../components/useWideLayout.ts'
 import { toCodePointRange } from '../ai/explain.ts'
 import { AppHeader, Button, LinkButton, SelectionAction, StateMessage } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
@@ -37,6 +37,8 @@ import { SidebarFavorites } from './SidebarFavorites.tsx'
 import { SidebarIcon } from './SidebarIcon.tsx'
 import { useSidebarClosed } from './sidebarState.ts'
 import { useSidebarSubjects } from './sidebarSubjects.ts'
+import { useHoldPlace, useKeepPlace } from './useHoldPlace.ts'
+import { useSidebar } from './useSidebar.ts'
 import sidebarStyles from './NoteListSidebar.module.css'
 import styles from './NoteReadPage.module.css'
 
@@ -89,15 +91,17 @@ function NoteRead({ noteId }: { noteId: string }) {
   const lastTermLink = useRef<HTMLElement | null>(null)
   // 버튼을 누르는 동안 브라우저가 선택을 풀어도(터치) 버튼이 사라지지 않게 한다.
   const pressing = useRef(false)
-  // 1440px 이상에서만 노트 목록과 같은 왼쪽 사이드바를 둔다(MEG-393). 접은 상태는 노트 목록과 함께 쓴다.
-  const sidebar = useReadSidebarLayout()
+  // PC 폭이면 노트 목록과 같은 왼쪽 사이드바를 둔다(MEG-393·MEG-398). 접은 상태는 노트 목록과 함께 쓴다.
+  // 1360px보다 좁으면 오른쪽에 무엇을 연 동안 사이드바가 잠시 접히므로, 오른쪽 패널과 나란히 놓이는 폭은 1360px 이상에서만 뺀다.
+  const roomy = useRoomyReadLayout()
   const sidebarId = useId()
-  const [sidebarClosed, toggleSidebar] = useSidebarClosed()
-  const sidebarWidth = sidebar && !sidebarClosed ? READ_SIDEBAR_WIDTH : 0
-  const subjects = useSidebarSubjects(sidebarWidth > 0)
+  const [sidebarClosed, toggleClosed] = useSidebarClosed()
+  const sidebarWidth = roomy && !sidebarClosed ? READ_SIDEBAR_WIDTH : 0
   const mainRef = useRef<HTMLElement>(null)
   const foldRef = useRef<HTMLButtonElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
+  // 사이드바가 접히거나 펴질 조작에서 hold를 불러 읽던 자리를 지킨다(MEG-398).
+  const { hold, take } = useHoldPlace(articleRef)
   const [brokenImages, setBrokenImages] = useState<ReadonlySet<string>>(new Set())
   const key = `${noteId}:${attempt}`
   const valid = /^\d+$/.test(noteId)
@@ -118,9 +122,9 @@ function NoteRead({ noteId }: { noteId: string }) {
   // PC 패널 보기의 폭(MEG-285). 기억하지 않고 패널을 닫으면 기본 폭으로 되돌린다(사람 결정). 화면을 줄여 최대를 넘으면 최대로 맞춘다.
   const [agentWidth, setAgentWidth] = useState(PANEL_WIDTH_DEFAULT)
   // 사이드바를 펼칠 때도 맞춘다. 브라우저가 resize를 미디어 쿼리 변경보다 먼저 알리므로, 사이드바가 있는지는 그린 값이 아니라 그때의 창 폭으로 정한다.
-  // 그러지 않으면 창을 1440px 아래로 줄일 때 곧 사라질 사이드바 폭까지 빼서 패널이 좁아진 채로 남는다.
+  // 그러지 않으면 창을 1360px 아래로 줄일 때 곧 사라질 사이드바 폭까지 빼서 패널이 좁아진 채로 남는다.
   useLayoutEffect(() => {
-    const fit = () => setAgentWidth((current) => clampPanelWidth(current, viewportWidth() - (isReadSidebarWidth() && !sidebarClosed ? READ_SIDEBAR_WIDTH : 0)))
+    const fit = () => setAgentWidth((current) => clampPanelWidth(current, viewportWidth() - (isRoomyReadWidth() && !sidebarClosed ? READ_SIDEBAR_WIDTH : 0)))
     if (sidebarWidth > 0) fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
@@ -285,10 +289,11 @@ function NoteRead({ noteId }: { noteId: string }) {
     })
   }, [])
   const closeAgent = useCallback(() => {
+    hold()
     setAgentSource(null)
     setAgentOpen(false)
     setAgentWidth(PANEL_WIDTH_DEFAULT)
-  }, [])
+  }, [hold])
   // 사이드바의 즐겨찾기(MEG-380). 용어 설명은 노트 용어와 같은 자리에 열고, 패널은 따로 있어 id도 따로 둔다.
   // 설명을 닫을 때 누른 용어가 보이지 않으면 펼침 버튼, 접기 버튼, 본문 순으로 포커스를 준다. 본문이 없거나 숨었으면 안내의 버튼으로 간다.
   const favoritePanelId = useId()
@@ -303,12 +308,14 @@ function NoteRead({ noteId }: { noteId: string }) {
   })
   const favoritesShown = auth.role !== 'visitor' && !favorites.loginRequired
   // 오른쪽 자리에는 한 번에 하나만 연다(PC 폭에서는 모달이 아니라 다른 것을 연 채로 누를 수 있다). 곧 열 것(keep)만 두고 모두 닫는다.
-  function closeOthers(keep?: 'agent' | 'favorite') {
+  // pressed는 누른 용어다. 사이드바가 접히며 본문이 옮겨 가도 화면에서 같은 높이에 둔다.
+  function closeOthers(keep?: 'agent' | 'favorite', pressed?: HTMLElement) {
     setOpenTerm(null)
     setOpenAi(null)
     if (keep !== 'agent') closeAgent()
     if (keep !== 'favorite' && favorites.sheet.open) favorites.sheet.onClose()
     if (loginPanelOpen) closeLoginPrompt()
+    hold(pressed)
   }
   const openAgentSource = (turnId: string, ref: number, opener: HTMLElement) => {
     if (agentSource === null) noteScroll.current = window.scrollY
@@ -328,7 +335,7 @@ function NoteRead({ noteId }: { noteId: string }) {
   }, [closeAgent, openLoginPrompt])
   const showTerm = (termId: number, link: HTMLElement) => {
     lastTermLink.current = link
-    closeOthers()
+    closeOthers(undefined, link)
     openCount.current += 1
     setOpenTerm({ termId, openId: openCount.current })
   }
@@ -400,6 +407,19 @@ function NoteRead({ noteId }: { noteId: string }) {
   // 패널이 열려 있으면 본문 오른쪽 480px를 비워 패널이 본문을 가리지 않게 한다(PC 폭에서만).
   // 떠 있는 창이면 창 폭만큼 비운다(F6-3f). 전체 화면은 패널과 같은 배치를 둔 채 노트를 가려서, 패널로 돌아오면 읽던 위치가 그대로다(결정 43).
   const panelReserved = wide && (termOpen || favorites.sheet.open || openAi !== null || loginPanelOpen || (agentOpen && agentShown !== 'floating'))
+  const side = useSidebar({
+    toggleRef, shown: wide, compact: !roomy, rightOpen: panelReserved || agentShown === 'floating', closeRight: () => closeOthers(),
+    closed: sidebarClosed, toggleClosed, disabled: agentShown === 'fullscreen',
+  })
+  useKeepPlace(take, side.collapsed)
+  // 과목은 사이드바가 보일 때만 부른다.
+  const subjects = useSidebarSubjects(wide && (!side.collapsed || side.peeking))
+  // 접고 펴면 본문 자리가 바뀌므로 고른 글 옆의 버튼을 지운다.
+  const [pickedWhile, setPickedWhile] = useState(side.collapsed)
+  if (pickedWhile !== side.collapsed) {
+    setPickedWhile(side.collapsed)
+    setPick(null)
+  }
   // 전체 화면 동안에는 가린 노트가 굴러가지 않게 문서 스크롤을 잠근다. 잠근 동안 위치는 그대로라 패널로 돌아오면 읽던 위치다(결정 43).
   // inert는 포커스와 보조기기만 막고 휠·키보드 스크롤은 막지 않는다. 스크롤 막대가 있던 화면은 막대 자리를 남겨 머리가 옆으로 밀리지 않게 한다.
   // 위치를 따로 되돌리지 않는다. 출처 보기를 닫을 때 noteScroll로 옮기는 스크롤(아래 효과)을 덮어쓰지 않기 위해서다.
@@ -437,22 +457,18 @@ function NoteRead({ noteId }: { noteId: string }) {
   const askQuizLogin = (button: HTMLElement) => {
     lastTermLink.current = button
     closeOthers()
+    side.leavePeek()
     openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })
-  }
-  // 접고 펴면 본문 자리가 바뀌므로 고른 글 옆의 버튼을 지운다.
-  const onToggleSidebar = () => {
-    setPick(null)
-    toggleSidebar()
   }
 
   return <div className={pageClass} style={pageStyle}>
     <AppHeader title="CS 학습 노트" backTo={userPaths.noteList} backLabel="목록" wide stickyOnWide
-      leadAction={sidebar ? <SidebarToggle ref={toggleRef} controls={sidebarId} closed={sidebarClosed} onToggle={onToggleSidebar} concealed={agentFullscreen} /> : null} actions={
+      leadAction={wide ? <SidebarToggle {...side.toggleProps} controls={sidebarId} concealed={agentFullscreen} /> : null} actions={
       auth.status === 'loading' ? null
         : auth.role === 'visitor' ? <LinkButton to={userPaths.login} className={styles.login}>로그인</LinkButton> : <AccountMenu />
     } />
-    <div className={cx(styles.layout, sidebarClosed && styles.sidebarClosed)}>
-    {sidebar ? <NoteListSidebar id={sidebarId} closed={sidebarClosed} subjects={subjects} selected={null} pathname={userPaths.noteList} subjectSearch={subjectSearch} sticky inert={agentFullscreen}
+    <div className={cx(styles.layout, side.collapsed && styles.sidebarClosed, side.moving && styles.moving)}>
+    {wide ? <NoteListSidebar {...side.sidebarProps} id={sidebarId} subjects={subjects} selected={null} pathname={userPaths.noteList} subjectSearch={subjectSearch} inert={agentFullscreen}
       quiz={auth.role === 'visitor'
         ? <button type="button" className={sidebarStyles.row} onClick={(event) => askQuizLogin(event.currentTarget)}>{quizRow}</button>
         : <Link className={sidebarStyles.row} to={userPaths.quiz}>{quizRow}</Link>}
@@ -493,11 +509,11 @@ function NoteRead({ noteId }: { noteId: string }) {
       source={agentSource} sourceState={agentSourceState} onOpenSource={openAgentSource} onCloseSource={closeAgentSource}
       onClose={closeAgent} onLoginRequired={onAgentLoginRequired} returnFocus={() => articleRef.current} closed={agentClosed} onOpenTerm={openWikiTerm}
       width={agentWidth} onWidth={setAgentWidth} leftWidth={sidebarWidth} />}
-    <AiExplainSheet open={openAi !== null} onClose={() => setOpenAi(null)} openId={openAi?.openId ?? 0} target={openAi?.target ?? null} text={openAi?.text ?? ''} onLoginRequired={onAiLoginRequired} onReloadNote={onReloadNote} returnFocus={() => articleRef.current} />
+    <AiExplainSheet open={openAi !== null} onClose={() => { hold(); setOpenAi(null) }} openId={openAi?.openId ?? 0} target={openAi?.target ?? null} text={openAi?.text ?? ''} onLoginRequired={onAiLoginRequired} onReloadNote={onReloadNote} returnFocus={() => articleRef.current} />
     {/* 용어를 누르면 열리는 시트(F1-3). 시트 안 즐겨찾기 버튼(MEG-90)과 로그인 안내 연결(MEG-77)이 이 안에 있다. */}
-    <TermSheet open={termOpen} onClose={() => setOpenTerm(null)} openId={openTerm?.openId ?? 0} termId={openTerm?.termId ?? null} label={termLabel} onLoginRequired={onFavoriteLoginRequired}
+    <TermSheet open={termOpen} onClose={() => { hold(lastTermLink.current); setOpenTerm(null) }} openId={openTerm?.openId ?? 0} termId={openTerm?.termId ?? null} label={termLabel} onLoginRequired={onFavoriteLoginRequired}
       panelId={panelId} returnFocus={() => lastTermLink.current} ask={wikiSheetAsk} />
     {/* 사이드바의 즐겨찾기에서 연 설명. 위 시트보다 뒤에 두어, 노트 용어로 바뀔 때 먼저 열린 시트의 포커스를 빼앗지 않는다. */}
-    <TermSheet {...favorites.sheet} panelId={favoritePanelId} />
+    <TermSheet {...favorites.sheet} onClose={() => { hold(); favorites.sheet.onClose() }} panelId={favoritePanelId} />
   </div>
 }
