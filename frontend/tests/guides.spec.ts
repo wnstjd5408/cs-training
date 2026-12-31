@@ -708,3 +708,20 @@ test('MEG-400 방문자의 가이드에는 계정 아이콘이 없다', async ({
   await expect(stepHeading(page, 0)).toBeVisible()
   await expect(account(page)).toHaveCount(0)
 })
+
+test('MEG-400 가이드에서 내 정보를 다녀와도 닫기는 연 목록으로 돌아간다', async ({ page }) => {
+  // 라우터의 기록 번호가 이어지도록 goInApp을 쓰지 않는다. 운영자는 로그인하면 바로 노트 목록으로 간다.
+  await login(page, 'operator@example.test')
+  await page.getByRole('group', { name: '과목 선택' }).getByRole('button', { name: '네트워크' }).click()
+  await expect(page).toHaveURL(/subject_id=1/)
+  await guideLink(page).click()
+  await expect(stepHeading(page, 0)).toBeVisible()
+  await account(page).click()
+  await page.getByRole('menuitem', { name: '내 정보' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: '내 정보' })).toBeVisible()
+  await page.getByRole('link', { name: '돌아가기' }).click()
+  await expect(stepHeading(page, 0)).toBeVisible()
+  await page.getByRole('button', { name: '닫기' }).click()
+  await expect(page).toHaveURL(/\/\?subject_id=1$/)
+  await expect(guideLink(page)).toBeFocused()
+})

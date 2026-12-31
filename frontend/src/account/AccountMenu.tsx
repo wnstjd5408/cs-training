@@ -7,6 +7,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { IconButton } from '../components/IconButton.tsx'
 import { AccountIcon, OperatorAccountIcon } from '../components/icons.tsx'
 import { cx } from '../components/cx.ts'
+import { isPlainClick } from '../components/isPlainClick.ts'
 import { markExplicitLogout } from '../auth/logoutIntent.ts'
 import { useAuth } from '../auth/useAuth.ts'
 import { clearAllDrafts, flushDrafts, listDrafts } from '../operator/notes/noteDrafts.ts'
@@ -118,7 +119,7 @@ export function AccountMenu({ area = 'user' }: { area?: keyof typeof AREAS } = {
   }
 
   function handleMyInfo(event: MouseEvent) {
-    if (!onMyInfo) return setOpen(false)
+    if (!onMyInfo || !isPlainClick(event)) return setOpen(false)
     // 이미 내 정보에 있다. 다시 이동하면 "돌아가기"가 내 정보 자신을 가리키므로 메뉴만 닫는다.
     event.preventDefault()
     closeAndFocusTrigger()

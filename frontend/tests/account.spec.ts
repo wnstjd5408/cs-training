@@ -167,6 +167,50 @@ test('AC-2 로그아웃하면 방문자 상태가 되고 과목·노트 목록�
   await expect(page.getByText('현재 상태:')).toContainText('방문자')
 })
 
+for (const email of ['member@example.test', 'operator@example.test']) {
+  test(`MEG-400 내 정보에서 로그아웃해도 과목·노트 목록으로 간다 (${email.split('@')[0]})`, async ({ page }) => {
+    await loginAs(page, email)
+    await expect(page).not.toHaveURL(/\/login$/)
+    await goInApp(page, '/me')
+    await trigger(page).click()
+    await page.getByRole('menuitem', { name: '로그아웃' }).click()
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('과목')
+    await expect(page).toHaveURL(/\/$/)
+    // 로그아웃한 뒤 방문자로 내 정보를 열면 로그인 화면이다
+    await goInApp(page, '/me')
+    await expect(page).toHaveURL(/\/login$/)
+  })
+}
+
+test('MEG-400 내 정보에서 "내 정보"를 Ctrl+클릭하면 새 탭이 열린다', async ({ page, context }) => {
+  await loginAs(page, 'member@example.test')
+  await expect(page).toHaveURL(/\/quiz$/)
+  await goInApp(page, '/me')
+  await trigger(page).click()
+  const opened = context.waitForEvent('page')
+  await page.getByRole('menuitem', { name: '내 정보' }).click({ modifiers: ['ControlOrMeta'] })
+  await (await opened).close()
+  await expect(page).toHaveURL(/\/me$/)
+})
+
+test('MEG-400 계정 메뉴는 노트 편집의 저장 막대보다 위에 보인다', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 500 })
+  await loginAs(page, 'operator@example.test')
+  await expect(page).toHaveURL(/\/$/)
+  await goInApp(page, '/admin/notes/new')
+  const bar = page.getByRole('region', { name: '저장 막대' })
+  await expect(bar).toBeVisible()
+  // 메뉴와 겹치도록 저장 막대를 헤더 바로 아래로 옮긴다. 쌓임 순서(z-index)는 그대로다.
+  await bar.evaluate((el) => { el.style.position = 'fixed'; el.style.top = '56px'; el.style.left = '0'; el.style.right = '0'; el.style.height = '180px' })
+  await trigger(page).click()
+  await expect(page.getByRole('menuitem')).toHaveCount(3)
+  const onTop = await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => {
+    const box = item.getBoundingClientRect()
+    return item.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+  }))
+  expect(onTop).toEqual([true, true, true])
+})
+
 test('방문자가 내 정보를 직접 열면 로그인 화면으로 간다', async ({ page }) => {
   await page.goto('/me')
   await expect(page).toHaveURL(/\/login$/)

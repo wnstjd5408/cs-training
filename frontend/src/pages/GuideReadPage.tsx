@@ -4,7 +4,8 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { SignedInAccountMenu } from '../account/AccountMenu.tsx'
-import { AppHeader, Button, LinkButton, StateMessage } from '../components/index.ts'
+import { Button, LinkButton, StateMessage } from '../components/index.ts'
+import { GuideFallbackHeader } from './GuideFallbackHeader.tsx'
 import { GuidePage } from '../guides/GuidePage.tsx'
 import { findGuide, type GuideEntryState } from '../guides/catalog.ts'
 import { loadGuide, peekGuide } from '../guides/loadGuide.ts'
@@ -114,7 +115,7 @@ function useCloseGuide() {
 function GuideUnavailable() {
   return (
     <div className={styles.page}>
-      <AppHeader backTo={userPaths.noteList} wide actions={<SignedInAccountMenu />} />
+      <GuideFallbackHeader />
       <main className={styles.unavailable}>
         <h1 className={styles.unavailableTitle}>{MESSAGES.unavailableTitle}</h1>
         <p className={styles.unavailableBody}>{MESSAGES.unavailableBody}</p>
