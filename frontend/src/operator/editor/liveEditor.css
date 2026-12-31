@@ -138,6 +138,11 @@
   pointer-events: none;
 }
 
+/* 한글 조합 중에는 줄 속성이 남아 있어도 안내 글자를 숨긴다(MEG-396) */
+.cm-lp-host .cm-lp-composing .cm-line.cm-lp-hinted::before {
+  content: none;
+}
+
 /* 할 일 체크박스: PC 24px, 모바일은 줄 높이 44px(캔버스 메모) */
 .cm-lp-check {
   width: 24px;

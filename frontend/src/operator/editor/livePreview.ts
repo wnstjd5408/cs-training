@@ -315,6 +315,10 @@ const redrawAfterComposition = EditorView.domEventHandlers({
   },
 })
 
+// 조합 중에는 줄의 장식을 그대로 두므로 안내 글자(data-hint)가 친 글자와 겹친다(MEG-396).
+// 줄은 건드리지 않고 편집기 바깥 요소의 클래스만 바꿔 CSS로 숨긴다. 조합이 끝나면 redrawAfterComposition이 클래스를 뗀다.
+const composingClass = EditorView.editorAttributes.of((view) => (view.compositionStarted ? { class: 'cm-lp-composing' } : null))
+
 // 커서가 숨긴 줄 기호 앞으로 가지 않게 한다. 줄 처음에 친 글자가 기호 뒤에 들어가야 서식이 깨지지 않는다.
 // 기호 바로 뒤에서 왼쪽 방향키를 한 번 누를 때만 윗줄 끝으로 넘어가고, Home·클릭 등은 기호 뒤로 보낸다.
 const caretGuard = EditorState.transactionFilter.of((tr) => {
@@ -333,5 +337,5 @@ const caretGuard = EditorState.transactionFilter.of((tr) => {
 })
 
 export function livePreview(): Extension {
-  return [livePlugin, redrawAfterComposition, caretGuard]
+  return [livePlugin, redrawAfterComposition, composingClass, caretGuard]
 }
