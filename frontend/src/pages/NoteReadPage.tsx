@@ -4,11 +4,12 @@ import { Link, useParams } from 'react-router'
 import { apiFetch, isApiError } from '../api/client.ts'
 import type { NoteReadResponse } from '../api/types.ts'
 import { AccountMenu } from '../account/AccountMenu.tsx'
+import { LoginLink } from '../auth/LoginLink.tsx'
 import { useAuth } from '../auth/useAuth.ts'
 import { AiExplainSheet } from '../ai/AiExplainSheet.tsx'
 import { isReadSidebarWidth, useReadSidebarLayout, useWideLayout } from '../components/useWideLayout.ts'
 import { toCodePointRange } from '../ai/explain.ts'
-import { AppHeader, Button, LinkButton, SelectionAction, StateMessage } from '../components/index.ts'
+import { AppHeader, Button, SelectionAction, StateMessage } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
 import { useFavorites } from '../favorites/useFavorites.ts'
 import { TermSheet } from '../glossary/TermSheet.tsx'
@@ -449,7 +450,7 @@ function NoteRead({ noteId }: { noteId: string }) {
     <AppHeader title="CS 학습 노트" backTo={userPaths.noteList} backLabel="목록" wide stickyOnWide
       leadAction={sidebar ? <SidebarToggle ref={toggleRef} controls={sidebarId} closed={sidebarClosed} onToggle={onToggleSidebar} concealed={agentFullscreen} /> : null} actions={
       auth.status === 'loading' ? null
-        : auth.role === 'visitor' ? <LinkButton to={userPaths.login} className={styles.login}>로그인</LinkButton> : <AccountMenu />
+        : auth.role === 'visitor' ? <LoginLink className={styles.login}>로그인</LoginLink> : <AccountMenu />
     } />
     <div className={cx(styles.layout, sidebarClosed && styles.sidebarClosed)}>
     {sidebar ? <NoteListSidebar id={sidebarId} closed={sidebarClosed} subjects={subjects} selected={null} pathname={userPaths.noteList} subjectSearch={subjectSearch} sticky inert={agentFullscreen}

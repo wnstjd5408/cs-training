@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import { goInApp } from './inApp.ts'
 
 // MEG-108 오늘의 퀴즈(F3-3a·F3-3b). playwright.config.ts가 VITE_API_MOCK=true로 서버를 띄우므로
 // 가짜 응답(E11 예시 5: 방문자 401·로그인 사용자는 ready)으로 실제 화면에서 시험한다.
@@ -13,10 +14,12 @@ async function loginAsMember(page: Page) {
   await page.getByLabel('이메일').fill('member@example.test')
   await page.getByLabel('비밀번호').fill('example-password')
   await page.getByRole('button', { name: '로그인' }).click()
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
+  // 가짜 로그인 상태는 메모리에만 있어 새로 고치지 않고 앱 안에서 경로를 옮긴다
+  await goInApp(page, '/quiz')
 }
 
-test('AC-1 로그인하면 오늘의 퀴즈 문항 목록이 보인다', async ({ page }, testInfo) => {
+test('AC-1 로그인한 사용자가 퀴즈를 열면 문항 목록이 보인다', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await loginAsMember(page)
   await expect(page.getByRole('heading', { level: 1, name: '오늘의 퀴즈' })).toBeVisible()

@@ -4,8 +4,9 @@ import { Link, useSearchParams } from 'react-router'
 import { apiFetch, isApiError } from '../api/client.ts'
 import type { NoteListResponse } from '../api/types.ts'
 import { currentSession } from '../auth/sessionGeneration.ts'
+import { LoginLink } from '../auth/LoginLink.tsx'
 import { useAuth } from '../auth/useAuth.ts'
-import { AppHeader, Button, LinkButton, NoteListItem, StateMessage } from '../components/index.ts'
+import { AppHeader, Button, NoteListItem, StateMessage } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
 import { Chip } from '../components/Chip.tsx'
 import { useSidebarLayout } from '../components/useWideLayout.ts'
@@ -120,7 +121,7 @@ function NoteList() {
       leadAction={sidebar ? <SidebarToggle ref={toggleRef} controls={sidebarId} closed={closed} onToggle={toggleSidebar} /> : null} actions={<>
       {auth.role === 'operator' && <Link className={styles.link} to={operatorPaths.home}>운영자 메뉴</Link>}
       {auth.role === 'visitor'
-        ? <LinkButton to={userPaths.login}>로그인</LinkButton>
+        ? <LoginLink>로그인</LoginLink>
         : <AccountMenu />}
     </>} />
     <div className={cx(styles.layout, closed && styles.sidebarClosed, favorites.sheet.open && styles.panelOpen)}>

@@ -178,17 +178,18 @@ test('로그인할 때 점검 중이면 안내가 나온다', async ({ page }) =
   await expect(page.getByRole('heading', { level: 1, name: '로그인' })).toBeVisible()
 })
 
-test('로그인 직후 점검이 시작되면, 끝난 뒤 로그인된 첫 화면이 열린다', async ({ page }) => {
+test('로그인 직후 점검이 시작되면, 끝난 뒤 로그인한 채로 보던 노트가 열린다', async ({ page }) => {
   const api = await server(page)
-  await page.goto('/login')
+  await page.goto('/notes/21')
+  await page.getByRole('banner').getByRole('link', { name: '로그인' }).click()
   await expect(page.getByLabel('이메일')).toBeVisible()
   api.overrides['GET /api/me'] = (route) => route.fulfill(failure('maintenance'))
   await submitLogin(page)
   await expect(heading(page)).toBeVisible()
   delete api.overrides['GET /api/me']
   await recheck(page).click()
-  await expect(page).toHaveURL(/\/quiz$/)
-  await expect(page.getByText('합성 문항')).toBeVisible()
+  await expect(page).toHaveURL(/\/notes\/21$/)
+  await expect(page.getByRole('button', { name: /^내 계정/ })).toBeVisible()
 })
 
 test('점검이 시작된 뒤 다른 노트를 열면 안내가 나온다', async ({ page }) => {

@@ -42,11 +42,11 @@ test('로그인 화면이 목업대로 그려지고 가로로 넘치지 않는�
   expect(errors).toEqual([])
 })
 
-test('AC-1·AC-3 사용자 계정으로 로그인하면 로그인 상태가 되고 퀴즈 첫 화면으로 간다', async ({ page }) => {
+test('AC-1·AC-3 사용자 계정으로 로그인하면 로그인 상태가 되고 과목·노트 목록으로 간다', async ({ page }) => {
   await page.goto('/login')
   await submit(page, 'member@example.test', PASSWORD)
-  await expect(page).toHaveURL(/\/quiz$/)
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('오늘의 퀴즈')
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('과목')
   await expect(await readAuthState(page)).toContainText('사용자')
   await expect(page.getByText('현재 상태:')).toContainText('합성 사용자')
 })
@@ -102,7 +102,7 @@ test('실패 뒤 올바른 계정으로 다시 로그인할 수 있다', async (
   await expect(page.getByRole('alert')).toBeVisible()
   await page.getByLabel('비밀번호').fill(PASSWORD)
   await page.getByRole('button', { name: '로그인' }).click()
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
 })
 
 test('실패 종류는 서버 message가 아니라 code로 가른다', async ({ page }) => {
@@ -152,4 +152,99 @@ test('로그인 직후 상태가 확인된 경우에만 이동한다(E03 실패�
   expect(result.stateError).toEqual({ ok: false })
   expect(result.stillVisitor).toEqual({ ok: false })
   expect(result.stillLoading).toEqual({ ok: false })
+})
+
+// ---- MEG-407 로그인하면 보던 화면으로 돌아간다 ----
+const headerLogin = (page: Page) => page.getByRole('banner').getByRole('link', { name: '로그인' })
+const account = (page: Page) => page.getByRole('button', { name: /^내 계정/ })
+const urlPart = (page: Page) => page.evaluate(() => location.pathname + location.search + location.hash)
+
+for (const path of ['/notes/11?view=a%20b#part-2', '/?subject_id=1', '/quiz', '/favorites']) {
+  for (const email of ['member@example.test', 'operator@example.test']) {
+    test(`MEG-407 AC-1 ${path}에서 ${email}로 로그인하면 같은 주소로 돌아간다`, async ({ page }) => {
+      await page.goto(path)
+      // 퀴즈는 방문자에게 로그인 안내 시트를 먼저 연다. 시트를 닫고 헤더의 로그인을 누른다.
+      if (path === '/quiz') {
+        const prompt = page.getByRole('dialog', { name: '로그인이 필요해요' })
+        await expect(prompt).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(prompt).toBeHidden()
+      }
+      await headerLogin(page).click()
+      await expect(page).toHaveURL(/\/login$/)
+      await submit(page, email, PASSWORD)
+      await expect(account(page)).toBeVisible()
+      expect(await urlPart(page)).toBe(path)
+    })
+  }
+}
+
+test('MEG-407 AC-1 로그인한 뒤 뒤로 가도 로그인 화면이 다시 나오지 않는다', async ({ page }) => {
+  await page.goto('/')
+  await goInApp(page, '/notes/11')
+  await headerLogin(page).click()
+  await submit(page, 'member@example.test', PASSWORD)
+  await expect(account(page)).toBeVisible()
+  await expect(page).toHaveURL(/\/notes\/11$/)
+  for (const url of [/\/notes\/11$/, /\/$/]) {
+    await page.goBack()
+    await expect(page).toHaveURL(url)
+    await expect(account(page)).toBeVisible()
+  }
+})
+
+test('MEG-407 AC-3 로그인에 한 번 실패한 뒤 성공해도 보던 노트로 돌아간다', async ({ page }) => {
+  await page.goto('/notes/11')
+  await headerLogin(page).click()
+  await submit(page, 'member@example.test', 'wrong-password')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByLabel('비밀번호').fill(PASSWORD)
+  await page.getByRole('button', { name: '로그인' }).click()
+  await expect(page).toHaveURL(/\/notes\/11$/)
+  await expect(account(page)).toBeVisible()
+})
+
+test('MEG-407 로그인 화면을 새로 고쳐도 보던 노트로 돌아간다', async ({ page }) => {
+  await page.goto('/notes/11')
+  await headerLogin(page).click()
+  await expect(page).toHaveURL(/\/login$/)
+  await page.reload()
+  await submit(page, 'member@example.test', PASSWORD)
+  await expect(page).toHaveURL(/\/notes\/11$/)
+})
+
+test('MEG-407 AC-4 앱 밖 주소나 로그인 화면으로는 돌아가지 않는다', async ({ page }) => {
+  await page.goto('/login')
+  const result = await page.evaluate(async () => {
+    const { afterLoginPath } = await import('/src/auth/login.ts')
+    const from = ['https://evil.example', '//evil.example', '/\\evil.example', '/\t/evil.example', 'javascript:alert(1)', 'notes/11', '', 3, null,
+      '/login', '/login/', '/LOGIN?x=1', '/login#a']
+    return {
+      blocked: [undefined, null, {}, 'x', ...from.map((value) => ({ from: value }))].map((state) => afterLoginPath(state)),
+      // 로그인 화면과 앞 글자만 같은 주소나 값에 /login이 든 주소는 막지 않는다
+      allowed: ['/', '/notes/11?next=/login#login', '/loginhelp'].map((value) => afterLoginPath({ from: value })),
+    }
+  })
+  expect(new Set(result.blocked)).toEqual(new Set(['/']))
+  expect(result.allowed).toEqual(['/', '/notes/11?next=/login#login', '/loginhelp'])
+})
+
+test('MEG-407 AC-5 노트의 로그인 안내 시트에서 로그인하면 그 노트로 돌아가고 시트는 닫혀 있다', async ({ page }) => {
+  await page.goto('/notes/11')
+  await page.getByRole('link', { name: 'ExampleTerm' }).click()
+  await page.getByRole('button', { name: '즐겨찾기', exact: true }).click()
+  await page.getByRole('dialog', { name: '로그인이 필요해요' }).getByRole('link', { name: '로그인' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  await submit(page, 'member@example.test', PASSWORD)
+  await expect(page).toHaveURL(/\/notes\/11$/)
+  await expect(account(page)).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('MEG-407 내 정보를 주소로 연 방문자는 로그인한 뒤 내 정보로 돌아온다', async ({ page }) => {
+  await page.goto('/me')
+  await expect(page).toHaveURL(/\/login$/)
+  await submit(page, 'member@example.test', PASSWORD)
+  await expect(page).toHaveURL(/\/me$/)
+  await expect(page.getByRole('heading', { level: 1, name: '내 정보' })).toBeVisible()
 })
