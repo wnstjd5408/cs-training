@@ -16,6 +16,11 @@ const MESSAGES = {
 } as const
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
 
+// Enter를 길게 누르면 처음 한 번만 받는다. 열자마자 고르거나, 고르고 닫은 뒤 다시 열리지 않게 한다.
+function ignoreHeldEnter(event: KeyboardEvent) {
+  if (event.key === 'Enter' && event.repeat) event.preventDefault()
+}
+
 type DateFieldProps = {
   label: string
   value: string
@@ -43,13 +48,15 @@ export function DateField({ label, value, error, required, inputRef, onChange, o
     const up = () => {
       pressing.current = false
     }
-    window.addEventListener('pointerdown', down, true)
-    window.addEventListener('pointerup', up, true)
-    window.addEventListener('pointercancel', up, true)
+    // 터치는 손을 뗀 뒤에 mousedown·blur·click이 이어서 오므로 pointer가 아니라 mouse 이벤트로 본다.
+    // 우클릭 메뉴처럼 mouseup이 오지 않는 경우에는 다음 키 입력에서 되돌린다.
+    window.addEventListener('mousedown', down, true)
+    window.addEventListener('mouseup', up, true)
+    window.addEventListener('keydown', up, true)
     return () => {
-      window.removeEventListener('pointerdown', down, true)
-      window.removeEventListener('pointerup', up, true)
-      window.removeEventListener('pointercancel', up, true)
+      window.removeEventListener('mousedown', down, true)
+      window.removeEventListener('mouseup', up, true)
+      window.removeEventListener('keydown', up, true)
     }
   }, [])
   // 손을 떼기 전에 값이 바뀌었으면 옛 오류를 띄우지 않으려고 최신 값을 본다.
@@ -62,14 +69,8 @@ export function DateField({ label, value, error, required, inputRef, onChange, o
       onErrorChange(message)
       return
     }
-    const later = () => {
-      window.removeEventListener('pointerup', later)
-      window.removeEventListener('pointercancel', later)
-      // click이 먼저 처리되게 한 박자 늦춘다.
-      window.setTimeout(() => onErrorChange(checkDate(latestValue.current).error))
-    }
-    window.addEventListener('pointerup', later)
-    window.addEventListener('pointercancel', later)
+    // click이 먼저 처리되게 한 박자 늦춘다.
+    window.addEventListener('mouseup', () => window.setTimeout(() => onErrorChange(checkDate(latestValue.current).error)), { once: true })
   }
 
   return (
@@ -99,7 +100,7 @@ export function DateField({ label, value, error, required, inputRef, onChange, o
             report(checked.error)
           }}
         />
-        <button ref={buttonRef} type="button" className={styles.open} aria-label={MESSAGES.open} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+        <button ref={buttonRef} type="button" className={styles.open} aria-label={MESSAGES.open} aria-haspopup="dialog" aria-expanded={open} onKeyDown={ignoreHeldEnter} onClick={() => setOpen(true)}>
           <Icon path="M4 10h16M8 3v4M16 3v4" frame />
         </button>
       </div>
@@ -216,9 +217,9 @@ function Calendar({ label, value, anchor, onPick, onClose }: CalendarProps) {
     setCursor(next)
   }
 
-  // Tab은 달력 안에서 돈다. Enter를 길게 누를 때는 처음 한 번만 받는다(열자마자 고르고 다시 열리지 않게).
+  // Tab은 달력 안에서 돈다.
   function onDialogKey(event: KeyboardEvent<HTMLDialogElement>) {
-    if (event.key === 'Enter' && event.repeat) event.preventDefault()
+    ignoreHeldEnter(event)
     if (event.key !== 'Tab') return
     const stops = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([tabindex="-1"])')]
     const edge = event.shiftKey ? stops[0] : stops[stops.length - 1]

@@ -338,3 +338,38 @@ test('달력 안에서 끌기 시작해 바깥에서 놓으면 닫히지 않는�
   await page.mouse.up()
   await expect(calendar(page)).toBeVisible()
 })
+
+test('Enter를 길게 눌러도 열기나 고르기는 한 번만 된다', async ({ page }) => {
+  await setup(page)
+  await open(page)
+  await openButton(page).focus()
+  for (let i = 0; i < 5; i += 1) await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  await expect(calendar(page)).toBeVisible()
+  await expect(input(page)).toHaveValue('2026-10-14')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.down('Enter')
+  await expect(openButton(page)).toBeFocused()
+  for (let i = 0; i < 4; i += 1) await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  await expect(calendar(page)).toHaveCount(0)
+  await expect(input(page)).toHaveValue('2026-10-15')
+})
+
+test.describe('터치', () => {
+  test.use({ hasTouch: true })
+  test('틀린 날짜를 친 뒤 아래 버튼의 위쪽 끝을 탭해도 빗나가지 않는다', async ({ page }) => {
+    await setup(page)
+    await open(page, '/admin/notes/21', 375, 900)
+    await input(page).fill('2027-0')
+    const remove = page.getByRole('button', { name: '노트 삭제' })
+    await remove.scrollIntoViewIfNeeded()
+    const box = (await remove.boundingBox())!
+    // 오류 줄이 click보다 먼저 생겼는지도 적어 둔다.
+    await page.evaluate(() => window.addEventListener('click', () => (document.title = `alert ${document.querySelectorAll('form [role="alert"]').length}`), { capture: true, once: true }))
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + 3)
+    await expect(page.getByRole('dialog', { name: '노트를 삭제할까요?' })).toBeVisible()
+    expect(await page.title()).toBe('alert 0')
+    await expect(page.getByText('오류: 날짜를 2027-01-01처럼 써 주세요.')).toBeVisible()
+  })
+})
