@@ -1,8 +1,9 @@
 // /guides/:slug 가이드 화면 (MEG-288·MEG-318, PRD v0.6 AC-8~AC-11). 기능 플래그(VITE_GUIDES_ENABLED)가 켜진 빌드에만 경로가 있다.
 // 화면 본문은 GuidePage(MEG-287)이고, 여기서는 목록 확인·불러오기·닫기를 맡는다.
-// 이 화면은 서버에 요청을 보내지 않는다. 닫기는 노트 목록으로 돌아간다(가이드는 노트에 붙지 않는다).
+// 가이드 내용은 서버에 요청하지 않는다. 닫기는 노트 목록으로 돌아간다(가이드는 노트에 붙지 않는다).
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router'
+import { SignedInAccountMenu } from '../account/AccountMenu.tsx'
 import { AppHeader, Button, LinkButton, StateMessage } from '../components/index.ts'
 import { GuidePage } from '../guides/GuidePage.tsx'
 import { findGuide, type GuideEntryState } from '../guides/catalog.ts'
@@ -72,6 +73,7 @@ function GuideLoaded({ entry }: { entry: GuideIndexEntry }) {
         {MESSAGES.close}
       </button>
       <span className={styles.topLabel}>{MESSAGES.barLabel}</span>
+      <div className={styles.topAccount}><SignedInAccountMenu /></div>
     </div>
   )
 
@@ -112,7 +114,7 @@ function useCloseGuide() {
 function GuideUnavailable() {
   return (
     <div className={styles.page}>
-      <AppHeader backTo={userPaths.noteList} />
+      <AppHeader backTo={userPaths.noteList} wide actions={<SignedInAccountMenu />} />
       <main className={styles.unavailable}>
         <h1 className={styles.unavailableTitle}>{MESSAGES.unavailableTitle}</h1>
         <p className={styles.unavailableBody}>{MESSAGES.unavailableBody}</p>

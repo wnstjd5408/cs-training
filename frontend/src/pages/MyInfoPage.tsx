@@ -2,6 +2,7 @@
 import { Navigate, useLocation } from 'react-router'
 import { AppHeader, Button, StateMessage } from '../components/index.ts'
 import { useAuth } from '../auth/useAuth.ts'
+import { SignedInAccountMenu } from '../account/AccountMenu.tsx'
 import { ROLE_LABEL } from '../account/roleLabel.ts'
 import { userPaths } from '../routes/paths.ts'
 import styles from './MyInfoPage.module.css'
@@ -17,11 +18,14 @@ export default function MyInfoPage() {
   const { status, role, displayName, refresh } = useAuth()
   const back = backPath(location.state)
 
+  // 상태를 읽는 중이거나 읽지 못했으면 계정 아이콘 없이 "돌아가기"만 둔다.
+  const header = <AppHeader title="CS 학습 노트" backTo={back} backLabel="돌아가기" wide actions={<SignedInAccountMenu />} />
+
   // 상태를 읽는 동안과 읽지 못했을 때는 방문자로 오해해 로그인 화면으로 보내지 않는다.
   if (status === 'loading') {
     return (
       <div className={styles.page}>
-        <AppHeader backTo={back} backLabel="돌아가기" />
+        {header}
         <main className={styles.main}>
           <StateMessage kind="loading" title="내 정보를 불러오는 중이에요" />
         </main>
@@ -31,7 +35,7 @@ export default function MyInfoPage() {
   if (status === 'error') {
     return (
       <div className={styles.page}>
-        <AppHeader backTo={back} backLabel="돌아가기" />
+        {header}
         <main className={styles.main}>
           <StateMessage
             kind="error"
@@ -48,7 +52,7 @@ export default function MyInfoPage() {
 
   return (
     <div className={styles.page}>
-      <AppHeader backTo={back} backLabel="돌아가기" />
+      {header}
       <main className={styles.main}>
         <h1 className={styles.title}>내 정보</h1>
         <section aria-labelledby="my-info-account" className={styles.box}>

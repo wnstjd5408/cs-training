@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
+import { goInApp } from './inApp.ts'
 
 // MEG-289·MEG-318 단계별 지도 가이드(PRD v0.6 AC-1~AC-6, AC-8~AC-12). guides 프로젝트(4189)에서만 돈다.
 // 그 서버는 가이드 플래그(VITE_GUIDES_ENABLED)를 켜고 시험용 목록(VITE_GUIDES_E2E, src/guides/fixtures/e2e)을 쓴다.
@@ -674,4 +675,36 @@ test.describe('MEG-328 진행 바와 덩어리 형식', () => {
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
   })
+})
+
+// MEG-400 가이드에도 로그인한 사용자의 계정 메뉴를 둔다(F4-6g).
+const account = (page: Page) => page.getByRole('button', { name: /^내 계정/ })
+async function login(page: Page, email: string) {
+  await page.goto('/login')
+  await page.getByLabel('이메일').fill(email)
+  await page.getByLabel('비밀번호').fill('example-password')
+  await page.getByRole('button', { name: '로그인' }).click()
+  await expect(page).not.toHaveURL(/\/login$/)
+}
+
+for (const { who, email, items } of [
+  { who: '운영자', email: 'operator@example.test', items: ['운영자 메뉴', '내 정보', '로그아웃'] },
+  { who: '일반 사용자', email: 'member@example.test', items: ['내 정보', '로그아웃'] },
+]) {
+  test(`MEG-400 ${who}는 가이드와 볼 수 없는 가이드에서 계정 메뉴를 연다`, async ({ page }) => {
+    await login(page, email)
+    for (const path of [GUIDE, '/guides/not-listed']) {
+      await goInApp(page, path)
+      await account(page).click()
+      await expect(page.getByRole('menuitem')).toHaveText(items)
+      await page.keyboard.press('Escape')
+      await expect(account(page)).toBeFocused()
+    }
+  })
+}
+
+test('MEG-400 방문자의 가이드에는 계정 아이콘이 없다', async ({ page }) => {
+  await page.goto(GUIDE)
+  await expect(stepHeading(page, 0)).toBeVisible()
+  await expect(account(page)).toHaveCount(0)
 })

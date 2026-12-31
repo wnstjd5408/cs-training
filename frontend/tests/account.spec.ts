@@ -86,31 +86,71 @@ test('AC-1 운영자 계정이면 역할이 운영자로 보이고 돌아가기�
   await expect(page).toHaveURL(/\/$/)
 })
 
-// MEG-269 운영자 화면 헤더의 "노트 목록 보기". 운영자 화면 어디서나 같은 자리에 있고 사용자 과목·노트 목록으로 간다.
-test('MEG-269 운영자 화면 헤더의 "노트 목록 보기"는 모든 운영자 화면에 있고 키보드로 과목·노트 목록에 간다', async ({ page }) => {
+// MEG-400 운영자는 계정 메뉴의 첫 항목으로 운영자 화면과 노트 목록을 오간다(F4-6). 헤더의 글자 링크는 없다.
+test('MEG-400 운영자는 어느 사용자 화면에서든 계정 메뉴로 운영자 화면에 간다', async ({ page }) => {
+  await loginAs(page, 'operator@example.test')
+  await expect(page).toHaveURL(/\/$/)
+  for (const path of ['/', '/quiz', '/favorites', '/me']) {
+    await goInApp(page, path)
+    await expect(trigger(page)).toHaveAccessibleName('내 계정(운영자)')
+    await expect(page.getByRole('banner').getByRole('link', { name: '운영자 메뉴' })).toHaveCount(0)
+    await trigger(page).click()
+    await expect(page.getByRole('menuitem')).toHaveText(['운영자 메뉴', '내 정보', '로그아웃'])
+    await expect(page.getByRole('menuitem', { name: '운영자 메뉴' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/\/admin$/)
+    await expect(page.getByRole('menu')).toHaveCount(0)
+  }
+})
+
+test('MEG-400 모든 운영자 화면의 계정 메뉴에서 키보드로 노트 목록에 간다', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 })
   await loginAs(page, 'operator@example.test')
   await expect(page).toHaveURL(/\/$/)
-  await page.getByRole('link', { name: '운영자 메뉴' }).click()
-  await expect(page).toHaveURL(/\/admin$/)
-  const link = page.getByRole('banner').getByRole('link', { name: '노트 목록 보기', exact: true })
-  await expect(link).toHaveAttribute('href', '/')
-  const first = await link.boundingBox()
+  await goInApp(page, '/admin')
+  const nav = page.getByRole('navigation', { name: '운영자 메뉴' })
   for (const label of ['용어 사전', '신고', '계정 발급']) {
-    await page.getByRole('navigation', { name: '운영자 메뉴' }).getByRole('link', { name: label, exact: true }).click()
-    await expect(page.getByRole('navigation', { name: '운영자 메뉴' }).getByRole('link', { name: label, exact: true })).toHaveAttribute('aria-current', 'page')
-    await expect(link).toBeVisible()
-    expect(await link.boundingBox()).toEqual(first)
+    await nav.getByRole('link', { name: label, exact: true }).click()
+    await expect(nav.getByRole('link', { name: label, exact: true })).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByRole('banner').getByRole('link', { name: '노트 목록 보기' })).toHaveCount(0)
+    await trigger(page).click()
+    await expect(page.getByRole('menuitem')).toHaveText(['노트 목록 보기', '내 정보', '로그아웃'])
+    await page.keyboard.press('Escape')
+    await expect(trigger(page)).toBeFocused()
   }
-  // Tab 순서에서 계정 버튼 바로 앞이다.
-  await trigger(page).focus()
-  await page.keyboard.press('Shift+Tab')
-  await expect(link).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('menuitem', { name: '노트 목록 보기' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/$/)
-  // 로그인 상태가 유지되어 목록이 운영자 상태(F1-1b)로 보인다.
-  await expect(page.getByRole('link', { name: '운영자 메뉴' })).toBeVisible()
-  await expect(trigger(page)).toBeVisible()
+  await expect(trigger(page)).toHaveAccessibleName('내 계정(운영자)')
+})
+
+test('MEG-400 내 정보에서 "내 정보"를 다시 누르면 메뉴만 닫히고 돌아가기는 처음 온 화면으로 간다', async ({ page }) => {
+  await loginAs(page, 'member@example.test')
+  await expect(page).toHaveURL(/\/quiz$/)
+  await trigger(page).click()
+  await page.getByRole('menuitem', { name: '내 정보' }).click()
+  await expect(page).toHaveURL(/\/me$/)
+  await trigger(page).click()
+  await expect(page.getByRole('menuitem')).toHaveText(['내 정보', '로그아웃'])
+  await expect(page.getByRole('menuitem', { name: '내 정보' })).toHaveAttribute('aria-current', 'page')
+  await page.getByRole('menuitem', { name: '내 정보' }).click()
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(trigger(page)).toBeFocused()
+  await page.getByRole('link', { name: '돌아가기' }).click()
+  await expect(page).toHaveURL(/\/quiz$/)
+})
+
+test('MEG-400 내 정보의 계정 아이콘은 PC에서 노트 목록과 같은 자리에 있다', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await loginAs(page, 'operator@example.test')
+  await expect(page).toHaveURL(/\/$/)
+  const list = await trigger(page).boundingBox()
+  await goInApp(page, '/me')
+  await expect(page.getByRole('heading', { level: 1, name: '내 정보' })).toBeVisible()
+  const info = await trigger(page).boundingBox()
+  expect(info?.x).toBe(list?.x)
+  expect(info?.y).toBe(list?.y)
 })
 
 test('AC-2 로그아웃하면 방문자 상태가 되고 과목·노트 목록으로 간다', async ({ page }) => {

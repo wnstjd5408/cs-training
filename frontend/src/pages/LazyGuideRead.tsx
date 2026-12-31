@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, type ReactNode } from 'react'
 import { useParams } from 'react-router'
+import { SignedInAccountMenu } from '../account/AccountMenu.tsx'
 import { AppHeader, Button, StateMessage } from '../components/index.ts'
 import { userPaths } from '../routes/paths.ts'
 
@@ -18,7 +19,7 @@ class ChunkBoundary extends Component<{ children: ReactNode }, { failed: boolean
     // 가이드 화면 묶음 밖이라 닫기 대신 노트 목록으로 가는 길을 둔다. 주소로 바로 들어와도 나갈 수 있다.
     return (
       <>
-        <AppHeader backTo={userPaths.noteList} />
+        <AppHeader backTo={userPaths.noteList} wide actions={<SignedInAccountMenu />} />
         <main style={{ padding: 'var(--space-6) var(--space-4)' }}>
           <StateMessage kind="error" title="가이드를 불러오지 못했어요" headingLevel={2}
             action={<Button variant="primary" onClick={() => window.location.reload()}>다시 시도</Button>} />

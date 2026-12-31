@@ -213,9 +213,9 @@ test('점검이 시작된 뒤 퀴즈를 열면 안내가 나온다', async ({ pa
 test('점검이 시작된 뒤 사용자 화면에서 운영자 화면을 열면 안내가 나온다', async ({ page }) => {
   const api = await server(page, { role: 'operator' })
   await page.goto('/')
-  await expect(page.getByRole('link', { name: '운영자 메뉴' })).toBeVisible()
+  await page.getByRole('button', { name: '내 계정(운영자)' }).click()
   api.mode = 'maintenance'
-  await page.getByRole('link', { name: '운영자 메뉴' }).click()
+  await page.getByRole('menuitem', { name: '운영자 메뉴' }).click()
   await expect(heading(page)).toBeFocused()
   await expect(page.getByRole('navigation')).toHaveCount(0)
 })

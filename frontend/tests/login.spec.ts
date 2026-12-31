@@ -56,7 +56,7 @@ test('AC-1·AC-3 운영자 계정으로 로그인하면 과목·노트 목록으
   await submit(page, 'operator@example.test', PASSWORD)
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('과목')
-  await expect(page.getByRole('link', { name: '운영자 메뉴' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '내 계정(운영자)' })).toBeVisible()
   await expect(await readAuthState(page)).toContainText('운영자')
 })
 
