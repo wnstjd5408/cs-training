@@ -75,6 +75,8 @@ type AgentPanelProps = {
   // PC 패널 보기의 폭(MEG-285). 노트 화면이 가지고 본문 여백에도 쓴다. 주지 않으면 기본 480px이고 손잡이를 그리지 않는다.
   width?: number
   onWidth?: (width: number) => void
+  // 노트 왼쪽의 펼친 사이드바 폭(MEG-393). 최대 폭을 정할 때 화면 폭에서 뺀다.
+  leftWidth?: number
 }
 
 type Entry =
@@ -135,13 +137,13 @@ function firstHiddenIds(turns: AgentTurn[]): Set<string> {
 }
 
 export function AgentPanel(props: AgentPanelProps) {
-  const { open, wide, view, onView, state, controller, ui, onUi, source, onClose, onCloseSource, returnFocus, closed = false, width, onWidth } = props
+  const { open, wide, view, onView, state, controller, ui, onUi, source, onClose, onCloseSource, returnFocus, closed = false, width, onWidth, leftWidth = 0 } = props
   // 지금 그리는 보기. 전체 화면에서 출처를 열면 잠시 패널로 그린다(agentView.ts).
   const mode = shownAgentView(view, wide, source !== null)
   // 폭 조절은 PC 패널 보기에서만 한다(F6-21a~e). 다른 보기는 기존 폭을 쓴다.
   const resizable = wide && mode === 'panel' && width !== undefined && onWidth !== undefined
   const dialogStyle = resizable ? { width: `${width}px` } : undefined
-  const resizer = resizable ? <PanelResizer width={width} onWidth={onWidth} /> : null
+  const resizer = resizable ? <PanelResizer width={width} onWidth={onWidth} leftWidth={leftWidth} /> : null
   const dialogRef = useRef<HTMLDialogElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -702,10 +704,10 @@ export function AgentPanel(props: AgentPanelProps) {
 //  - 끌기: 경계에서 패널 안쪽 24px를 잡는다(노트 스크롤 막대와 겹치지 않게). 끄는 동안 노트 글자가 선택되지 않게 막는다.
 //  - 키보드: 패널이 오른쪽에 있어 ←가 넓히고 →가 좁힌다(16px씩). Home 최소, End 최대.
 //  - 두 번 누르면 기본 480px로 돌아간다.
-function PanelResizer({ width, onWidth }: { width: number; onWidth: (width: number) => void }) {
+function PanelResizer({ width, onWidth, leftWidth }: { width: number; onWidth: (width: number) => void; leftWidth: number }) {
   const drag = useRef<{ x: number; width: number; restore: () => void } | null>(null)
   const [dragging, setDragging] = useState(false)
-  const set = (next: number) => onWidth(clampPanelWidth(next, viewportWidth()))
+  const set = (next: number) => onWidth(clampPanelWidth(next, viewportWidth() - leftWidth))
   const end = () => {
     drag.current?.restore()
     drag.current = null
@@ -725,7 +727,7 @@ function PanelResizer({ width, onWidth }: { width: number; onWidth: (width: numb
   }
   return (
     <div role="separator" tabIndex={0} aria-orientation="vertical" aria-label={M.resizePanel}
-      aria-valuemin={PANEL_WIDTH_MIN} aria-valuemax={maxPanelWidth(viewportWidth())} aria-valuenow={width} aria-valuetext={M.resizeValue(width)}
+      aria-valuemin={PANEL_WIDTH_MIN} aria-valuemax={maxPanelWidth(viewportWidth() - leftWidth)} aria-valuenow={width} aria-valuetext={M.resizeValue(width)}
       className={styles.resizer} data-dragging={dragging || undefined}
       onPointerDown={(event) => {
         if (event.button !== 0) return

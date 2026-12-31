@@ -226,7 +226,103 @@ test('MEG-372 출처 문서는 노트 본문과 같은 폭·자리에 보인다(
   const source = page.getByRole('article', { name: '출처 1' })
   await expect(source).toBeVisible()
   const rect = (await source.boundingBox())!
-  expect(Math.round(note.width)).toBe(640)
-  expect(Math.round(rect.width)).toBe(640)
+  // 사이드바를 펼친 1440px에서는 632px, 접으면 640px다(MEG-393). 스크롤 막대가 있으면 그만큼 준다.
+  const client = await page.evaluate(() => document.documentElement.clientWidth)
+  expect(Math.round(note.width)).toBeLessThanOrEqual(632)
+  expect(Math.round(rect.width)).toBe(client - 288 - 480 - 40)
   expect(Math.abs(rect.x - note.x)).toBeLessThanOrEqual(8) // 스크롤 막대가 생기면 절반만큼 옮겨진다
+  await page.getByRole('button', { name: '사이드바', exact: true }).click()
+  expect(Math.round((await source.boundingBox())!.width)).toBe(640)
+})
+
+// MEG-393 노트 읽기 왼쪽 사이드바와 함께 쓸 때(1440px 이상). 사이드바만의 동작은 noteReadSidebar.spec.ts가 본다.
+const readSidebar = (page: Page) => page.getByRole('complementary', { name: '사이드바' })
+const readToggle = (page: Page) => page.getByRole('button', { name: '사이드바', exact: true })
+const clientWidth = (page: Page) => page.evaluate(() => document.documentElement.clientWidth)
+
+test('MEG-393 사이드바를 펼치면 패널 최대 폭이 248px 줄고, 펴거나 창이 1440px를 넘을 때도 최대로 맞춘다', async ({ page }) => {
+  await login(page, { width: 1440, height: 900 })
+  const panel = await openPanel(page)
+  await handle(page).focus()
+  await page.keyboard.press('End')
+  const max = (await clientWidth(page)) - 248 - 480
+  await expect(handle(page)).toHaveAttribute('aria-valuemax', String(max))
+  await expectWidth(page, panel, max)
+  const article = (await page.locator('article').first().boundingBox())!
+  expect(Math.round(article.x)).toBe(288)
+  expect(article.x + article.width).toBeLessThanOrEqual((await panel.boundingBox())!.x)
+  await drag(page, -200)
+  await expectWidth(page, panel, max)
+
+  await readToggle(page).click()
+  await handle(page).focus()
+  await page.keyboard.press('End')
+  await expectWidth(page, panel, 720)
+  await readToggle(page).click()
+  await expectWidth(page, panel, max)
+
+  // 창을 1440px 아래로 줄여 사이드바가 사라질 때, 그 폭까지 빼서 패널을 더 좁히지 않는다
+  await page.setViewportSize({ width: 1300, height: 900 })
+  await expect(readSidebar(page)).toHaveCount(0)
+  await expectWidth(page, panel, max)
+  await page.setViewportSize({ width: 1439, height: 900 })
+  await handle(page).focus()
+  await page.keyboard.press('End')
+  await expectWidth(page, panel, 720)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(readSidebar(page)).toBeVisible()
+  await expectWidth(page, panel, max)
+})
+
+test('MEG-393 떠 있는 창은 본문을 가리지 않고, 전체 화면은 사이드바를 덮으며 헤더가 밀리지 않는다', async ({ page }) => {
+  await login(page, { width: 1440, height: 900 })
+  const back = page.getByRole('link', { name: '목록', exact: true })
+  const before = await back.boundingBox()
+  const panel = await openPanel(page)
+  await panel.getByRole('button', { name: '창으로 보기' }).click()
+  const article = (await page.locator('article').first().boundingBox())!
+  expect(article.x).toBeGreaterThanOrEqual(248)
+  expect(article.x + article.width).toBeLessThanOrEqual((await panel.boundingBox())!.x)
+  await panel.getByRole('button', { name: '전체 화면' }).click()
+  expect((await panel.boundingBox())!.x).toBe(0)
+  await expect(page.locator('aside[aria-label="사이드바"]')).toHaveAttribute('inert', '')
+  await expect(readToggle(page)).toHaveCount(0) // 자리만 남기고 숨긴다
+  expect(await back.boundingBox()).toEqual(before)
+  await panel.getByRole('button', { name: '패널로 보기' }).click()
+  await expect(readToggle(page)).toBeVisible()
+  await expect(readSidebar(page)).toBeVisible()
+})
+
+test('MEG-393 패널을 연 채 즐겨찾기 용어를 누르면 패널을 닫고 설명을 열며, 다시 열면 쓰던 질문이 남아 있다', async ({ page }) => {
+  await login(page, { width: 1440, height: 900 })
+  // 가짜 API의 즐겨찾기는 비어 있어, 노트 용어 하나를 먼저 저장한다
+  await page.locator('[data-note-body] a[data-term-id]').first().click()
+  await page.getByRole('dialog', { name: 'ExampleTerm' }).getByRole('button', { name: '즐겨찾기', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'ExampleTerm' }).getByRole('button', { name: '즐겨찾기함' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  const panel = await openPanel(page)
+  await input(panel).fill('쓰던 질문')
+  const favorites = readSidebar(page).getByRole('button', { name: '즐겨찾기', exact: true })
+  await favorites.click()
+  const row = page.locator('[data-favorite-term]').first()
+  const label = (await row.innerText()).trim()
+  await row.click()
+  const term = page.getByRole('dialog', { name: label })
+  await expect(term).toBeVisible()
+  await expect(panel).toBeHidden()
+  await expect(term.getByRole('heading').first()).toBeFocused()
+  const again = await openPanel(page)
+  await expect(term).toBeHidden()
+  await expect(input(again)).toHaveValue('쓰던 질문')
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+})
+
+test('MEG-393 사이드바를 펼친 채 창을 크게 줄였다가 되돌려도 패널은 기본 480px로 열린다', async ({ page }) => {
+  await login(page, { width: 1920, height: 900 })
+  await expect(readSidebar(page)).toBeVisible()
+  await page.setViewportSize({ width: 1040, height: 900 })
+  await expect(readSidebar(page)).toHaveCount(0)
+  await page.setViewportSize({ width: 1920, height: 900 })
+  await expect(readSidebar(page)).toBeVisible()
+  await expectWidth(page, await openPanel(page), 480)
 })
