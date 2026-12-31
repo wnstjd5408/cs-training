@@ -6,6 +6,8 @@
 
 .input {
   padding-right: 52px;
+  /* 저장이 막혀 이 칸으로 올 때 위쪽 고정 저장 막대에 가리지 않고 아래 오류 줄까지 보이게 한다 */
+  scroll-margin: 180px 0 64px;
 }
 
 .open {

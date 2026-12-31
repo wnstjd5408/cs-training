@@ -7,7 +7,7 @@ import { editor, setDoc } from './liveEditor.ts'
 const DRAFT_KEY = 'cs-training:note-draft:21'
 
 // 서버 역할. 저장한 학습일을 기억해 다시 열 때 돌려준다.
-async function setup(page: Page, studiedOn = '2026-10-14') {
+async function setup(page: Page, studiedOn = '2026-10-14', body = '합성 본문') {
   const server = { studiedOn, saved: [] as unknown[] }
   // 한국 시간으로 2027-01-01 08:30이다(UTC로는 아직 2026-12-31).
   await page.clock.setFixedTime(new Date('2026-12-31T23:30:00Z'))
@@ -26,7 +26,7 @@ async function setup(page: Page, studiedOn = '2026-10-14') {
       return route.fulfill({ json: { id: 21, revision: 4, is_published: true } })
     }
     return route.fulfill({ json: {
-      id: 21, revision: 3, title: '합성 노트', body_markdown: '합성 본문', studied_on: server.studiedOn, subjects: [], sources: [],
+      id: 21, revision: 3, title: '합성 노트', body_markdown: body, studied_on: server.studiedOn, subjects: [], sources: [],
       is_published: true, parent_note_id: null, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', images: {},
     } })
   })
@@ -38,6 +38,12 @@ const openButton = (page: Page) => page.getByRole('button', { name: '달력에�
 const calendar = (page: Page) => page.getByRole('dialog', { name: '학습일 고르기' })
 const month = (page: Page) => calendar(page).getByRole('heading')
 const day = (page: Page, name: string) => calendar(page).getByRole('button', { name })
+// 칸 아래 끝과 달력 위 끝의 거리. 화면이 움직이는 중에도 어긋나지 않게 한 번에 잰다.
+const gap = (page: Page) =>
+  page.evaluate(() => {
+    const field = document.querySelector('button[aria-haspopup="dialog"][aria-expanded="true"]')!.parentElement!.getBoundingClientRect()
+    return Math.round(document.querySelector('dialog[open]')!.getBoundingClientRect().top - field.bottom)
+  })
 const save = (page: Page) => page.getByRole('region', { name: '저장 막대' }).getByRole('button', { name: '저장' })
 
 async function open(page: Page, path = '/admin/notes/21', width = 1280, height = 900) {
@@ -75,9 +81,8 @@ for (const [name, width] of [['PC', 1280], ['모바일', 375], ['좁은 화면',
     await expect(today).toBeFocused()
     await expect(today).toHaveAttribute('aria-current', 'date')
     await expect(calendar(page).locator('[aria-selected="true"]')).toHaveCount(0)
-    const field = (await input(page).boundingBox())!
+    await expect.poll(() => gap(page)).toBe(4)
     const box = (await calendar(page).boundingBox())!
-    expect(box.y - (field.y + field.height)).toBeCloseTo(4, 0)
     expect(box.width).toBe(Math.min(334, width - 16))
     expect(box.x).toBeGreaterThanOrEqual(8)
     expect(box.x + box.width).toBeLessThanOrEqual(width - 8)
@@ -103,18 +108,14 @@ test('AC-1 달력을 연 뒤 화면 배치가 바뀌어도 칸 바로 아래에 
   await open(page, '/admin/notes/new', 375, 1000)
   await openButton(page).click()
   await expect(calendar(page)).toBeVisible()
-  const gap = async () => {
-    const field = (await input(page).boundingBox())!
-    return Math.round((await calendar(page).boundingBox())!.y - field.y - field.height)
-  }
   await page.evaluate(() => {
     const block = document.createElement('div')
     block.style.height = '68px'
     document.body.prepend(block)
   })
-  await expect.poll(gap).toBe(4)
+  await expect.poll(() => gap(page)).toBe(4)
   await page.setViewportSize({ width: 700, height: 1000 })
-  await expect.poll(gap).toBe(4)
+  await expect.poll(() => gap(page)).toBe(4)
 })
 
 test('AC-2 달력에서 고르면 칸에 반영되고, 저장한 뒤 다시 열어도 같은 날짜다', async ({ page }) => {
@@ -269,4 +270,71 @@ test('새 노트: 비운 채로는 저장되지 않고, 날짜를 치면 저장�
   await save(page).click()
   await expect(page.getByText('노트를 저장했어요.')).toBeVisible()
   expect(server.saved).toEqual(['2026-12-31'])
+})
+
+for (const width of [1280, 375]) {
+  test(`AC-3 ${width}px: 본문을 내린 채 저장해도 날짜 칸과 오류가 저장 막대에 가리지 않는다`, async ({ page }) => {
+    const server = await setup(page, '2026-10-14', Array.from({ length: 120 }, (_, i) => `합성 문단 ${i + 1}`).join('\n\n'))
+    await open(page, '/admin/notes/21', width, 800)
+    const bar = page.getByRole('region', { name: '저장 막대' })
+    const error = page.getByText('오류: 달력에 없는 날짜예요. 다시 확인해 주세요.')
+    await input(page).fill('2027-02-30')
+    await editor(page).focus()
+    // 한 번은 끝까지, 한 번은 날짜 칸이 막대 바로 뒤에 깔릴 만큼만 내린다.
+    for (const top of [100_000, await input(page).evaluate((element) => element.getBoundingClientRect().top + window.scrollY - 20)]) {
+      await page.evaluate((value) => window.scrollTo(0, value), top)
+      await save(page).click()
+      await expect(input(page)).toBeFocused()
+      await expect(error).toBeInViewport({ ratio: 1 })
+      const barBox = (await bar.boundingBox())!
+      expect((await input(page).boundingBox())!.y).toBeGreaterThanOrEqual(barBox.y + barBox.height)
+    }
+    expect(server.saved).toEqual([])
+  })
+}
+
+test('틀린 날짜를 친 뒤 아래 버튼의 위쪽 끝을 눌러도 클릭이 빗나가지 않는다', async ({ page }) => {
+  await setup(page)
+  await open(page)
+  await input(page).fill('2027-0')
+  const remove = page.getByRole('button', { name: '노트 삭제' })
+  await remove.scrollIntoViewIfNeeded()
+  const box = (await remove.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + 3)
+  await page.mouse.down()
+  await expect(page.getByText(/^오류:/)).toHaveCount(0)
+  await page.mouse.up()
+  await expect(page.getByRole('dialog', { name: '노트를 삭제할까요?' })).toBeVisible()
+  await expect(page.getByText('오류: 날짜를 2027-01-01처럼 써 주세요.')).toBeVisible()
+})
+
+test('저장에 실패해 폼 위쪽에 안내가 생겨도 열린 달력이 칸을 따라간다', async ({ page }) => {
+  await setup(page)
+  let fail = () => {}
+  const failing = new Promise<void>((resolve) => (fail = resolve))
+  await page.route('**/api/admin/notes/21', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback()
+    await failing
+    return route.fulfill({ status: 500, json: { error: { code: 'internal', message: 'x', request_id: 'r' } } })
+  })
+  await open(page, '/admin/notes/21', 1280, 1600)
+  await save(page).click()
+  await openButton(page).click()
+  await expect(calendar(page)).toBeVisible()
+  const before = (await input(page).boundingBox())!.y
+  fail()
+  await expect.poll(async () => (await input(page).boundingBox())!.y).toBeGreaterThan(before)
+  await expect.poll(() => gap(page)).toBe(4)
+})
+
+test('달력 안에서 끌기 시작해 바깥에서 놓으면 닫히지 않는다', async ({ page }) => {
+  await setup(page)
+  await open(page)
+  await openButton(page).click()
+  const box = (await month(page).boundingBox())!
+  await page.mouse.move(box.x + 5, box.y + 5)
+  await page.mouse.down()
+  await page.mouse.move(1200, 100)
+  await page.mouse.up()
+  await expect(calendar(page)).toBeVisible()
 })

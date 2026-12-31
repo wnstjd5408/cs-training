@@ -34,6 +34,44 @@ export function DateField({ label, value, error, required, inputRef, onChange, o
   const buttonRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
 
+  // 칸 밖을 누르는 중에 오류 줄이 생기면 아래 내용이 밀려 그 클릭이 빗나간다. 누르는 동안에는 기다렸다가 손을 뗀 뒤 알린다.
+  const pressing = useRef(false)
+  useEffect(() => {
+    const down = () => {
+      pressing.current = true
+    }
+    const up = () => {
+      pressing.current = false
+    }
+    window.addEventListener('pointerdown', down, true)
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', up, true)
+    return () => {
+      window.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', up, true)
+    }
+  }, [])
+  // 손을 떼기 전에 값이 바뀌었으면 옛 오류를 띄우지 않으려고 최신 값을 본다.
+  const latestValue = useRef(value)
+  useEffect(() => {
+    latestValue.current = value
+  })
+  function report(message: string) {
+    if (!message || !pressing.current) {
+      onErrorChange(message)
+      return
+    }
+    const later = () => {
+      window.removeEventListener('pointerup', later)
+      window.removeEventListener('pointercancel', later)
+      // click이 먼저 처리되게 한 박자 늦춘다.
+      window.setTimeout(() => onErrorChange(checkDate(latestValue.current).error))
+    }
+    window.addEventListener('pointerup', later)
+    window.addEventListener('pointercancel', later)
+  }
+
   return (
     <div>
       <label htmlFor={id} className={fieldStyles.label}>
@@ -58,7 +96,7 @@ export function DateField({ label, value, error, required, inputRef, onChange, o
           onBlur={() => {
             const checked = checkDate(value)
             if (checked.value !== value) onChange(checked.value)
-            onErrorChange(checked.error)
+            report(checked.error)
           }}
         />
         <button ref={buttonRef} type="button" className={styles.open} aria-label={MESSAGES.open} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
@@ -104,6 +142,7 @@ type CalendarProps = {
 function Calendar({ label, value, anchor, onPick, onClose }: CalendarProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const gridRef = useRef<HTMLTableElement>(null)
+  const pressedOutside = useRef(false)
   const [today] = useState(todayInKorea)
   const [selected] = useState(() => {
     const parsed = parseDate(value)
@@ -134,6 +173,9 @@ function Calendar({ label, value, anchor, onPick, onClose }: CalendarProps) {
     // 창 크기뿐 아니라 글꼴이 늦게 로드되는 등으로 칸이 밀려도 따라간다.
     const observer = new ResizeObserver(place)
     observer.observe(document.body)
+    // 폼 위쪽에 안내가 생겨도 body 크기는 그대로일 수 있다(셸의 최소 높이).
+    const form = anchor.current?.closest('form')
+    if (form) observer.observe(form)
     window.addEventListener('resize', place)
     return () => {
       observer.disconnect()
@@ -174,8 +216,9 @@ function Calendar({ label, value, anchor, onPick, onClose }: CalendarProps) {
     setCursor(next)
   }
 
-  // Tab은 달력 안에서 돈다.
+  // Tab은 달력 안에서 돈다. Enter를 길게 누를 때는 처음 한 번만 받는다(열자마자 고르고 다시 열리지 않게).
   function onDialogKey(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.key === 'Enter' && event.repeat) event.preventDefault()
     if (event.key !== 'Tab') return
     const stops = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([tabindex="-1"])')]
     const edge = event.shiftKey ? stops[0] : stops[stops.length - 1]
@@ -192,9 +235,12 @@ function Calendar({ label, value, anchor, onPick, onClose }: CalendarProps) {
       aria-label={label}
       onKeyDown={onDialogKey}
       onClose={onClose}
-      // 안쪽은 모두 .panel이 덮으므로 dialog 자체를 눌렀다면 바깥이다.
+      // 안쪽은 모두 .panel이 덮으므로 dialog 자체를 눌렀다면 바깥이다. 안에서 끌기 시작해 바깥에서 놓은 것은 닫지 않는다.
+      onMouseDown={(event) => {
+        pressedOutside.current = event.target === event.currentTarget
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) event.currentTarget.close()
+        if (pressedOutside.current && event.target === event.currentTarget) event.currentTarget.close()
       }}
     >
       <div className={styles.panel}>
@@ -224,12 +270,12 @@ function Calendar({ label, value, anchor, onPick, onClose }: CalendarProps) {
               <tr key={index}>
                 {week.map((date, weekday) =>
                   date ? (
-                    <td key={weekday} aria-selected={date === selected}>
+                    <td key={date} aria-selected={date === selected}>
                       <button
                         type="button"
                         className={styles.day}
                         tabIndex={date === cursor ? 0 : -1}
-                        aria-label={`${monthLabel} ${partsOf(date).day}일 ${WEEKDAYS[weekday]}요일${date === today ? ', 오늘' : ''}`}
+                        aria-label={`${monthLabel} ${partsOf(date).day}일 ${WEEKDAYS[weekday]}요일${date === today ? ', 오늘' : ''}${date === selected ? ', 고른 날' : ''}`}
                         aria-current={date === today ? 'date' : undefined}
                         onClick={() => pick(date)}
                       >

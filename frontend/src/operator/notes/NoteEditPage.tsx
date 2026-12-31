@@ -264,7 +264,11 @@ function NoteForm({ note, onReload }: NoteFormProps) {
     setDateError(date.error)
     if (date.error) {
       setError('')
-      dateRef.current?.focus()
+      // 오류 줄까지 그린 뒤 칸을 보인다. 위쪽 저장 막대에 가리지 않는 여백은 CSS(scroll-margin)가 준다.
+      requestAnimationFrame(() => {
+        dateRef.current?.focus({ preventScroll: true })
+        dateRef.current?.scrollIntoView({ block: 'nearest' })
+      })
       return
     }
     setStudiedOn(date.value)
