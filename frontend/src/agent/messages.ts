@@ -1,11 +1,26 @@
 // CS Agent 'AI에게 질문' 화면 문구(MEG-258). 문구를 바꿀 때는 이 파일만 고친다.
 // 출처: 캔버스 Version 96 보드(F6-1~F6-19), 디자인 v0.2 14.5 '노트 근거 기간' 표(사용자 결정 2026-11-18).
 // '임시'라고 적은 문구는 캔버스와 디자인 문서에 없는 것이다(PR 본문에 목록을 남긴다).
-import type { AgentQuestion, AgentStep, QuestionPreset, SourceKind } from './types.ts'
+import type { AgentQuestion, AgentStep, QuestionPreset, SourceKind, TurnWeb, WebSkipReason } from './types.ts'
 
 function sourceCard(kind: SourceKind, title: string, section?: string): string {
   return [kind === 'note' ? '노트' : null, title, section || null].filter(Boolean).join(' · ')
 }
+
+const count = (remaining: number | null) => (remaining !== null && remaining > 0 ? ` 오늘 ${remaining}번 남았어요.` : '')
+const COUNTED = '이번 검색도 횟수에 들어가요.'
+const NOT_COUNTED = '이번 질문은 웹 검색 횟수에 들어가지 않아요.'
+
+// 웹을 켰지만 검색하지 않고 노트로만 답한 까닭(F6-24e). 빠른 질문(preset)은 누르기 전에 알렸으므로 답에는 다시 적지 않는다.
+// 임시: daily_limit(월 한도 문구와 같은 틀), unavailable, empty_query는 보드에 없다.
+const SKIPPED: Record<Exclude<WebSkipReason, 'preset'>, { title: string; help: string; noAnswer: string }> = {
+  too_long: { title: '질문이 길어 웹에서는 찾지 않고 노트로만 답했어요.', help: `질문을 200자 안으로 줄이면 웹에서도 찾아요. ${NOT_COUNTED}`, noAnswer: '질문이 길어 웹에서는 찾지 않았어요.' },
+  daily_limit: { title: '오늘 웹 검색 한도에 닿아 노트로만 답했어요.', help: NOT_COUNTED, noAnswer: '오늘 웹 검색 한도에 닿아 웹에서는 찾지 않았어요.' },
+  monthly_limit: { title: '이번 달 웹 검색 한도에 닿아 노트로만 답했어요.', help: NOT_COUNTED, noAnswer: '이번 달 웹 검색 한도에 닿아 웹에서는 찾지 않았어요.' },
+  empty_query: { title: '웹에서 찾을 말이 없어 노트로만 답했어요.', help: `이메일과 전화번호는 웹으로 보내지 않아요. ${NOT_COUNTED}`, noAnswer: '웹에서 찾을 말이 없어 웹에서는 찾지 않았어요.' },
+  unavailable: { title: '지금은 웹 검색을 쓸 수 없어 노트로만 답했어요.', help: NOT_COUNTED, noAnswer: '지금은 웹 검색을 쓸 수 없어 웹에서는 찾지 않았어요.' },
+}
+const skippedOf = (reason: WebSkipReason | null) => (reason === 'preset' ? null : (SKIPPED[reason ?? 'unavailable'] ?? SKIPPED.unavailable))
 
 export const AGENT_MESSAGES = {
   title: 'AI에게 질문',
@@ -36,6 +51,54 @@ export const AGENT_MESSAGES = {
   askIntroNoSelection: '질문을 직접 써 주세요.',
   quickGroup: '빠른 질문',
   quickHint: '칩을 누르면 ‘이 부분을 자세히 설명해 줘.’처럼 질문을 바로 보내요. 아래 칸에 직접 써도 돼요.',
+
+  // 웹도 함께 찾기(MEG-390, F6-24)
+  options: '질문 옵션',
+  webSwitch: '웹도 함께 찾기',
+  webUnavailable: '사용 불가',
+  webTip: (remaining: number | undefined, limit: number | undefined) =>
+    `질문을 외부 검색 서비스로도 보내요. 이름이나 회사 정보는 빼 주세요.${remaining === undefined ? '' : remaining === limit ? ` 오늘 ${remaining}번 쓸 수 있어요.` : ` 오늘 ${remaining}번 남았어요.`}`,
+  webTipLimit: (reason: 'daily_limit' | 'monthly_limit', limit: number | undefined) =>
+    `${reason === 'monthly_limit' ? '이번 달에는 웹 검색을 더 쓸 수 없어요.' : `오늘 쓸 수 있는 웹 검색${limit === undefined ? '을' : ` ${limit}번을`} 다 썼어요.`} 노트 질문은 계속할 수 있어요.`,
+  webChip: '웹',
+  webChipOff: '웹 켜짐, 끄기',
+  webOn: '질문을 외부로도 보내요. 이름이나 회사 정보는 빼 주세요.',
+  webStopped: (reason: 'daily_limit' | 'monthly_limit') =>
+    reason === 'monthly_limit' ? '이번 달에는 웹 검색을 더 쓸 수 없어요. 이제 노트에서만 찾아요.' : '오늘 웹 검색을 다 썼어요. 이제 노트에서만 찾아요.',
+  // 켠 동안 빠른 질문 아래 안내. 누르기 전에 노트에서만 찾는다고 알린다(F6-24p).
+  quickHintWeb: '빠른 질문은 노트에서만 찾아요. 웹에서도 찾으려면 아래 칸에 직접 써 주세요.',
+  // 진행(F6-24b·F6-24d). 0개·실패·목록을 모르는 경우는 임시
+  webStep: '웹에서 자료 찾기',
+  webStepSearching: '진행 중 · 정해 둔 문서 사이트에서 검색하고 있어요',
+  webStepDone: (found: number | null) => (found === null ? '완료' : found === 0 ? '완료 · 찾은 자료가 없어요' : `완료 · 자료 ${found}개를 찾았어요`),
+  webStepFailed: '검색에 문제가 생겼어요. 노트 자료로 계속해요.',
+  webFound: (found: number) => `웹 자료 ${found}개를 찾았어요. `,
+  // 답변(F6-24c)
+  sourceCount: (notes: number, wikis: number, webs: number) =>
+    [notes > 0 ? `노트 ${notes}개` : null, wikis > 0 ? `위키 ${wikis}개` : null, webs > 0 ? `웹 ${webs}개` : null].filter(Boolean).join(' · '),
+  docGroup: (kind: SourceKind) => (kind === 'wiki' ? '위키 · 내부 위키' : '노트 · 우리 학습 노트'),
+  docReference: (ref: number, kind: SourceKind, title: string, section?: string) =>
+    `${kind === 'wiki' ? '위키' : '노트'} [${ref}] ${[title, section || null].filter(Boolean).join(' · ')}`,
+  webGroup: (date: string | null, found: number | null, used: number) =>
+    ['웹', '외부 문서', date ? `${date}에 검색` : null, found !== null && found >= used ? `찾은 ${found}개 중 ${used}개를 답에 썼어요` : null].filter(Boolean).join(' · '),
+  webRef: (ref: number) => `웹 [${ref}]`,
+  webMeta: (site: string, english: boolean, linked: boolean) => [site, english ? '영어' : null, linked ? '새 창' : null].filter(Boolean).join(' · '),
+  webExcerpt: '발췌: ',
+  // 답 앞 안내(F6-24e). webOnly: 노트 출처 없이 웹 출처만 인용했다. 알릴 것이 없으면 null이다.
+  webNotice: (web: TurnWeb | null | undefined, webOnly: boolean, remaining: number | null): { title: string; help: string } | null => {
+    if (webOnly) return { title: '노트에는 관련 자료가 없어 웹에서 찾은 내용으로 답했어요.', help: '외부 문서를 바탕으로 한 답이에요.' }
+    if (web?.status === 'not_found') return { title: '웹에서는 관련 자료를 찾지 못해 노트로만 답했어요.', help: `질문을 더 구체적으로 쓰면 찾을 수도 있어요. ${COUNTED}${count(remaining)}` }
+    if (web?.status === 'failed') return { title: '웹 검색에 문제가 생겨 노트로만 답했어요.', help: `잠시 뒤에 다시 물어봐 주세요. ${COUNTED}${count(remaining)}` }
+    return web?.status === 'skipped' ? skippedOf(web.reason) : null
+  },
+  // 노트에 근거가 없어 답을 만들지 않은 턴(F6-24e). 웹을 켜지 않은 질문이면 null이고 기존 안내를 쓴다.
+  // 넘어간 경우(skipped)는 보드가 없어, 기존 근거 없음 안내에 넘어간 까닭만 더한다(임시).
+  webNoEvidence: (web: TurnWeb | null | undefined, remaining: number | null): { title: string; help: string } | null => {
+    if (web?.status === 'not_found') return { title: '노트와 웹에서 참고할 자료를 찾지 못했어요.', help: `그래서 이 질문에는 설명을 확정해 드릴 수 없어요. 질문을 바꿔 다시 물어봐 주세요. ${COUNTED}${count(remaining)}` }
+    if (web?.status === 'failed') return { title: '노트에는 관련 자료가 없고, 웹 검색에는 문제가 생겼어요.', help: `그래서 지금은 답할 수 없어요. 잠시 뒤에 같은 질문을 다시 해 주세요. ${COUNTED}${count(remaining)}` }
+    const skipped = web?.status === 'skipped' ? skippedOf(web.reason) : null
+    return skipped ? { title: AGENT_MESSAGES.noEvidenceTitle('note'), help: `${skipped.noAnswer} ${skipped.help}` } : null
+  },
 
   // 입력 칸
   labelFirst: '질문하기',

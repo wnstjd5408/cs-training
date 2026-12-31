@@ -27,6 +27,16 @@ export function StarIcon({ filled = false }: { filled?: boolean }) {
   )
 }
 
+// 웹(지구본). 크기는 쓰는 자리마다 다르다(CS Agent F6-24).
+export function GlobeIcon({ size }: { size: number }) {
+  return (
+    <svg {...common} width={size} height={size} fill="none" strokeLinecap="round" style={{ flexShrink: 0 }}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.500 5.600 12 3z" />
+    </svg>
+  )
+}
+
 // 전체 보기(바깥으로 펼침)
 export function ExpandIcon() {
   return (

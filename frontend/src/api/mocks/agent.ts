@@ -8,6 +8,8 @@
 //  - revokeAgentMockNote()는 대화의 노트를 볼 수 없게 만든다. E27~E32가 404다(F6-15).
 //  - setAgentMockWiki()는 서버의 위키 플래그(CS_AGENT_WIKI_ENABLED)와 위키 근거를 흉내 낸다(MEG-254). 플래그 기본값은 화면 빌드 값과 같다.
 //    꺼져 있으면 E27 origin wiki는 422다. 위키에서 연 대화와 sources: true인 동안의 질문은 위키 문단을 출처로 쓴다.
+//  - setAgentMockWeb()는 웹 검색(API spec v0.3 E34와 E29 web_search, MEG-390)을 흉내 낸다. 기본값은 서버에서 기능을 끈 상태(unavailable)다.
+//    실제 검색 서비스는 부르지 않고, 결과의 주소는 모두 합성(example.com)이다.
 // 시나리오는 setAgentMockScenario로 고른다. 다시 고르거나 resetAgentMock을 부를 때까지 다음 질문마다 같은 시나리오를 쓴다.
 // 다만 rate_limited와 turn_in_progress는 한 번 거절한 뒤 answered로 돌아간다(기다린 뒤 다시 보내면 성공하는 흐름).
 // 화면 개발 중에는 브라우저 콘솔이나 시험에서 `await import('/src/api/mocks/agent.ts')`로 불러 바꿀 수 있다.
@@ -22,6 +24,10 @@ import type {
   AskTurnRequest,
   CreateConversationRequest,
   TurnFailure,
+  TurnWeb,
+  WebSearchStatus,
+  WebSkipReason,
+  WebSource,
 } from '../../agent/types.ts'
 import type { ApiErrorBody } from '../types.ts'
 import { handleMock } from './handlers.ts'
@@ -69,6 +75,8 @@ type MockTurn = {
   cutAt: number | null
   final: { status: 'completed' | 'failed'; result?: AgentResult; failure?: TurnFailure; code?: string }
   cancelledAt: number | null
+  // 웹 검색 결과(turn.web). 켜지 않은 질문이면 null이다.
+  web: { result: TurnWeb; doneAt: number } | null
   // 다시 묻기 턴이면 대상 턴 id
   retryOf: string | null
   // revokeAgentMockSources()로 이 턴이 인용한 출처를 볼 수 없게 됐다
@@ -90,6 +98,36 @@ export function setAgentMockWiki(next: Partial<MockWiki>): void {
   wiki = { ...wiki, ...next }
 }
 
+// 웹 검색 상태.
+//  status: E34 응답(missing은 서버에 E34가 아직 없는 404, error는 500), outcome: 검색한 질문의 결과
+//  excerpt: false면 30일이 지난 것처럼 웹 출처의 발췌를 뺀다. sources: 결과 자료를 시험이 바꿔 넣을 때 쓴다.
+type MockWebSource = { title: string; excerpt: string; url: string; site: string }
+type MockWeb = {
+  status: 'available' | 'unavailable' | 'daily_limit' | 'monthly_limit' | 'missing' | 'error'
+  remaining: number
+  outcome: 'cited' | 'not_found' | 'failed'
+  excerpt: boolean
+  sources: MockWebSource[]
+}
+const WEB_DAILY_LIMIT = 10
+const WEB_SOURCES: MockWebSource[] = [
+  { title: 'Request routing overview', excerpt: 'Synthetic paragraph about request routing.', url: 'https://docs.example.com/request-routing', site: 'docs.example.com' },
+  { title: 'Edit attributes for your example load balancer', excerpt: 'By default, the synthetic idle timeout is 60 seconds.', url: 'https://docs.example.com/load-balancer/attributes', site: 'docs.example.com' },
+  { title: 'Troubleshoot your example load balancers', excerpt: 'Check whether the synthetic keep-alive duration is shorter than the idle timeout value.', url: 'https://developer.example.org/load-balancer/troubleshooting', site: 'developer.example.org' },
+]
+const WEB_DEFAULT: MockWeb = { status: 'unavailable', remaining: WEB_DAILY_LIMIT, outcome: 'cited', excerpt: true, sources: WEB_SOURCES }
+let web: MockWeb = { ...WEB_DEFAULT }
+let webStatusReads = 0
+
+export function setAgentMockWeb(next: Partial<MockWeb>): void {
+  web = { ...web, ...next }
+}
+
+// E34를 부른 횟수. 화면이 상태를 묻는 것뿐이라 agentMockRequests()에는 넣지 않는다.
+export function agentMockWebStatusReads(): number {
+  return webStatusReads
+}
+
 export function setAgentMockScenario(next: AgentMockScenario, options: { stepMs?: number } = {}): void {
   scenario = next
   if (options.stepMs !== undefined) stepMs = options.stepMs
@@ -104,6 +142,8 @@ export function resetAgentMock(): void {
   keys.clear()
   noteRevoked = false
   wiki = { ...WIKI_DEFAULT }
+  web = { ...WEB_DEFAULT }
+  webStatusReads = 0
 }
 
 // 지금까지 끝난 답변(출처가 있는 completed 턴)의 출처를 볼 수 없게 만든다. 뒤에 만드는 턴은 영향이 없다.
@@ -210,6 +250,30 @@ function resultFor(kind: AgentMockScenario, topic: string, useWiki = false): Age
   }
 }
 
+// 웹도 함께 찾은 답변. 찾은 자료 셋 중 뒤의 둘을 인용한다. 노트 근거가 없으면(noteEvidence false) 웹 출처만 1번부터 붙는다.
+function webResultFor(noteEvidence: boolean): AgentResult {
+  const note = noteEvidence ? [NOTE_SOURCE_LIST[0]] : []
+  const cited: WebSource[] = web.sources.slice(-2).map((item, index) => {
+    const { excerpt, ...rest } = item
+    return { ref: note.length + index + 1, source_kind: 'web', ...rest, ...(web.excerpt ? { excerpt } : {}), retrieved_at: new Date().toISOString() }
+  })
+  const refs = cited.map((item) => `합성 웹 설명 문장입니다 [${item.ref}].`).join(' ')
+  return {
+    state: 'answered',
+    sections: [{ heading: '핵심', body: `${noteEvidence ? '합성 노트 설명 문장입니다 [1]. ' : ''}${refs}` }],
+    sources: [...note, ...cited],
+    suggestions: ['합성 추천 질문 하나', '합성 추천 질문 둘'],
+  }
+}
+
+// 검색하지 않고 넘어가는 까닭(spec v0.3 E29의 확인 순서). 다시 묻기는 대상 질문의 종류를 따른다.
+function webSkipReason(question: AgentQuestion): WebSkipReason | null {
+  if (web.status === 'unavailable' || web.status === 'missing' || web.status === 'error') return 'unavailable'
+  if (question.kind === 'preset') return 'preset'
+  if ([...(question.text ?? '')].length > 200) return 'too_long'
+  return web.status === 'available' ? null : web.status
+}
+
 const PRESET_TEXT = { detail: '더 자세히 설명해 줘', simple: '더 쉽게 설명해 줘', example: '예시를 들어 설명해 줘' } as const
 
 // --- 서버 쪽 턴 ---
@@ -260,6 +324,7 @@ function payloadOf(turn: MockTurn, now: number = Date.now()): AgentTurn {
   const { status, step } = statusAt(turn, now)
   const hidden = hiddenMarks(turn.conversationId, now).get(turn.turn.turn_id) ?? null
   const payload: AgentTurn = { ...turn.turn, question: visibleQuestion(turn.turn.question, hidden), status }
+  payload.web = turn.web === null ? null : now < turn.startedAt + turn.web.doneAt ? { status: 'searching', reason: null } : turn.web.result
   if (hidden) payload.hidden = hidden
   if (status === 'running' && step) payload.step = step
   if (status === 'completed' && !hidden) payload.result = turn.final.result
@@ -284,7 +349,7 @@ function questionOf(body: AskTurnRequest): AgentQuestion | null {
   return null
 }
 
-function createTurn(conversation: MockConversation, key: string, question: AgentQuestion, kind: AgentMockScenario, retryOf: string | null = null): MockTurn {
+function createTurn(conversation: MockConversation, key: string, question: AgentQuestion, kind: AgentMockScenario, retryOf: string | null = null, webSearch = false): MockTurn {
   const now = Date.now()
   const id = newIdempotencyKey()
   const useWiki = conversation.conversation.origin === 'wiki' || wiki.sources
@@ -296,27 +361,49 @@ function createTurn(conversation: MockConversation, key: string, question: Agent
     ['compose', 'current'],
     ['compose', 'done'],
   ]
+  const skip = webSearch ? webSkipReason(question) : null
+  const searched = webSearch && skip === null
+  if (searched) {
+    web = { ...web, remaining: web.remaining - 1 }
+    if (web.remaining <= 0) web = { ...web, status: 'daily_limit', remaining: 0 }
+  }
+  const webCited = searched && web.outcome === 'cited' && (kind === 'answered' || kind === 'no_evidence' || kind === 'delayed' || kind === 'disconnect' || kind === 'eof')
+  const webTurn: TurnWeb | null = !webSearch ? null : skip !== null ? { status: 'skipped', reason: skip } : { status: web.outcome === 'failed' ? 'failed' : webCited ? 'cited' : 'not_found', reason: null }
   // 근거가 없으면 모델을 부르지 않고 자료 찾기 뒤에 끝난다(spec E29 6단계).
-  const used = kind === 'no_evidence' ? steps.slice(0, 4) : kind === 'error' || kind === 'limit_after_start' ? steps.slice(0, 5) : steps
+  const used = kind === 'no_evidence' && !webCited ? steps.slice(0, 4) : kind === 'error' || kind === 'limit_after_start' ? steps.slice(0, 5) : steps
   const timeline: MockTurn['timeline'] = []
   let at = 0
+  let webDoneAt = 0
+  // 끊기는 시각의 기준: 자료 찾기가 끝난 때
+  let cutBase = 0
   for (const [step, state, extra] of used) {
     at += stepMs
     timeline.push({ at, event: 'step', data: { step, state, ...extra }, step })
+    if (webTurn && step === 'retrieve' && state === 'done') {
+      if (searched) {
+        timeline.push({ at, event: 'web', data: { status: 'searching' } })
+        cutBase = at
+        at += stepMs
+        const results = web.outcome === 'not_found' ? [] : web.sources.map(({ title, url, site }) => ({ title, url, site }))
+        timeline.push({ at, event: 'web', data: webTurn.status === 'failed' ? { status: 'failed' } : { status: 'done', results } })
+      } else timeline.push({ at, event: 'web', data: { status: 'skipped', reason: skip } })
+      webDoneAt = at
+    }
+    if (step === 'retrieve' && state === 'done' && !searched) cutBase = at
     if (kind === 'delayed' && step === 'compose' && state === 'current') {
       at += stepMs
       timeline.push({ at, event: 'delayed', data: {} })
     }
   }
   at += stepMs
-  const cutAt = kind === 'disconnect' || kind === 'eof' ? timeline[3].at + stepMs / 2 : null
+  const cutAt = kind === 'disconnect' || kind === 'eof' ? cutBase + stepMs / 2 : null
   const finishAt = now + (cutAt !== null ? Math.max(at, cutAt + AFTER_CUT_MS) : at)
   const final: MockTurn['final'] =
     kind === 'error'
       ? { status: 'failed', failure: 'error', code: 'ai_unavailable' }
       : kind === 'limit_after_start'
         ? { status: 'failed', failure: 'limit', code: 'ai_limit_reached' }
-        : { status: 'completed', result: resultFor(kind, conversation.conversation.topic_label, useWiki) }
+        : { status: 'completed', result: webCited ? webResultFor(kind !== 'no_evidence') : resultFor(kind, conversation.conversation.topic_label, useWiki) }
   const turn: MockTurn = {
     turn: { turn_id: id, seq: conversation.turnIds.length + 1, question, created_at: new Date(now).toISOString() },
     conversationId: conversation.conversation.conversation_id,
@@ -328,6 +415,7 @@ function createTurn(conversation: MockConversation, key: string, question: Agent
     cutAt,
     final,
     cancelledAt: null,
+    web: webTurn && { result: webTurn, doneAt: webDoneAt },
     retryOf,
     revoked: false,
   }
@@ -540,7 +628,7 @@ export function openMockTurnStream(request: {
       revision_changed: false,
     })
   }
-  const turn = createTurn(conversation, key, question, kind, retryOf)
+  const turn = createTurn(conversation, key, question, kind, retryOf, body.web_search === true)
   return { stream: liveStream(turn, signal) }
 }
 
@@ -619,7 +707,27 @@ function log(method: string, path: string): void {
   requests.push({ method, path })
 }
 
+// E34. 다음 한국 자정에 하루 한도가 풀린다.
+function webSearchStatus(): MockResponse {
+  webStatusReads += 1
+  if (getMockSession() === 'visitor') return loginRequired()
+  if (web.status === 'missing') return notFound()
+  if (web.status === 'error') return errorBody(500, 'internal_error', 'Internal error')
+  const DAY = 86_400_000
+  const KST = 9 * 3_600_000
+  const available = web.status === 'available'
+  const body: WebSearchStatus = {
+    available,
+    reason: web.status === 'available' ? null : web.status,
+    remaining_today: web.status === 'daily_limit' ? 0 : web.remaining,
+    daily_limit: WEB_DAILY_LIMIT,
+    resets_at: new Date((Math.floor((Date.now() + KST) / DAY) + 1) * DAY - KST).toISOString(),
+  }
+  return { status: 200, body }
+}
+
 export const agentRoutes: Route[] = [
+  { method: 'GET', pattern: /^\/api\/ai\/web-search$/, handle: () => webSearchStatus() },
   {
     method: 'POST',
     pattern: /^\/api\/ai\/conversations$/,
@@ -685,7 +793,8 @@ export const agentRoutes: Route[] = [
       const result = payload?.status === 'completed' ? payload.result : undefined
       const sources = result && 'sources' in result ? (result.sources ?? []) : []
       const source = sources.find((item) => item.ref === Number(ref))
-      if (!source) return notFound()
+      // 웹 출처는 E32로 열지 않는다(spec v0.3).
+      if (!source || source.source_kind === 'web') return notFound()
       return {
         status: 200,
         body: {
