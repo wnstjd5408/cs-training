@@ -259,7 +259,7 @@ jobs:
           name: e2e-mock-failures-${{ github.run_attempt }}
           path: |
             frontend/test-results/**/trace.zip
-            frontend/test-results/**/*.png
+            frontend/test-results/**/test-failed-*.png
           if-no-files-found: ignore
           retention-days: 3
 
@@ -303,7 +303,7 @@ jobs:
           name: e2e-notes-failures-${{ github.run_attempt }}
           path: |
             frontend/test-results/**/trace.zip
-            frontend/test-results/**/*.png
+            frontend/test-results/**/test-failed-*.png
           if-no-files-found: ignore
           retention-days: 3
 
