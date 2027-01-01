@@ -824,6 +824,17 @@
   color: var(--ink-muted);
 }
 
+/* 계정 아이콘: 다른 화면과 같은 오른쪽 끝(캔버스 F4-6g) */
+.topAccount {
+  margin-left: auto;
+}
+
+@media (min-width: 1024px) {
+  .topBar {
+    padding-right: var(--space-6);
+  }
+}
+
 /* 볼 수 없는 가이드(캔버스 G0-E1m). 제목과 내용을 드러내지 않는다(PRD AC-9). */
 .unavailable {
   max-width: 720px;

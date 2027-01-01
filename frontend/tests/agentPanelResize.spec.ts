@@ -65,7 +65,14 @@ async function openPanel(page: Page): Promise<Locator> {
 const handle = (page: Page) => page.getByRole('separator', { name: 'AI에게 질문 패널 폭' })
 const input = (panel: Locator) => panel.getByRole('textbox')
 const widthOf = (locator: Locator) => locator.evaluate((element) => Math.round(element.getBoundingClientRect().width))
-const noteMargin = (page: Page) => page.locator('main').first().evaluate((element) => Math.round(parseFloat(getComputedStyle(element).marginRight)))
+// 노트 본문의 자리가 배치 규칙(MEG-398)과 몇 px 다른지 잰다. right는 오른쪽에 비워야 할 폭이다. 사이드바가 접히는 0.2초 동안 바뀌므로 poll로 잰다.
+const noteOff = (page: Page, right: number) => page.locator('main').first().evaluate((element, right) => {
+  const client = document.documentElement.clientWidth
+  const open = window.matchMedia('(min-width: 1360px)').matches && localStorage.getItem('note-list.sidebar') !== 'closed'
+  const left = Math.max((open ? 248 : 0) + 40, (client - right - 640) / 2)
+  const rect = element.getBoundingClientRect()
+  return Math.max(Math.abs(rect.x - left), Math.abs(rect.width - Math.min(640, client - left - right - 40)))
+}, right)
 
 // 손잡이를 dx만큼 끈다(음수면 왼쪽 = 넓힘). 손잡이 안쪽 가운데를 잡는다.
 async function drag(page: Page, dx: number) {
@@ -85,7 +92,7 @@ async function expectWidth(page: Page, panel: Locator, width: number) {
   expect(await widthOf(panel)).toBe(width)
   // 노트 본문은 패널 폭만큼 비운다(가리지 않음, F6-21b). 사전 용어가 있는 노트는 1200px 이상에서 480px보다 좁혀도 480px를 비워 둔다(MEG-372).
   const reserved = await page.evaluate(() => window.matchMedia('(min-width: 1200px)').matches)
-  expect(await noteMargin(page)).toBe(reserved ? Math.max(480, width) : width)
+  await expect.poll(() => noteOff(page, reserved ? Math.max(480, width) : width)).toBeLessThanOrEqual(1)
 }
 
 async function shot(page: Page, testInfo: TestInfo, name: string) {
@@ -174,7 +181,7 @@ test('AC-5 떠 있는 창·전체 화면·모바일은 폭이 그대로이고 �
   // 닫았다 열면 기본 폭(기억하지 않음, 사람 결정)
   await panel.getByRole('button', { name: '닫기' }).click()
   await expect(panel).toBeHidden()
-  expect(await noteMargin(page)).toBe(480) // 닫아도 용어 설명 자리는 비워 둔다(MEG-372)
+  await expect(readSidebar(page)).toBeVisible() // 1360px보다 좁아 접혔던 사이드바가 돌아온다(MEG-398)
   panel = await openPanel(page)
   await expectWidth(page, panel, 480)
 
@@ -202,7 +209,7 @@ test('좁은 화면(1024px)에서는 최대가 줄고, 창을 줄이면 지금 �
 const termHint = (page: Page) => page.getByText('밑줄 친 용어를 누르면 여기에 설명이 나와요.', { exact: true })
 
 test('MEG-372 AI 패널·떠 있는 창·전체 화면에서는 용어 안내를 숨기고, 닫으면 다시 보인다', async ({ page }) => {
-  await login(page, { width: 1280, height: 1000 })
+  await login(page, { width: 1400, height: 1000 })
   await expect(termHint(page)).toBeVisible()
   const panel = await openPanel(page)
   await expect(termHint(page)).toHaveCount(0)
@@ -232,15 +239,15 @@ test('MEG-372 출처 문서는 노트 본문과 같은 폭·자리에 보인다(
   expect(Math.round(rect.width)).toBe(client - 288 - 480 - 40)
   expect(Math.abs(rect.x - note.x)).toBeLessThanOrEqual(8) // 스크롤 막대가 생기면 절반만큼 옮겨진다
   await page.getByRole('button', { name: '사이드바', exact: true }).click()
-  expect(Math.round((await source.boundingBox())!.width)).toBe(640)
+  await expect.poll(async () => Math.round((await source.boundingBox())!.width)).toBe(640)
 })
 
-// MEG-393 노트 읽기 왼쪽 사이드바와 함께 쓸 때(1440px 이상). 사이드바만의 동작은 noteReadSidebar.spec.ts가 본다.
+// MEG-393 노트 읽기 왼쪽 사이드바와 함께 쓸 때. 사이드바만의 동작은 noteReadSidebar.spec.ts가 본다.
 const readSidebar = (page: Page) => page.getByRole('complementary', { name: '사이드바' })
 const readToggle = (page: Page) => page.getByRole('button', { name: '사이드바', exact: true })
 const clientWidth = (page: Page) => page.evaluate(() => document.documentElement.clientWidth)
 
-test('MEG-393 사이드바를 펼치면 패널 최대 폭이 248px 줄고, 펴거나 창이 1440px를 넘을 때도 최대로 맞춘다', async ({ page }) => {
+test('MEG-393 사이드바를 펼치면 패널 최대 폭이 248px 줄고, 펴거나 창이 1360px를 넘을 때도 최대로 맞춘다', async ({ page }) => {
   await login(page, { width: 1440, height: 900 })
   const panel = await openPanel(page)
   await handle(page).focus()
@@ -261,22 +268,23 @@ test('MEG-393 사이드바를 펼치면 패널 최대 폭이 248px 줄고, 펴�
   await readToggle(page).click()
   await expectWidth(page, panel, max)
 
-  // 창을 1440px 아래로 줄여 사이드바가 사라질 때, 그 폭까지 빼서 패널을 더 좁히지 않는다
+  // 창을 1360px 아래로 줄여 사이드바가 잠시 접힐 때(MEG-398), 그 폭까지 빼서 패널을 더 좁히지 않는다
   await page.setViewportSize({ width: 1300, height: 900 })
   await expect(readSidebar(page)).toHaveCount(0)
   await expectWidth(page, panel, max)
-  await page.setViewportSize({ width: 1439, height: 900 })
+  await page.setViewportSize({ width: 1359, height: 900 })
   await handle(page).focus()
   await page.keyboard.press('End')
   await expectWidth(page, panel, 720)
-  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.setViewportSize({ width: 1360, height: 900 })
   await expect(readSidebar(page)).toBeVisible()
-  await expectWidth(page, panel, max)
+  await expectWidth(page, panel, (await clientWidth(page)) - 248 - 480)
 })
 
 test('MEG-393 떠 있는 창은 본문을 가리지 않고, 전체 화면은 사이드바를 덮으며 헤더가 밀리지 않는다', async ({ page }) => {
   await login(page, { width: 1440, height: 900 })
   const back = page.getByRole('link', { name: '목록', exact: true })
+  await page.evaluate(() => document.fonts.ready) // 글꼴이 늦게 바뀌면 헤더 글자 폭이 달라진다
   const before = await back.boundingBox()
   const panel = await openPanel(page)
   await panel.getByRole('button', { name: '창으로 보기' }).click()
@@ -320,9 +328,33 @@ test('MEG-393 패널을 연 채 즐겨찾기 용어를 누르면 패널을 닫�
 test('MEG-393 사이드바를 펼친 채 창을 크게 줄였다가 되돌려도 패널은 기본 480px로 열린다', async ({ page }) => {
   await login(page, { width: 1920, height: 900 })
   await expect(readSidebar(page)).toBeVisible()
-  await page.setViewportSize({ width: 1040, height: 900 })
+  await page.setViewportSize({ width: 1000, height: 900 })
   await expect(readSidebar(page)).toHaveCount(0)
   await page.setViewportSize({ width: 1920, height: 900 })
   await expect(readSidebar(page)).toBeVisible()
   await expectWidth(page, await openPanel(page), 480)
+})
+
+test('MEG-398 1110px: 패널이나 떠 있는 창을 열면 사이드바가 잠시 접히고, 전체 화면에서는 꺼낼 수 없으며, 닫으면 돌아온다', async ({ page }) => {
+  await login(page, { width: 1110, height: 800 })
+  await expect(readSidebar(page)).toBeVisible()
+  const panel = await openPanel(page)
+  await expect(readSidebar(page)).toBeHidden()
+  await expect(readToggle(page)).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('[data-sidebar-edge]')).toHaveCount(1)
+  await panel.getByRole('button', { name: '창으로 보기' }).click()
+  await expect(readSidebar(page)).toBeHidden()
+  await expect.poll(async () => (await clientWidth(page)) - 444 - 40 - 40 - (await widthOf(page.locator('main').first()))).toBeLessThanOrEqual(1)
+  await panel.getByRole('button', { name: '전체 화면' }).click()
+  await expect(readToggle(page)).toHaveCount(0)
+  await expect(page.locator('[data-sidebar-edge]')).toHaveCount(0)
+  await panel.getByRole('button', { name: '패널로 보기' }).click()
+  await input(panel).fill('쓰던 질문')
+  // 접힌 사이드바의 버튼을 누르면 패널을 닫고 펼친다. 대화와 초안은 남는다.
+  await readToggle(page).click()
+  await expect(panel).toBeHidden()
+  await expect(readSidebar(page)).toBeVisible()
+  await expect(readToggle(page)).toBeFocused()
+  await expect(input(await openPanel(page))).toHaveValue('쓰던 질문')
+  expect(await page.evaluate(() => localStorage.getItem('note-list.sidebar'))).toBeNull()
 })

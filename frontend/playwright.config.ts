@@ -12,7 +12,8 @@ const WIKI_SPECS = ['agentWiki.spec.ts', 'agentWikiFlagOn.spec.ts']
 //  - guides(4189): 가이드 플래그(VITE_GUIDES_ENABLED)를 켠 빌드. 가이드 시험과, 가이드 영역이 있는 빌드에서 기존 노트·용어 시험을 다시 돈다(PRD v0.6 AC-11).
 //  - agent-disabled(4183): 가이드 플래그를 끈 빌드. guidesOff.spec.ts가 노트 목록의 가이드 영역과 경로가 없는지 본다(AC-12).
 const GUIDE_SPECS = ['guides.spec.ts', 'noteRead.spec.ts', 'termSheet.spec.ts']
-const SHARED = { browserName: 'chromium', viewport: { width: 390, height: 844 }, trace: 'retain-on-failure', screenshot: 'only-on-failure' } as const
+// 위치를 재는 시험이 움직임 도중에 재지 않게 「동작 줄이기」로 돈다(MEG-398). 움직임을 보는 시험만 emulateMedia로 켠다.
+const SHARED = { browserName: 'chromium', contextOptions: { reducedMotion: 'reduce' }, viewport: { width: 390, height: 844 }, trace: 'retain-on-failure', screenshot: 'only-on-failure' } as const
 
 export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
@@ -24,7 +25,7 @@ export default defineConfig({
   projects: [
     {
       name: 'agent-disabled',
-      testIgnore: ['notes.spec.ts', 'notionImport.spec.ts', 'quizFlow.spec.ts', 'agentTransport.spec.ts', 'guides.spec.ts', 'markdownEditorPreview.spec.ts', 'markdownEditorPerf.spec.ts', 'codeHighlightNote.spec.ts', 'noteDraft.spec.ts', 'glossaryImage.spec.ts', 'maintenance.spec.ts', 'noteListSidebar.spec.ts', 'favoritesList.spec.ts', 'noteReadSidebar.spec.ts', ...AGENT_ENABLED_SPECS, ...WIKI_SPECS],
+      testIgnore: ['notes.spec.ts', 'notionImport.spec.ts', 'quizFlow.spec.ts', 'agentTransport.spec.ts', 'guides.spec.ts', 'markdownEditorPreview.spec.ts', 'markdownEditorPerf.spec.ts', 'codeHighlightNote.spec.ts', 'noteDraft.spec.ts', 'dateField.spec.ts', 'glossaryImage.spec.ts', 'maintenance.spec.ts', 'noteListSidebar.spec.ts', 'favoritesList.spec.ts', 'noteReadSidebar.spec.ts', ...AGENT_ENABLED_SPECS, ...WIKI_SPECS],
       use: { ...SHARED, baseURL: 'http://127.0.0.1:4183' },
     },
     {

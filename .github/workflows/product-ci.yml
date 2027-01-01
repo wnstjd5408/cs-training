@@ -24,7 +24,7 @@ env:
   NODE_VERSION: "24.19.0"
 
 jobs:
-  # Docs-only PRs (every changed path under docs/ or a root *.md) skip the frontend E2E job.
+  # Docs-only PRs (every changed path under docs/ or a root *.md) skip the frontend E2E jobs.
   # Pushes always run every job.
   changes:
     name: Product changed files
@@ -225,12 +225,50 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
-  frontend-e2e:
-    name: Product frontend E2E
+  # E2E는 묶음마다 job을 따로 둬 동시에 돌린다(MEG-409). job을 더하면 product-ci의 needs와 결과 검사에도 넣는다.
+  frontend-e2e-mock:
+    name: Product frontend E2E (mock)
     needs: changes
     if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30 # 시험은 13~15분이다. 브라우저 설치가 드물게 8분까지 걸려 여유를 둔다(MEG-373).
+    timeout-minutes: 25 # 시험은 6~8분이다. 브라우저 설치가 드물게 8분까지 걸려 여유를 둔다(MEG-373).
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+      - run: npm ci
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Mock UI tests
+        run: npm run test:e2e -- --reporter=list,junit
+        env:
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: test-results/mock.xml
+      - name: Require executed mock tests without skips
+        run: python3 ../backend/scripts/check_test_report.py test-results/mock.xml
+      # 공개 저장소라 누구나 받을 수 있다. 시험은 합성 데이터만 쓰고, 이 job에는 비밀값이 없다(docs/github-actions.md).
+      - name: Keep traces and screenshots of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-mock-failures-${{ github.run_attempt }}
+          path: |
+            frontend/test-results/**/trace.zip
+            frontend/test-results/**/test-failed-*.png
+          if-no-files-found: ignore
+          retention-days: 3
+
+  frontend-e2e-notes:
+    name: Product frontend E2E (notes)
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25 # 시험은 5~7분이다. 브라우저 설치가 드물게 8분까지 걸려 여유를 둔다(MEG-373).
     defaults:
       run:
         working-directory: frontend
@@ -251,23 +289,28 @@ jobs:
       - run: uv sync --locked --directory ../backend
       - run: npm ci
       - run: npx --no-install playwright install --with-deps chromium
-      - name: Mock UI tests
-        run: npm run test:e2e -- --reporter=list,junit
-        env:
-          PLAYWRIGHT_JUNIT_OUTPUT_FILE: test-results/mock.xml
-      - name: Require executed mock tests without skips
-        run: python3 ../backend/scripts/check_test_report.py test-results/mock.xml
       - name: Notes synthetic HTTP tests
         run: npm run test:e2e:notes -- --reporter=list,junit
         env:
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: test-results/notes.xml
       - name: Require executed notes tests without skips
         run: python3 ../backend/scripts/check_test_report.py test-results/notes.xml
+      # 공개 저장소라 누구나 받을 수 있다. 시험은 합성 데이터만 쓰고, 이 job에는 비밀값이 없다(docs/github-actions.md).
+      - name: Keep traces and screenshots of failed tests
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-notes-failures-${{ github.run_attempt }}
+          path: |
+            frontend/test-results/**/trace.zip
+            frontend/test-results/**/test-failed-*.png
+          if-no-files-found: ignore
+          retention-days: 3
 
   product-ci:
     name: Product CI
     if: always()
-    needs: [changes, backend-unit, backend-sql, backend-sql-aurora, frontend, frontend-e2e]
+    needs: [changes, backend-unit, backend-sql, backend-sql-aurora, frontend, frontend-e2e-mock, frontend-e2e-notes]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -280,13 +323,15 @@ jobs:
           SQL: ${{ needs.backend-sql.result }}
           SQL_AURORA: ${{ needs.backend-sql-aurora.result }}
           BUILD: ${{ needs.frontend.result }}
-          E2E: ${{ needs.frontend-e2e.result }}
+          E2E_MOCK: ${{ needs.frontend-e2e-mock.result }}
+          E2E_NOTES: ${{ needs.frontend-e2e-notes.result }}
         run: |
-          if [ "$E2E" = skipped ] && [ "$CHANGES" = success ] && [ "$DOCS_ONLY" = true ]; then
+          if [ "$E2E_MOCK" = skipped ] && [ "$E2E_NOTES" = skipped ] && [ "$CHANGES" = success ] && [ "$DOCS_ONLY" = true ]; then
             echo 'Docs-only PR: frontend E2E skipped by design.'
-            E2E=success
+            E2E_MOCK=success
+            E2E_NOTES=success
           fi
-          for result in "$CHANGES" "$UNIT" "$SQL" "$SQL_AURORA" "$BUILD" "$E2E"; do
+          for result in "$CHANGES" "$UNIT" "$SQL" "$SQL_AURORA" "$BUILD" "$E2E_MOCK" "$E2E_NOTES"; do
             if [ "$result" != success ]; then
               echo 'A required product job failed, was skipped or was cancelled.' >&2
               exit 1

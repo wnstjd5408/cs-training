@@ -7,7 +7,7 @@ export const PANEL_WIDTH_MIN = 400
 export const PANEL_WIDTH_MAX = 720
 // 패널을 넓혀도 남겨 둘 노트 영역의 폭
 export const PANEL_NOTE_MIN = 480
-// 노트 읽기의 왼쪽 사이드바 폭(MEG-393, NoteReadPage CSS와 같은 값). 펼쳐져 있으면 아래 viewport에서 이만큼 뺀다.
+// 노트 읽기의 왼쪽 사이드바 폭(MEG-393, NoteReadPage CSS와 같은 값). 패널과 함께 펼쳐져 있으면(1360px 이상) 아래 viewport에서 이만큼 뺀다.
 export const READ_SIDEBAR_WIDTH = 248
 // 키보드 방향키 한 번에 바뀌는 폭
 export const PANEL_WIDTH_STEP = 16

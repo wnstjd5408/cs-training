@@ -142,17 +142,10 @@
   border: 0;
 }
 
-/* PC 폭: 본문 열(720px) 안에서 과목 제목과 같은 왼쪽 선에 맞춘다 */
+/* PC 폭(노트 목록에 사이드바가 있는 폭, MEG-374·MEG-398): 제목과 같은 왼쪽 선에 맞추고, 위 여백은 화면 배치가 정한다 */
 @media (min-width: 1024px) {
   .area {
-    padding: var(--space-8) 0 0;
-  }
-}
-
-/* 노트 목록에 사이드바가 있는 폭(MEG-374): 위 여백은 화면 배치가 정한다 */
-@media (min-width: 1200px) {
-  .area {
-    padding-top: 0;
+    padding: 0;
     margin-bottom: var(--space-8);
   }
 }
