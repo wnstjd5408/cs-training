@@ -595,6 +595,13 @@ test.describe('MEG-398 읽던 자리', () => {
   test.beforeEach(({ page }) => page.emulateMedia({ reducedMotion: 'no-preference' }))
   const topOf = (page: Page, text: string) => page.locator('[data-note-body] :is(p, li)').filter({ hasText: text }).last().evaluate((element) => element.getBoundingClientRect().top)
   const bodyHeight = (page: Page) => page.locator('[data-note-body]').evaluate((element) => element.getBoundingClientRect().height)
+  // 글꼴이 늦게 오면 사이드바와 상관없이 줄바꿈이 바뀌므로, 글꼴을 다 불러온 뒤에 높이를 잰다(MEG-422).
+  async function startWithFonts(page: Page, change?: (server: Server) => void) {
+    const server = await start(page, '/notes/14', change)
+    await expect(noteTerm(page)).toBeVisible()
+    await page.evaluate(async () => { await document.fonts.ready })
+    return server
+  }
   // 고른 문단을 헤더 조금 아래에 두고, 바꾼 뒤 움직임이 끝났을 때 얼마나 옮겨졌는지 잰다.
   async function moved(page: Page, text: string, change: () => Promise<void>) {
     await page.locator('[data-note-body] :is(p, li)').filter({ hasText: text }).last().evaluate((element) => window.scrollBy({ top: element.getBoundingClientRect().top - 90, behavior: 'instant' }))
@@ -610,7 +617,7 @@ test.describe('MEG-398 읽던 자리', () => {
   for (const close of ['Esc', '닫기'] as const) {
     test(`1110px: 누른 용어는 열고 ${close}로 닫아도 같은 높이에 있고, 멀리 내려가 읽었으면 읽던 문단을 지킨다`, async ({ page }) => {
       await page.setViewportSize({ width: 1110, height: 900 })
-      await start(page, '/notes/14')
+      await startWithFonts(page)
       const closeIt = async () => {
         if (close === 'Esc') await page.keyboard.press('Escape')
         else await sheet(page, 'DNS').getByRole('button', { name: '닫기' }).click()
@@ -638,7 +645,7 @@ test.describe('MEG-398 읽던 자리', () => {
 
   test('1370px: 버튼으로 접고 펼 때 읽던 문단을 지키고, 그 사이 다른 스크롤은 되돌리지 않는다', async ({ page }) => {
     await page.setViewportSize({ width: 1370, height: 900 })
-    await start(page, '/notes/14')
+    await startWithFonts(page)
     for (const text of ['뒤 문단 9번', '긴 항목 20번']) {
       for (let count = 0; count < 2; count += 1) expect(await moved(page, text, () => toggle(page).click())).toBeLessThanOrEqual(28)
     }
@@ -650,7 +657,7 @@ test.describe('MEG-398 읽던 자리', () => {
 
   test('1110px: 저장하다 세션이 끝나 열린 로그인 안내를 닫아도 읽던 문단을 지킨다', async ({ page }) => {
     await page.setViewportSize({ width: 1110, height: 900 })
-    const server = await start(page, '/notes/14')
+    const server = await startWithFonts(page)
     server.save = (route) => route.fulfill({ status: 401, json: error('login_required') })
     await noteTerm(page).click()
     await sheet(page, 'DNS').getByRole('button', { name: /^즐겨찾기/ }).click()
@@ -665,13 +672,73 @@ test.describe('MEG-398 읽던 자리', () => {
 
   test('비로그인: 퀴즈 안내를 닫고 더 내려 읽다가 접어도 옛 자리로 돌아가지 않는다', async ({ page }) => {
     await page.setViewportSize({ width: 1370, height: 900 })
-    await start(page, '/notes/14', (item) => { item.role = 'visitor' })
+    await startWithFonts(page, (item) => { item.role = 'visitor' })
     await page.evaluate(() => window.scrollTo({ top: 800, behavior: 'instant' }))
     await sidebar(page).getByRole('button', { name: '오늘의 퀴즈' }).click()
     await page.keyboard.press('Escape')
     await expect(login(page)).toBeHidden()
     expect(await moved(page, '긴 항목 25번', () => toggle(page).click())).toBeLessThanOrEqual(28)
   })
+
+  // 느린 기기를 CPU 감속으로 흉내 낸다. 0.3초가 지나도 본문이 움직이고 있는 경우다(MEG-422).
+  const slowDown = async (page: Page, rate: number) => {
+    const session = await page.context().newCDPSession(page)
+    await session.send('Emulation.setCPUThrottlingRate', { rate })
+  }
+  const settled = (page: Page) => page.evaluate(async () => {
+    const main = document.querySelector('main')!
+    const frame = () => new Promise(requestAnimationFrame)
+    const until = performance.now() + 400 // 자리 맞추기가 적어도 이어지는 시간보다 길다
+    while (performance.now() < until || main.getAnimations().length > 0) await frame()
+    await frame()
+  })
+
+  test('MEG-422 1110px: 화면이 느려도 누른 용어는 열고 닫은 뒤 같은 높이에 있다', async ({ page }) => {
+    test.slow()
+    await page.setViewportSize({ width: 1110, height: 900 })
+    await startWithFonts(page)
+    await noteTerm(page).evaluate((element) => element.scrollIntoView({ block: 'center' }))
+    const top = async () => (await noteTerm(page).boundingBox())!.y
+    const before = await top()
+    const height = await bodyHeight(page)
+    await slowDown(page, 6)
+    for (let count = 0; count < 2; count += 1) {
+      await noteTerm(page).click()
+      await expect(sheet(page, 'DNS')).toBeVisible()
+      await settled(page)
+      expect(Math.abs((await bodyHeight(page)) - height)).toBeGreaterThan(100)
+      expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(2)
+      await page.keyboard.press('Escape')
+      await expect(sheet(page, 'DNS')).toBeHidden()
+      await settled(page)
+      expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(2)
+    }
+  })
+
+  // 움직임을 3초로 늘려, 기기 속도와 상관없이 0.3초가 지난 뒤의 동작을 본다.
+  for (const scroll of [false, true]) {
+    test(`MEG-422 1110px: 움직임이 0.3초보다 길 때 ${scroll ? '스크롤하면 맞추기를 멈추고 되돌리지 않는다' : '끝날 때까지 같은 높이를 지킨다'}`, async ({ page }) => {
+      await page.setViewportSize({ width: 1110, height: 900 })
+      await startWithFonts(page)
+      await page.addStyleTag({ content: 'main { transition-duration: 3s !important; }' })
+      await noteTerm(page).evaluate((element) => element.scrollIntoView({ block: 'center' }))
+      const top = async () => (await noteTerm(page).boundingBox())!.y
+      const before = await top()
+      const height = await bodyHeight(page)
+      await noteTerm(page).click()
+      await expect(sheet(page, 'DNS')).toBeVisible()
+      await page.waitForTimeout(800)
+      const isMoving = () => page.evaluate(() => document.querySelector('main')!.getAnimations().length > 0)
+      expect(await isMoving()).toBe(true)
+      if (scroll) await page.evaluate(() => window.scrollTo({ top: 300, behavior: 'instant' }))
+      await settled(page)
+      expect(await isMoving()).toBe(false)
+      expect(Math.abs((await bodyHeight(page)) - height)).toBeGreaterThan(100)
+      if (scroll) expect(await page.evaluate(() => window.scrollY)).toBe(300)
+      else expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(2)
+      expect(await page.evaluate(() => document.documentElement.style.overflowAnchor)).toBe('') // 끝나면 브라우저 기본 동작으로 돌아온다
+    })
+  }
 })
 
 test('MEG-398 1110px: AI 설명을 열어도 사이드바가 잠시 접혔다가 돌아온다', async ({ page }) => {
