@@ -106,12 +106,36 @@ def test_concurrent_records_never_exceed_the_limit(clean):
     def run(worker):
         # 연결마다 순서를 다르게 한다. 문장마다 트랜잭션이 따로라 서로 끼어든다.
         order = notes[worker * 5:] + notes[:worker * 5]
-        return sql(clean, "set role service_role; " + "\n".join(call(user, note) for note in order * 3)).splitlines()
+        return sql(clean, "set role service_role; " + "\n".join(call(user, note) for note in order)).splitlines()
 
     with ThreadPoolExecutor(8) as pool:
         results = list(pool.map(run, range(8)))
     assert [set(result) for result in results] == [{"t"}] * 8
     assert len(viewed(clean, user)) == KEEP
+
+
+def test_records_of_one_user_wait_for_each_other(clean):
+    """위 시험은 끝난 뒤의 개수만 본다. 여기서는 같은 사용자의 기록이 앞선 기록의 커밋을 실제로 기다리는지 본다."""
+    user = new_user(clean)
+    notes = new_notes(clean, KEEP + 2)
+    for note in notes[:KEEP]:
+        record(clean, user, note)
+    hold = f"""begin; {call(user, notes[KEEP])} select pg_advisory_xact_lock({CHANGED});
+      do $$ begin
+        for i in 1..600 loop
+          if exists (select 1 from pg_locks where locktype = 'advisory' and not granted) then return; end if;
+          perform pg_sleep(0.05);
+        end loop;
+        raise exception 'the second record did not wait for the first';
+      end $$; commit;"""
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(sql, clean, hold)
+        while not first.done() and sql(clean, "select count(*) from pg_locks where locktype = 'advisory' and granted "
+                                              f"and classid = 0 and objid = {CHANGED};") == "0":
+            time.sleep(0.05)
+        assert record(clean, user, notes[KEEP + 1]) == "t"
+        first.result()
+    assert viewed(clean, user) == notes[2:][::-1]
 
 
 # --- AC-3: 비공개·없는 노트, 삭제·비공개 전환과 겹친 기록 ---
@@ -183,6 +207,8 @@ def test_only_the_app_role_can_use_the_table_and_function(clean):
     for role in ("anon", "authenticated"):
         for query in ("select * from public.note_views;", call(user, note)):
             assert "permission denied" in sql_error(clean, f"set role {role}; {query}"), (role, query)
+        # 함수 안에서 막힌 것이 아니라 실행 권한 자체가 없다.
+        assert sql(clean, f"select has_function_privilege('{role}', 'public.note_view_record(uuid,bigint,integer)', 'execute');") == "f"
     assert sql(clean, "select string_agg(privilege_type, ',' order by privilege_type) from information_schema.role_table_grants "
                       "where table_name = 'note_views' and grantee = 'service_role';") == "DELETE,INSERT,SELECT,UPDATE"
     # 앱이 목록에서 하나를 지우는 경로
