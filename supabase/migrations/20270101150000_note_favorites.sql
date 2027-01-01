@@ -1,6 +1,6 @@
 -- MEG-418: 노트 즐겨찾기를 저장할 표.
 -- 근거: 노트 즐겨찾기 API spec v0.2의 3절, 기술 검토 R1.
--- db/migrations/20270101150000_note_favorites.sql과 같은 변경이다. 운영 DB는 Aurora라 이 파일은 CI의 구조 비교에만 쓰고 원격에 적용하지 않는다.
+-- db/migrations/20270101150000_note_favorites.sql과 같은 변경이다. 운영 DB는 Aurora라 이 파일은 CI의 SQL 시험과 로컬 백엔드에만 쓰고 원격에 적용하지 않는다.
 
 -- 앱은 DB 응답을 5초까지만 기다린다. 외래 키를 만드는 동안 notes와 profiles의 쓰기가 기다리므로,
 -- 긴 작업이 두 표를 잡고 있으면 2초 만에 물러난다. 그때는 다시 실행한다.

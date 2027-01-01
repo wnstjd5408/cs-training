@@ -74,7 +74,9 @@ def test_rows_follow_the_note_and_the_account_but_not_publishing(database):
     assert (saved(database, user), saved(database, other)) == ("", second)
 
 
-def test_the_app_role_cannot_update(database):
+def test_the_app_role_has_only_the_three_privileges(database):
+    assert sql(database, "select string_agg(privilege_type, ',' order by privilege_type) from information_schema.role_table_grants "
+                         "where table_name = 'note_favorites' and grantee = 'service_role';") == "DELETE,INSERT,SELECT"
     assert "permission denied" in sql_error(database, "set role service_role; update public.note_favorites set created_at = now();")
 
 
