@@ -1,7 +1,7 @@
 import { Component } from 'react'
 import type { RefObject } from 'react'
 
-// 본문 폭은 0.2초 동안 조금씩 바뀌므로 그동안 스크롤을 맞춘다(ms).
+// 본문 폭은 0.2초 동안 조금씩 바뀌므로 그동안 스크롤을 맞춘다(ms). 느린 기기에서는 이 시간이 지나도 움직이고 있을 수 있다(MEG-422).
 const HOLD_TIME = 300
 
 type Props = {
@@ -77,6 +77,9 @@ export class KeepReadingPlace extends Component<Props> {
     // 브라우저가 스스로 스크롤을 맞추면 다른 스크롤과 구별할 수 없어 그동안 끈다.
     const anchor = root.style.overflowAnchor
     root.style.overflowAnchor = 'none'
+    // 폭과 여백이 바뀌는 요소는 main이다. 시간이 지났어도 그 움직임이 끝날 때까지는 맞춘다.
+    const main = element.closest('main')
+    const isMoving = () => main?.getAnimations().some((animation) => animation.playState === 'running') ?? false
     let frame = 0
     let last: number | null = null
     const end = () => {
@@ -86,13 +89,13 @@ export class KeepReadingPlace extends Component<Props> {
     }
     const step = () => {
       if (!element.isConnected || element.getClientRects().length === 0) return end()
-      // 사용자나 다른 코드가 스크롤했으면 멈춘다. 문서가 짧아져 끝에 걸린 경우는 스크롤이 아니다.
-      const atEnd = window.scrollY >= root.scrollHeight - window.innerHeight - 1
-      if (last !== null && Math.abs(window.scrollY - last) > 1 && !atEnd) return end()
+      // 사용자나 다른 코드가 스크롤했으면 멈춘다. 문서가 짧아져 끝에 걸려 올라간 경우는 스크롤이 아니다.
+      const clamped = last !== null && window.scrollY < last && window.scrollY >= root.scrollHeight - window.innerHeight - 1
+      if (last !== null && Math.abs(window.scrollY - last) > 1 && !clamped) return end()
       const moved = lineOf(element, ratio) - y
       if (Math.abs(moved) > 0.5) window.scrollBy({ top: moved, behavior: 'instant' })
       last = window.scrollY
-      if (performance.now() < until) frame = requestAnimationFrame(step)
+      if (performance.now() < until || isMoving()) frame = requestAnimationFrame(step)
       else end()
     }
     this.stop = end
