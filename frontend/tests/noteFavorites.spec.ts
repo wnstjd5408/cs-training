@@ -112,6 +112,9 @@ async function logout(page: Page) {
 // 새로 고치지 않고 로그인한다. 합성 서버는 계정을 가리지 않는다.
 async function loginInApp(page: Page) {
   await goInApp(page, '/login')
+  await submitLogin(page)
+}
+async function submitLogin(page: Page) {
   await page.getByLabel('이메일').fill('member@example.test')
   await page.getByLabel('비밀번호').fill('example-password')
   await page.getByRole('main').getByRole('button', { name: '로그인' }).click()
@@ -126,7 +129,7 @@ test.use({ viewport: { width: 1520, height: 900 } })
 
 test.describe('상단의 별', () => {
   for (const [name, viewport] of [['휴대폰', { width: 390, height: 844 }], ['PC', { width: 1520, height: 900 }]] as const) {
-    test(`AC-1 ${name}: 누르면 저장되고 다시 누르면 해제되며, 새로 고쳐도 같고 읽던 위치는 그대로다`, async ({ page }) => {
+    test(`AC-1 ${name}: 누르면 저장되고 다시 누르면 해제되며, 새로 고쳐도 같다${name === 'PC' ? '. 읽던 위치도 그대로다' : ''}`, async ({ page }) => {
       await page.setViewportSize(viewport)
       const server = await start(page, '/notes/11')
       await pressed(page, false)
@@ -202,7 +205,9 @@ test.describe('상단의 별', () => {
     await page.keyboard.press('Escape')
     await expect(loginDialog(page)).toHaveCount(0)
     await expect(star(page)).toBeFocused()
-    await loginInApp(page)
+    await star(page).click()
+    await loginDialog(page).getByRole('link', { name: '로그인', exact: true }).click()
+    await submitLogin(page)
     await goInApp(page, '/notes/11')
     await pressed(page, false)
     expect(server.calls.filter((call) => call.startsWith('PUT /api/note-favorites'))).toEqual([])
@@ -544,7 +549,7 @@ test.describe('목록에서 해제하기', () => {
 
 test.describe('전체 목록 화면', () => {
   for (const width of [390, 1520]) {
-    test(`AC-3 ${width}px: 노트 목록에서 가서 노트와 용어를 모두 보고 노트를 연다`, async ({ page }) => {
+    test(`AC-3 ${width}px: ${width === 390 ? '노트 목록의 링크로 가서 ' : ''}노트와 용어를 모두 보고 노트를 연다`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 })
       await start(page, '/', (each) => { each.notes = [21, 22, 23, 24, 25, 26]; each.terms = [1, 2] })
       if (width === 390) await page.getByRole('link', { name: '즐겨찾기', exact: true }).click()
