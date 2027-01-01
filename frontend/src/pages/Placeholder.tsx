@@ -1,7 +1,7 @@
-import { AppHeader, LinkButton } from '../components/index.ts'
+import { AppHeader } from '../components/index.ts'
 import { AccountMenu } from '../account/AccountMenu.tsx'
+import { LoginLink } from '../auth/LoginLink.tsx'
 import { useAuth } from '../auth/useAuth.ts'
-import { userPaths } from '../routes/paths.ts'
 import DevNav from './DevNav.tsx'
 
 // 아직 없는 화면을 잠시 대신하는 빈 페이지. 해당 티켓이 화면을 만들 때 이 페이지를 교체한다.
@@ -20,7 +20,7 @@ export default function Placeholder({
 }) {
   const { status, role } = useAuth()
   const actions =
-    status === 'loading' ? null : role === 'visitor' ? <LinkButton to={userPaths.login}>로그인</LinkButton> : <AccountMenu />
+    status === 'loading' ? null : role === 'visitor' ? <LoginLink>로그인</LoginLink> : <AccountMenu />
   return (
     <>
       {withHeader ? <AppHeader title="CS 학습 노트" actions={actions} /> : null}

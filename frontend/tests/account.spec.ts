@@ -23,7 +23,7 @@ test('방문자에게는 계정 메뉴가 아니라 로그인 버튼이 보인�
 
 test('F4-4 로그인한 사용자는 계정 아이콘을 눌러 메뉴를 열고 Esc로 닫으면 아이콘으로 포커스가 돌아온다', async ({ page }) => {
   await loginAs(page, 'member@example.test')
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
   const button = trigger(page)
   await expect(button).toHaveAttribute('aria-haspopup', 'menu')
   await expect(button).toHaveAttribute('aria-expanded', 'false')
@@ -61,6 +61,8 @@ test('메뉴 안에서 화살표·Home·End로 항목을 옮기고 바깥을 누
 
 test('AC-1 내 정보에는 표시 이름과 역할만 보이고 이메일은 보이지 않는다', async ({ page }) => {
   await loginAs(page, 'member@example.test')
+  await expect(page).toHaveURL(/\/$/)
+  await goInApp(page, '/quiz')
   await trigger(page).click()
   await page.getByRole('menuitem', { name: '내 정보' }).click()
   await expect(page).toHaveURL(/\/me$/)
@@ -127,7 +129,8 @@ test('MEG-400 모든 운영자 화면의 계정 메뉴에서 키보드로 노트
 
 test('MEG-400 내 정보에서 "내 정보"를 다시 누르면 메뉴만 닫히고 돌아가기는 처음 온 화면으로 간다', async ({ page }) => {
   await loginAs(page, 'member@example.test')
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
+  await goInApp(page, '/quiz')
   await trigger(page).click()
   await page.getByRole('menuitem', { name: '내 정보' }).click()
   await expect(page).toHaveURL(/\/me$/)
@@ -184,7 +187,7 @@ for (const email of ['member@example.test', 'operator@example.test']) {
 
 test('MEG-400 내 정보에서 "내 정보"를 Ctrl+클릭하면 새 탭이 열린다', async ({ page, context }) => {
   await loginAs(page, 'member@example.test')
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
   await goInApp(page, '/me')
   await trigger(page).click()
   const opened = context.waitForEvent('page')

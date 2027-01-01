@@ -15,7 +15,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByLabel('이메일').fill('member@example.test')
     await page.getByLabel('비밀번호').fill('example-password')
     await page.getByRole('button', { name: '로그인' }).click()
-    await expect(page).toHaveURL(/\/quiz$/)
+    await expect(page).toHaveURL(/\/$/)
     await goInApp(page, '/notes/11')
     await page.evaluate((value) => { document.documentElement.dataset.theme = value }, theme)
     await page.getByRole('link', { name: 'ExampleTerm' }).click()

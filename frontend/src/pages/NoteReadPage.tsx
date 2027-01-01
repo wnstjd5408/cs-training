@@ -4,11 +4,12 @@ import { Link, useParams } from 'react-router'
 import { apiFetch, isApiError } from '../api/client.ts'
 import type { NoteReadResponse } from '../api/types.ts'
 import { AccountMenu } from '../account/AccountMenu.tsx'
+import { LoginLink } from '../auth/LoginLink.tsx'
 import { useAuth } from '../auth/useAuth.ts'
 import { AiExplainSheet } from '../ai/AiExplainSheet.tsx'
 import { isRoomyReadWidth, useRoomyReadLayout, useWideLayout } from '../components/useWideLayout.ts'
 import { toCodePointRange } from '../ai/explain.ts'
-import { AppHeader, Button, LinkButton, SelectionAction, StateMessage } from '../components/index.ts'
+import { AppHeader, Button, SelectionAction, StateMessage } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
 import { useFavorites } from '../favorites/useFavorites.ts'
 import { TermSheet } from '../glossary/TermSheet.tsx'
@@ -465,7 +466,7 @@ function NoteRead({ noteId }: { noteId: string }) {
     lastTermLink.current = button
     closeOthers()
     side.leavePeek()
-    openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })
+    openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody, from: userPaths.quiz })
   }
 
   // 최근 본 노트를 불러오거나 지우다가 로그인이 풀린 것을 알았을 때
@@ -479,7 +480,7 @@ function NoteRead({ noteId }: { noteId: string }) {
     <AppHeader title="CS 학습 노트" backTo={userPaths.noteList} backLabel="목록" wide stickyOnWide
       leadAction={wide ? <SidebarToggle {...side.toggleProps} controls={sidebarId} concealed={agentFullscreen} /> : null} actions={
       auth.status === 'loading' ? null
-        : auth.role === 'visitor' ? <LinkButton to={userPaths.login} className={styles.login}>로그인</LinkButton> : <AccountMenu />
+        : auth.role === 'visitor' ? <LoginLink className={styles.login}>로그인</LoginLink> : <AccountMenu />
     } />
     <KeepReadingPlace articleRef={articleRef} pressedRef={lastTermLink} layout={`${side.collapsed} ${panelReserved} ${agentShown === 'floating'}`} />
     <div className={cx(styles.layout, side.collapsed && styles.sidebarClosed, side.moving && styles.moving)}>
