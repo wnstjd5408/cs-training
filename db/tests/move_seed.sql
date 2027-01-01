@@ -1,6 +1,6 @@
 -- 데이터 이전 시험용 합성 데이터(MEG-365). supabase/migrations를 적용한 빈 DB에 넣는다. 실제 사용자나 노트의 내용이 아니다.
 -- {A} {B} {C}는 사용자 ID, {ROW}는 로그에 나오면 안 되는 표시로 시험이 바꿔 넣는다. C는 비활성 계정이다.
--- 26개 표 모두에 행이 있고, 한글·줄바꿈·탭·따옴표·역슬래시·NULL·'NULL'·jsonb·시간대 값을 섞었다. 지금 스키마에 배열 열은 없다.
+-- 28개 표 모두에 행이 있고, 한글·줄바꿈·탭·따옴표·역슬래시·NULL·'NULL'·jsonb·시간대 값을 섞었다. 지금 스키마에 배열 열은 없다.
 insert into auth.users (id) values ('{A}'), ('{B}'), ('{C}');
 insert into public.profiles (user_id, role, is_active, display_name) values
   ('{A}', 'operator', true, '김 "합성" \ {ROW}'), ('{B}', 'member', true, null), ('{C}', 'member', false, 'NULL');
@@ -34,6 +34,7 @@ insert into public.ai_explanations (term_id, term_key_snapshot, note_id, note_re
   (1, 'tcp', 1, 1, 'hash', '설명 {ROW}', 'model', 'v1', 'approved', null),
   (null, '지운 용어', null, null, null, '무효', 'model', 'v1', 'pending', '2026-10-07 00:00+09');
 insert into public.term_views values ('{A}', 1, '2026-10-10'), ('{B}', 1, '2026-10-10'), ('{B}', 2, '2026-10-11');
+insert into public.note_views values ('{A}', 1, '2026-10-10 09:00+09'), ('{B}', 3, '2026-10-10 09:00:00.123456+09');
 insert into public.favorites values ('{A}', 1, '2026-10-10 09:00+09'), ('{C}', 2, '2026-10-10 09:00+09');
 insert into public.favorite_events values ('{A}', 1, '2026-10-10'), ('{C}', 2, '2026-10-10');
 
