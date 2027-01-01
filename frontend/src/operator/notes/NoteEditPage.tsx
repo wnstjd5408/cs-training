@@ -1,4 +1,4 @@
-// F5-1b 노트 수정 / F5-1d 새 노트(MEG-80). 제목·학습일·본문을 쓰고 저장하거나 삭제한다.
+// F5-1b 노트 수정 / F5-1d 새 노트(MEG-80). 제목·작성일·본문을 쓰고 저장하거나 삭제한다.
 // 과목·상위 노트·출처 링크는 확정 대기라 넣지 않는다. 이미지는 이 화면에서 올리지 않는다.
 // MEG-322: 저장·취소는 위쪽 고정 막대에 두고(Ctrl/Cmd+S 저장), 저장하지 않은 내용은 이 브라우저에 초안으로 보관한다.
 // 화면은 캔버스 Version 168 승인본(F5-1b-v3-*)을 따른다.
@@ -12,7 +12,7 @@ import { MarkdownEditor } from '../editor/MarkdownEditor.tsx'
 import { useMaintenance } from '../../maintenance/useMaintenance.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
 import { DateField } from './DateField.tsx'
-import { checkDate } from './dates.ts'
+import { checkDate, todayInKorea } from './dates.ts'
 import { NoteDeleteDialog } from './NoteDeleteDialog.tsx'
 import { NoteDraftDialog } from './NoteDraftDialog.tsx'
 import { allowDrafts, readDraft, registerDraftFlush, removeDraft, writeDraft } from './noteDrafts.ts'
@@ -23,7 +23,7 @@ import styles from './Notes.module.css'
 
 // 화면 문구. 실패·충돌 안내는 목업에 화면이 없어 임시 문구다(문구 미정, 확정되면 이 한 곳만 고친다).
 const MESSAGES = {
-  required: '제목, 학습일, 본문을 입력해 주세요.',
+  required: '제목, 작성일, 본문을 입력해 주세요.',
   saveFailed: '저장하지 못했어요. 잠시 뒤에 다시 시도해 주세요.',
   deleteFailed: '노트를 삭제하지 못했어요. 잠시 뒤에 다시 시도해 주세요.',
   // 저장하려는 사이 다른 곳에서 노트가 바뀌었다(409 stale_revision). 입력은 그대로 남아 있다.
@@ -128,8 +128,11 @@ function NoteForm({ note, onReload }: NoteFormProps) {
   const noteId = note?.id ?? null
   const formRef = useRef<HTMLFormElement>(null)
   const dateRef = useRef<HTMLInputElement>(null)
-  // 서버에 저장된 값(새 노트는 빈 값). 이 값과 다르면 「저장 안 됨」이다.
-  const [saved] = useState<Fields>(() => ({ title: note?.title ?? '', studiedOn: note?.studiedOn ?? '', body: note?.body ?? '' }))
+  // 서버에 저장된 값. 이 값과 다르면 「저장 안 됨」이다.
+  // 새 노트는 작성일만 화면을 연 날(한국 시간)로 채우고 시작한다(MEG-399). 날짜가 비어 있던 노트는 채우지 않는다.
+  const [saved] = useState<Fields>(() =>
+    note ? { title: note.title, studiedOn: note.studiedOn, body: note.body } : { title: '', studiedOn: todayInKorea(), body: '' },
+  )
   const [title, setTitle] = useState(saved.title)
   const [studiedOn, setStudiedOn] = useState(saved.studiedOn)
   const [body, setBody] = useState(saved.body)
@@ -383,7 +386,7 @@ function NoteForm({ note, onReload }: NoteFormProps) {
         }}
       />
       <DateField
-        label="학습일"
+        label="작성일"
         required
         inputRef={dateRef}
         value={studiedOn}

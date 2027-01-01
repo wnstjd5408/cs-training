@@ -2,7 +2,7 @@
 //
 // 요청·응답 모양은 backend/app/admin_notes.py(E15~E18, MEG-79)와 notes.py(E04)를 따른다. 서버의 요청 모델은 모르는 필드를 거부(extra="forbid")한다.
 //  - 목록 E04(`GET /api/notes`): 운영자는 노트마다 is_published·revision이 온다.
-//  - 편집 화면의 노트 E15(`GET /api/admin/notes/{id}`): revision·제목·학습일·본문·공개 여부. 없으면 404 not_found다.
+//  - 편집 화면의 노트 E15(`GET /api/admin/notes/{id}`): revision·제목·작성일·본문·공개 여부. 없으면 404 not_found다.
 //  - 작성 E16(`POST /api/admin/notes`): title이 필수다. 응답은 { id, revision }이다.
 //  - 수정·공개 전환 E17(`PATCH /api/admin/notes/{id}`): 보낸 필드만 바꾼다. 충돌 검사 필드는 expected_revision이고, 서버의 revision과 다르면
 //    409 conflict(detail stale_revision)다. 이 값을 보내지 않으면 서버는 충돌 검사를 건너뛰므로 수정·공개 전환은 항상 보낸다.
