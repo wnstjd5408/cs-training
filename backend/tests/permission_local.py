@@ -212,8 +212,9 @@ class LocalMatrix:
             "E24": {"email": f"meg69-issued-{uuid4().hex}@example.com", "display_name": "Synthetic issued",
                     "initial_password": secrets.token_urlsafe(24)},
             "E26": {"status": "resolved", "invalidate_explanation": True},
+            "E38": {"quiz_date": "2026-11-03", "choice": "later"}, "E40": {"rating": "confused"},
         }.get(endpoint.id)
-        if endpoint.id in ("E13", "E14"):
+        if endpoint.id in ("E13", "E14", "E40"):
             self.sql(f"insert into quiz_answers(item_id,user_answer) values ({item},'Synthetic answer');")
         kwargs = {"headers": headers}
         if body is not None:

@@ -20,7 +20,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -29,13 +29,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 import schema_support
+from app import quiz
 from app import supabase as supabase_module
 from app.ai_ledger import AiBudget, AiLimitReached, LedgerKeyExists, SupabaseLedgerStore
+from app.auth import SessionUser, require_login
 from app.config import DbRestSettings
 from app.image_storage import DELETE_UNAVAILABLE
 from app.main import app
 from app.rate_limit import SupabaseCounterStore
 from app.supabase import SupabaseClient, SupabaseConfigError, SupabaseUnavailable, get_supabase
+from support import origin
 from schema_support import AURORA_MIGRATIONS, CLUSTER_SQL, OWNER_ROLE, TEST_ENV, render
 
 # CI의 다른 SQL 작업과 같은 이미지다(product-ci.yml).
@@ -523,11 +526,12 @@ def test_quiz(stack, client, ledger):
     assert client.create_report(user, "quiz_item", item, "신고")[1] is True
     assert client.list_admin_reports("open", 1, None)[0]["target"]["type"] == "quiz_item"
 
-    assert client.save_quiz_answer(item, "내 답") == "내 답"
-    assert client.save_quiz_answer(item, "다른 답") == "내 답"
-    assert client.save_quiz_answer(item + 100, "답") is None
+    assert client.save_quiz_answer(user, item, "내 답") == "stored"
+    assert client.save_quiz_answer(user, item, "내 답") == "same"
+    assert client.save_quiz_answer(user, item, "다른 답") == "already_answered"
+    assert client.save_quiz_answer(other, item, "답") == client.save_quiz_answer(user, item + 100, "답") == "not_found"
     assert client.get_quiz_item_for_answer(other, item) is None
-    assert client.get_quiz_item_for_answer(user, item)["quiz_answers"] == {"user_answer": "내 답"}
+    assert client.get_quiz_item_for_answer(user, item)["quiz_answers"]["user_answer"] == "내 답"
 
     assert client.reserve_followup_slot(item, 1) is True
     assert client.reserve_followup_slot(item, 1) is False
@@ -545,6 +549,65 @@ def test_quiz(stack, client, ledger):
     client.release_followup_slot(item, 2)
     slots = client.get_quiz_item_for_followup(user, item)["quiz_followups"]
     assert [(slot["seq"], slot["question"], slot["user_answer"]) for slot in slots] == [(1, "꼬리 질문", "꼬리 답")]
+
+
+def test_quiz_recall(stack, client, ledger, monkeypatch):
+    """떠올려 보기(MEG-424). 래퍼의 조회·함수 호출을 실제 DB로 확인하고, E11·E37~E42의 응답까지 이어서 본다."""
+    user, other = new_user(stack), new_user(stack)
+    terms = [new_term(stack, name) for name in ("arp", "nat", "vpn")]
+    claim = claim_quiz(ledger, user)
+    items = [{"term_id": term, "reason": "viewed", "question": f"문제 {term}", "answer": "답", "explanation": "해설",
+              "difficulty": "중", "usage_note": "쓰이는 곳" if n == 0 else None} for n, term in enumerate(terms)]
+    assert client.store_quiz_items(claim.set_id, 1, items) == "stored"
+    first, second, third = (row["id"] for row in client.list_quiz_items(claim.set_id))
+
+    # 모달에서 처음 고른 값만 남고, 퀴즈를 먼저 연 날에도 빈 칸은 채워진다.
+    assert client.get_quiz_day(user, "2026-12-02") is None
+    client.save_quiz_prompt(user, "2026-12-02", "later", "2026-12-02T00:00:00+00:00")
+    client.save_quiz_prompt(user, "2026-12-02", "start", "2026-12-02T01:00:00+00:00")
+    client.quiz_open_day(user, "2026-12-03")
+    client.save_quiz_prompt(user, "2026-12-03", "start", "2026-12-03T00:00:00+00:00")
+    assert stack.value(f"select string_agg(prompt_choice, ',' order by quiz_date) from public.quiz_days where user_id='{user}';") == "later,start"
+    assert client.get_quiz_day(user, "2026-12-02")["opened_at"] is None
+    assert client.get_quiz_day(user, "2026-12-03")["opened_at"] is not None
+
+    assert client.rate_quiz_item(user, first, "confused", "2026-12-02", "2026-12-02") == ("reveal_first", None)
+    assert client.reveal_quiz_item(other, first, "2026-12-02") is False
+    assert all(client.reveal_quiz_item(user, item, "2026-12-02") for item in (first, second, third))
+    assert client.save_quiz_answer(user, first, "늦은 답") == "already_revealed"
+    assert client.rate_quiz_item(other, first, "confused", "2026-12-02", "2026-12-02") == ("not_found", None)
+    assert client.rate_quiz_item(user, first, "review_again", "2026-12-02", "2026-12-02") == ("rated", "2026-12-04")
+    assert client.rate_quiz_item(user, second, "confused", "2026-12-02", "2026-12-02") == ("rated", "2026-12-07")
+    assert client.rate_quiz_item(user, third, "can_explain", "2026-12-02", "2026-12-02") == ("rated", None)
+
+    client.quiz_open_day(user, "2026-12-04")
+    (review,) = client.list_quiz_day_reviews(user, "2026-12-04")
+    row = review["quiz_items"]
+    assert (review["revealed_at"], review["rating"], row["id"]) == (None, None, first)
+    assert row["terms"] == {"id": terms[0], "label": row["terms"]["label"], "glossary_entries": {"term_id": terms[0]}}
+    assert (row["usage_note"], row["pitfall_note"]) == ("쓰이는 곳", None)
+    assert row["quiz_item_progress"]["next_review_on"] == "2026-12-04"
+    listed = client.list_quiz_reviews(user)
+    assert [(entry["quiz_items"]["id"], entry["next_review_on"]) for entry in listed] == [(first, "2026-12-04"), (second, "2026-12-07")]
+    assert [shown["quiz_date"] for shown in listed[0]["quiz_items"]["quiz_day_reviews"]] == ["2026-12-04"]
+    assert listed[1]["quiz_items"]["quiz_day_reviews"] == [] and client.list_quiz_reviews(other) == []
+
+    # 엔드포인트까지 이어 본다. 2026-12-04 12:00 KST.
+    monkeypatch.setitem(app.dependency_overrides, get_supabase, lambda: client)
+    monkeypatch.setitem(app.dependency_overrides, require_login, lambda: SessionUser(user_id=user, role="member", display_name="t"))
+    monkeypatch.setattr(quiz, "kst_now", lambda: datetime(2026, 12, 4, 12, tzinfo=timezone(timedelta(hours=9))))
+    web = TestClient(app, base_url="https://testserver", headers=origin())
+    (item,) = web.post("/api/quiz/today").json()["items"]
+    assert (item["id"], item["kind"], item["revealed"]) == (first, "review", False) and "correct_answer" not in item
+    shown = web.post(f"/api/quiz/items/{first}/reveal").json()
+    assert (shown["correct_answer"], shown["usage_note"], shown["next_review_on"]) == ("답", "쓰이는 곳", "2026-12-05")
+    reviews = web.get("/api/quiz/reviews").json()["items"]
+    assert [(r["id"], r["skipped"], r["next_review_on"]) for r in reviews] == [(first, True, "2026-12-05"), (second, False, "2026-12-07")]
+    assert web.put(f"/api/quiz/items/{first}/rating", json={"rating": "confused"}).json()["next_review_on"] == "2026-12-09"
+    assert web.delete(f"/api/quiz/reviews/{second}").json() == {"item_id": second}
+    assert [r["id"] for r in web.get("/api/quiz/reviews").json()["items"]] == [first]
+    assert web.get("/api/quiz/prompt").json() == {"show": False, "quiz_date": "2026-12-04", "kind": None}
+    assert client.remove_quiz_review(other, first, "2026-12-04") is False
 
 
 def claim_payload(user, conversation, key=None):

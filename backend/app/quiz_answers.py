@@ -4,7 +4,8 @@
 꼬리 질문은 채점하지 않으므로 응답에 정오 필드가 없다(D-028). 두 엔드포인트 모두 AI를 부르지 않는다.
 
 같은 내용을 다시 보내면 같은 응답(200)이고, 다른 내용이면 409 already_answered다(1.7). 처음 쓰는 요청과 동시에 들어온
-요청도 같은 규칙을 따른다. 저장은 기본 키 충돌을 무시하는 삽입(E12)과 아직 답이 없는 슬롯에만 하는 조건부 갱신(E14)이라
+요청도 같은 규칙을 따른다. 답 없이 설명을 먼저 본 문항에는 답을 저장하지 않는다(409 already_revealed, MEG-424). 저장은 답과 본
+기록을 함께 남기는 SQL 함수(E12, quiz_answer_item)와 아직 답이 없는 슬롯에만 하는 조건부 갱신(E14)이라
 먼저 저장된 답을 덮어쓰지 않고, 저장된 답을 내 답과 비교해 판정한다. E12·E14는 날짜를 검사하지 않는다(6.6): 자정을 넘겨도
 이미 낸 문항의 답은 받는다.
 
@@ -22,7 +23,7 @@ from pydantic_core import PydanticCustomError
 
 from app.auth import SessionUser, require_login
 from app.errors import ApiError
-from app.quiz import _one, followup_progress
+from app.quiz import _one, explanation_view, followup_progress
 from app.rate_limit import WRITE, RateLimiter, get_rate_limiter
 from app.supabase import SupabaseClient, get_supabase
 
@@ -76,7 +77,8 @@ def answer_item(
     supabase: SupabaseClient = Depends(get_supabase),
     limiter: RateLimiter = Depends(get_rate_limiter),
 ):
-    """답을 저장하고 정답·해설을 준다. 같은 답을 다시 보내면 같은 응답(200), 다른 답이면 409 already_answered다.
+    """답을 저장하고 정답·해설을 준다. 같은 답을 다시 보내면 같은 응답(200), 다른 답이면 409 already_answered,
+    답 없이 설명을 먼저 봤으면 409 already_revealed다.
 
     응답에 정오 판정 필드는 없다. can_request_followup과 followups_remaining은 그 문항의 꼬리 질문 상태다(6.5).
     """
@@ -88,22 +90,24 @@ def answer_item(
 
     existing = _one(item.get("quiz_answers"))
     if existing is not None:
-        stored = existing["user_answer"]
+        outcome = "same" if existing["user_answer"] == body.answer else "already_answered"
     else:
-        stored = supabase.save_quiz_answer(target, body.answer)
-        if stored is None:
-            # 확인한 뒤 문항이 지워졌다.
-            raise ApiError("not_found", stage="db")
-    if stored != body.answer:
+        outcome = supabase.save_quiz_answer(user.user_id, target, body.answer)
+    if outcome == "not_found":
+        # 확인한 뒤 문항이 지워졌다.
+        raise ApiError("not_found", stage="db")
+    if outcome == "already_answered":
         # 먼저 저장된 다른 답이 있다. 내 쓰기는 아무 행도 바꾸지 않았다.
         raise _already_answered()
+    if outcome == "already_revealed":
+        # 답 없이 설명을 먼저 봤다. 본 뒤에 쓴 답은 저장하지 않는다.
+        raise ApiError("conflict", "already_revealed", stage="validate")
 
     can_request, remaining = followup_progress(True, item.get("quiz_followups") or [])
     return {
         "item_id": item["id"],
-        "your_answer": stored,
-        "correct_answer": item["answer"],
-        "explanation": item["explanation"],
+        "your_answer": body.answer,
+        **explanation_view(item),
         "difficulty": item["difficulty"],
         "can_request_followup": can_request,
         "followups_remaining": remaining,

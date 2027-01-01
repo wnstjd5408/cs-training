@@ -41,6 +41,12 @@ ENDPOINTS = (
     Endpoint("E25", "GET", "/api/admin/reports", 200, "operator"),
     Endpoint("E26", "PATCH", "/api/admin/reports/{report_id}", 200, "operator"),
     Endpoint("E33", "GET", "/api/favorites", 200, "login"),
+    Endpoint("E37", "GET", "/api/quiz/prompt", 200, "login"),
+    Endpoint("E38", "PUT", "/api/quiz/prompt", 200, "login"),
+    Endpoint("E39", "POST", "/api/quiz/items/{item_id}/reveal", 200, "login"),
+    Endpoint("E40", "PUT", "/api/quiz/items/{item_id}/rating", 200, "login"),
+    Endpoint("E41", "GET", "/api/quiz/reviews", 200, "login"),
+    Endpoint("E42", "DELETE", "/api/quiz/reviews/{item_id}", 200, "login"),
 )
 BY_ID = {endpoint.id: endpoint for endpoint in ENDPOINTS}
 ROLES = ("visitor", "member", "operator")

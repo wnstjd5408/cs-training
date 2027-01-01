@@ -49,6 +49,8 @@ AI_AGENT_READ = RateRule("ai_agent_read", 120, 60)
 AI_AGENT = RateRule("ai_agent", 10, 60)
 # 즐겨찾기 목록 E33(MEG-380). 다른 읽기와 한도를 나눠 쓰지 않게 따로 둔다. 숫자는 임시다.
 FAVORITES_READ = RateRule("favorites_read", 120, 60)
+# 퀴즈 읽기 E37·E41과 08:30 전 E11(MEG-424). 화면을 열 때마다 부르므로 쓰기 한도와 나눈다. 숫자는 임시다.
+QUIZ_READ = RateRule("quiz_read", 120, 60)
 
 
 @dataclass(frozen=True)

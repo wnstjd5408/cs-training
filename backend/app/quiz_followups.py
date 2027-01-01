@@ -159,7 +159,7 @@ def request_followup(
         raise _in_progress()
     if slots and slots[-1].get("user_answer") is None:
         # 직전 꼬리 질문에 아직 답하지 않았다. 새로 만들지 않고 같은 질문을 돌려준다(AI 0건). 둘째 질문도 같다. 둘째 질문을 받았지만
-        # 응답이 유실된 사용자가 재요청으로 되찾게 하려는 것이다. E11은 자정~08:30에 not_open이라 그쪽으로는 되찾을 수 없다.
+        # 응답이 유실된 사용자가 재요청으로 되찾게 하려는 것이다. E11은 자정~08:30에 모든 문항을 봤으면 not_open이라 그쪽으로는 되찾을 수 없다.
         # 이 검사가 한도 검사보다 앞이어도 새 질문이 늘지 않는다(생성은 아래에서 한도 안일 때만 한다).
         last = slots[-1]
         return {"seq": last["seq"], "question": last["question"], "followups_remaining": MAX_FOLLOWUPS - last["seq"]}
