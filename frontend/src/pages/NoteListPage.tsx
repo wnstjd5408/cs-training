@@ -19,7 +19,9 @@ import { noteReadPath, userPaths } from '../routes/paths.ts'
 import { GuideList } from '../guides/GuideList.tsx'
 import { GUIDES_ENABLED, listGuides } from '../guides/catalog.ts'
 import { NoteListSidebar, SidebarToggle } from './NoteListSidebar.tsx'
+import { useRecentNotesShown } from '../recentNotes/useRecentNotesShown.ts'
 import { SidebarFavorites } from './SidebarFavorites.tsx'
+import { SidebarRecentNotes } from './SidebarRecentNotes.tsx'
 import { SidebarIcon } from './SidebarIcon.tsx'
 import sidebarStyles from './NoteListSidebar.module.css'
 import { useSidebar } from './useSidebar.ts'
@@ -61,6 +63,7 @@ function NoteList() {
   // 1200px보다 좁으면 설명을 연 동안 사이드바를 잠시 접는다(MEG-398).
   const side = useSidebar({ toggleRef, shown: sidebar, compact: !roomy, rightOpen: favorites.sheet.open, closeRight: favorites.sheet.onClose, closed, toggleClosed })
   const favoritesShown = auth.role !== 'visitor' && !favorites.loginRequired
+  const recentShown = useRecentNotesShown()
   const query = `${subject}:${attempt}:${auth.status}`
   const current = result?.query === query ? result : null
 
@@ -94,6 +97,11 @@ function NoteList() {
 
   function selectSubject(id?: number) {
     setParams((previous) => withSubject(previous, id))
+  }
+
+  function askLogin() {
+    side.leavePeek()
+    openLoginPrompt()
   }
 
   function askQuizLogin() {
@@ -134,7 +142,8 @@ function NoteList() {
     <div className={cx(styles.layout, side.collapsed && styles.sidebarClosed, side.moving && styles.moving, favorites.sheet.open && styles.panelOpen)}>
       {sidebar ? <NoteListSidebar {...side.sidebarProps} id={sidebarId} subjects={subjects} selected={subject}
         subjectSearch={(id) => withSubject(params, id).toString()} quiz={quizEntry(sidebarStyles.row, sidebarStyles.row, sideQuiz)}
-        favorites={favoritesShown ? <SidebarFavorites favorites={favorites} panelId={panelId} foldRef={foldRef} /> : null} /> : null}
+        favorites={favoritesShown ? <SidebarFavorites favorites={favorites} panelId={panelId} foldRef={foldRef} /> : null}
+        recentNotes={recentShown ? <SidebarRecentNotes currentNoteId={null} onLoginRequired={askLogin} toggleRef={toggleRef} /> : null} /> : null}
       <main className={styles.main}>
         {/* 단계별 지도 가이드 영역(MEG-318, PRD v0.6). 과목 칩과 관계없이 목록 맨 위에 둔다. 플래그가 꺼지거나 공개한 가이드가 없으면 그리지 않는다. */}
         {GUIDES_ENABLED ? <GuideList contentReady={current !== null} headingAction={closedLinks} /> : null}

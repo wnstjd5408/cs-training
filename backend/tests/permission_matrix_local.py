@@ -136,6 +136,12 @@ def test_role_matrix(endpoint, role, case):
             assert body["role"] == "member" and case.db.get_profile(body["id"]).is_active
         elif endpoint.id == "E25":
             assert REPORT in {report["id"] for report in body["reports"]}
+        elif endpoint.id == "E37":
+            assert body == {"notes": []}
+        elif endpoint.id == "E38":
+            assert client.get("/api/recent-notes").json()["notes"][0]["id"] == NOTE
+        elif endpoint.id == "E39":
+            assert client.get("/api/recent-notes").json() == {"notes": []}
         elif endpoint.id == "E26":
             assert body == {"id": REPORT, "status": "resolved"}
             assert case.sql(f"select invalidated_at is not null from ai_explanations where id={EXPLANATION};") == "t"
