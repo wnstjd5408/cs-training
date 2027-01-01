@@ -39,9 +39,9 @@ export default function FavoritesPage() {
     if (!visitor && !ended) load()
   }, [visitor, ended, load])
 
-  const { rootRef, press, keepSingle } = useRemoveRows([notes?.map((item) => noteKey(item.note.id)) ?? [], items?.map((item) => termKey(item.term.id)) ?? []], favorites.isBusy, () => titleRef.current)
+  const { rootRef, press } = useRemoveRows([notes?.map((item) => noteKey(item.note.id)) ?? [], items?.map((item) => termKey(item.term.id)) ?? []], favorites.isBusy, () => titleRef.current)
   const star = (key: string, name: string, remove: () => void) => <>
-    <RemoveStar rowKey={key} name={name} size={20} className={styles.remove} busy={favorites.isBusy(key)} onKeyDown={keepSingle}
+    <RemoveStar rowKey={key} name={name} size={20} className={styles.remove} busy={favorites.isBusy(key)}
       onPress={(pressedAt) => { if (press(key, pressedAt)) remove() }} />
     {favorites.removeFailed(key) ? <p className={styles.removeError} role="alert">{M.removeFailed}</p> : null}
   </>

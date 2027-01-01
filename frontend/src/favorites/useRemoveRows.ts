@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef } from 'react'
-import type { KeyboardEvent } from 'react'
 
 // 줄의 자리가 바뀐 뒤 별을 받지 않는 시간(ms). 그 자리로 당겨진 다른 항목을 이어서 해제하지 않게 한다. 되돌리기가 없어서 필요하다(PRD 비목표).
 const PAUSE = 500
@@ -38,10 +37,6 @@ export function useRemoveRows(groups: string[][], isBusy: (key: string) => boole
       const at = keys.indexOf(key)
       pressed.current = { key, order: [...keys.slice(at + 1), ...keys.slice(0, Math.max(at, 0)).reverse()] }
       return true
-    },
-    // Enter를 누르고 있으면 브라우저가 누르기를 되풀이한다. 포커스가 다음 별로 가므로 차례로 해제되지 않게 막는다.
-    keepSingle(event: KeyboardEvent) {
-      if (event.repeat) event.preventDefault()
     },
   }
 }

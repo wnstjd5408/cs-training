@@ -14,7 +14,7 @@ import { useMaintenance } from '../maintenance/useMaintenance.ts'
 import { subscribeFavorite } from './favoriteEvents.ts'
 import { beginNoteRead, clearNoteFavorites, readNoteFavoriteList, saveNoteFavorite, usePendingNotes } from './noteFavorites.ts'
 import type { NoteFavoriteResult } from './noteFavorites.ts'
-import { pendingTermFavorite, requestTermFavorite } from './termFavorites.ts'
+import { isTermPending, requestTermFavorite, usePendingTerms } from './termFavorites.ts'
 
 export type FavoriteItem = FavoriteListResponse['favorites'][number]
 export type FavoriteNote = NoteFavoriteListResponse['notes'][number]
@@ -29,9 +29,9 @@ type Loaded = {
   loginRequired: boolean
 }
 
-// 목록에서 해제하는 중인 줄과 해제하지 못한 줄. count는 해제한 횟수로, 스크린 리더에 알릴 때 쓴다.
-type Removal = { session: number; busy: ReadonlySet<string>; failed: ReadonlySet<string>; count: number }
-const noRemoval = (session: number): Removal => ({ session, busy: new Set(), failed: new Set(), count: 0 })
+// 목록에서 해제하지 못한 줄. count는 해제한 횟수로, 스크린 리더에 알릴 때 쓴다.
+type Removal = { session: number; failed: ReadonlySet<string>; count: number }
+const noRemoval = (session: number): Removal => ({ session, failed: new Set(), count: 0 })
 const without = (keys: ReadonlySet<string>, key: string) => new Set([...keys].filter((each) => each !== key))
 
 export const noteKey = (id: number) => `note-${id}`
@@ -43,7 +43,8 @@ type Options = {
   // 이 목록이 화면의 본문인지. 본문을 처음 받을 때만 점검 안내로 화면을 바꾼다. 이미 보던 내용이 있으면 목록 자리에 오류만 보인다.
   ownScreen?: boolean
   // 로그인이 풀린 것을 알았을 때 부른다. 목록과 설명은 이미 비운 뒤다.
-  onLoginRequired: () => void
+  // inList: 포커스가 곧 사라질 목록 안에 있었다.
+  onLoginRequired: (inList: boolean) => void
   // 설명을 닫을 때 돌아갈 용어가 목록에 하나도 없으면 포커스를 받을 요소. 앞에서부터 보이는 것을 고른다.
   focusFallback: () => (HTMLElement | null)[]
 }
@@ -57,6 +58,7 @@ export function useFavorites({ ownScreen = false, onLoginRequired, focusFallback
   const [loaded, setLoaded] = useState<Loaded>({ session, items: null, notes: null, failure: null, loginRequired: false })
   const [removal, setRemoval] = useState(() => noRemoval(session))
   const pendingNotes = usePendingNotes()
+  const pendingTerms = usePendingTerms()
   const [opened, setOpened] = useState<OpenTerm | null>(null)
   const requests = useRef(createLatestRequest())
   // 목록을 부른 적이 있는 세션. 펼치지 않은 목록은 저장이 끝나도 부르지 않는다.
@@ -64,6 +66,8 @@ export function useFavorites({ ownScreen = false, onLoginRequired, focusFallback
   // 목록을 받은 적이 있는 세션
   const received = useRef<number | null>(null)
   const latest = useRef({ onLoginRequired, focusFallback })
+  // 용어 줄이 들어 있는 요소. 줄에는 data-favorite-term이 있다.
+  const rows = useRef<HTMLElement | null>(null)
   useEffect(() => { latest.current = { onLoginRequired, focusFallback } })
 
   const loseLogin = useCallback(() => {
@@ -72,7 +76,7 @@ export function useFavorites({ ownScreen = false, onLoginRequired, focusFallback
     clearNoteFavorites()
     setLoaded({ session: currentSession(), items: null, notes: null, failure: null, loginRequired: true })
     setOpened(null)
-    latest.current.onLoginRequired()
+    latest.current.onLoginRequired(rows.current?.contains(document.activeElement) ?? false)
   }, [])
 
   // quiet: 실패해도 보던 목록을 그대로 둔다.
@@ -90,6 +94,8 @@ export function useFavorites({ ownScreen = false, onLoginRequired, focusFallback
       if (notes.status === 'fulfilled') readNoteFavoriteList(read, notes.value)
       if (terms.status === 'fulfilled' && notes.status === 'fulfilled') {
         received.current = startedIn
+        const listed = new Set([...terms.value.favorites.map((item) => termKey(item.term.id)), ...notes.value.notes.map((item) => noteKey(item.note.id))])
+        setRemoval((previous) => ({ ...previous, failed: new Set([...previous.failed].filter((key) => listed.has(key))) }))
         setLoaded({ session: startedIn, items: terms.value.favorites, notes: notes.value.notes, failure: null, loginRequired: false })
         return
       }
@@ -121,9 +127,15 @@ export function useFavorites({ ownScreen = false, onLoginRequired, focusFallback
   useEffect(() => subscribeFavorite((event) => {
     if (wanted.current !== currentSession()) return
     if (event.kind === 'login_required') return loseLogin()
+    if (event.kind === 'saved' || event.kind === 'note_saved') {
+      const key = event.kind === 'saved' ? termKey(event.termId) : noteKey(event.noteId)
+      // 앞서 해제하지 못했다는 안내를 거둔다. 다시 저장해 돌아온 줄에 붙어 있으면 안 된다.
+      setRemoval((previous) => previous.failed.has(key) ? { ...previous, failed: without(previous.failed, key) } : previous)
+    }
     if (event.kind === 'saved' && !event.favorited) drop(event.termId)
     if (event.kind === 'note_saved' && !event.favorited) dropNote(event.noteId)
     load(event.kind === 'uncertain')
+    return 'reloading'
   }), [drop, dropNote, load, loseLogin])
 
   const reload = useCallback(() => {
@@ -139,11 +151,10 @@ export function useFavorites({ ownScreen = false, onLoginRequired, focusFallback
       const base = previous.session === startedIn ? previous : noRemoval(startedIn)
       return { ...base, ...change(base) }
     })
-    patch(({ busy, failed }) => ({ busy: new Set(busy).add(key), failed: without(failed, key) }))
+    patch(({ failed }) => ({ failed: without(failed, key) }))
     void send().then((result) => {
       if (currentSession() !== startedIn) return
-      patch(({ busy, failed, count }) => ({
-        busy: without(busy, key),
+      patch(({ failed, count }) => ({
         failed: result === 'failed' ? new Set(failed).add(key) : failed,
         count: result === 'saved' ? count + 1 : count,
       }))
@@ -154,7 +165,7 @@ export function useFavorites({ ownScreen = false, onLoginRequired, focusFallback
   }
   const removeTerm = (termId: number) => {
     const startedIn = currentSession()
-    if (pendingTermFavorite(startedIn, termId)) return
+    if (isTermPending(pendingTerms, startedIn, termId)) return
     remove(termKey(termId), () => requestTermFavorite(startedIn, termId, false).then(() => 'saved' as const, (error: unknown) => isLoginRequired(error) ? 'login_required' as const : 'failed' as const))
   }
 
@@ -162,8 +173,6 @@ export function useFavorites({ ownScreen = false, onLoginRequired, focusFallback
   const removing = removal.session === session ? removal : noRemoval(session)
   const term = opened?.session === session ? opened : null
 
-  // 용어 줄이 들어 있는 요소. 줄에는 data-favorite-term이 있다.
-  const rows = useRef<HTMLElement | null>(null)
   const attachRows = useCallback((element: HTMLElement | null) => { rows.current = element }, [])
   const openCount = useRef(0)
   // 마지막으로 설명을 연 세션. 로그아웃으로 닫힐 때는 포커스를 계정 메뉴에 그대로 둔다.
@@ -232,8 +241,8 @@ export function useFavorites({ ownScreen = false, onLoginRequired, focusFallback
     notes: current?.notes ?? null,
     removeNote,
     removeTerm,
-    // 줄(noteKey·termKey)의 해제 상태. 상단의 별로 바꾸는 중인 노트도 기다리는 줄로 본다.
-    isBusy: (key: string) => removing.busy.has(key) || [...pendingNotes].some((id) => noteKey(id) === key),
+    // 줄(noteKey·termKey)의 해제 상태. 상단의 별이나 용어 설명에서 바꾸는 중인 것도 기다리는 줄로 본다.
+    isBusy: (key: string) => [...pendingNotes].some((id) => noteKey(id) === key) || (items ?? []).some(({ term: { id } }) => termKey(id) === key && isTermPending(pendingTerms, session, id)),
     removeFailed: (key: string) => removing.failed.has(key),
     removedCount: removing.count,
     failure: current?.failure ?? null,

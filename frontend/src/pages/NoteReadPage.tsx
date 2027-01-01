@@ -13,7 +13,6 @@ import { cx } from '../components/cx.ts'
 import { beginNoteRead, clearNoteFavorites, readNoteFavorite } from '../favorites/noteFavorites.ts'
 import { NoteStar } from '../favorites/NoteStar.tsx'
 import { useFavorites } from '../favorites/useFavorites.ts'
-import { useStarForSession } from '../favorites/useStarForSession.ts'
 import { TermSheet } from '../glossary/TermSheet.tsx'
 import { isLoginRequired } from '../loginPrompt/isLoginRequired.ts'
 import { LOGIN_PROMPT_MESSAGES } from '../loginPrompt/messages.ts'
@@ -68,8 +67,7 @@ const MESSAGES = {
 
 const subjectSearch = (id?: number) => id === undefined ? '' : new URLSearchParams({ subject_id: String(id) }).toString()
 
-// readIn은 이 응답을 부른 때의 세션 번호다.
-type Result = { key: string; data: NoteReadResponse; readIn: number } | { key: string; error: 'not_found' | 'failed' | 'rate_limited' }
+type Result = { key: string; data: NoteReadResponse } | { key: string; error: 'not_found' | 'failed' | 'rate_limited' }
 
 export default function NoteReadPage() {
   const { noteId = '' } = useParams()
@@ -160,7 +158,7 @@ function NoteRead({ noteId }: { noteId: string }) {
         if (controller.signal.aborted) return
         openedNote.current = noteId
         readNoteFavorite(read, data.id, data.is_favorite ?? false)
-        setResult({ key, data, readIn: read.session })
+        setResult({ key, data })
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
@@ -181,7 +179,7 @@ function NoteRead({ noteId }: { noteId: string }) {
     refreshing.current ??= apiFetch<NoteReadResponse>(`/api/notes/${noteId}`)
       .then((data) => {
         readNoteFavorite(read, data.id, data.is_favorite ?? false)
-        setResult({ key, data, readIn: read.session })
+        setResult({ key, data })
         return data
       })
       .finally(() => { refreshing.current = null })
@@ -193,8 +191,6 @@ function NoteRead({ noteId }: { noteId: string }) {
 
   const note = current && 'data' in current ? current.data : null
 
-  // 계정이 바뀌면 별을 새 계정의 저장 여부에 맞춘다.
-  useStarForSession(note?.can_favorite ? note.id : null, current && 'data' in current ? current.readIn : null)
   // 본문이 뜬 노트를 기록한다(MEG-416). 사이드바가 없는 폭에서도 기록한다.
   useRecordRecentNote(note?.id ?? null)
   // 비공개가 됐거나 삭제된 노트면 펼쳐 둔 최근 본 노트에서도 그 줄을 없앤다.
@@ -317,7 +313,9 @@ function NoteRead({ noteId }: { noteId: string }) {
   // 설명을 닫을 때 누른 용어가 보이지 않으면 펼침 버튼, 접기 버튼, 본문 순으로 포커스를 준다. 본문이 없거나 숨었으면 안내의 버튼으로 간다.
   const favoritePanelId = useId()
   const favorites = useFavorites({
-    onLoginRequired: () => {
+    onLoginRequired: (inList) => {
+      // 포커스가 있던 즐겨찾기 줄이 사라지기 전에, 안내를 닫으면 돌아갈 접기 버튼으로 옮긴다.
+      if (inList) toggleRef.current?.focus({ preventScroll: true })
       setOpenTerm(null)
       setOpenAi(null)
       closeAgent()

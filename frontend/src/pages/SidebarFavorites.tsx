@@ -32,9 +32,9 @@ export function SidebarFavorites({ favorites, panelId, foldRef, currentNoteId }:
   const { items, notes, failure, attachRows } = favorites
   const shownNotes = notes?.slice(0, SHOWN) ?? []
   const shownTerms = items?.slice(0, SHOWN) ?? []
-  const { rootRef, press, keepSingle } = useRemoveRows(unfolded ? [shownNotes.map((item) => noteKey(item.note.id)), shownTerms.map((item) => termKey(item.term.id))] : [], favorites.isBusy, () => foldRef.current)
+  const { rootRef, press } = useRemoveRows(unfolded ? [shownNotes.map((item) => noteKey(item.note.id)), shownTerms.map((item) => termKey(item.term.id))] : [], favorites.isBusy, () => foldRef.current)
   const star = (key: string, name: string, remove: () => void) => <>
-    <RemoveStar rowKey={key} name={name} size={16} className={styles.remove} busy={favorites.isBusy(key)} onKeyDown={keepSingle}
+    <RemoveStar rowKey={key} name={name} size={16} className={styles.remove} busy={favorites.isBusy(key)}
       onPress={(pressedAt) => { if (press(key, pressedAt)) remove() }} />
     {favorites.removeFailed(key) ? <p className={styles.removeError} role="alert">{M.removeFailed}</p> : null}
   </>

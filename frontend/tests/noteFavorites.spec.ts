@@ -208,6 +208,58 @@ test.describe('상단의 별', () => {
     expect(server.calls.filter((call) => call.startsWith('PUT /api/note-favorites'))).toEqual([])
   })
 
+  test('AC-7 저장된 뒤 거둔 실패 안내는 목록에서 해제해도 다시 나오지 않는다', async ({ page }) => {
+    const server = await start(page, '/notes/11', (each) => {
+      each.saveNote = (route) => { each.notes = [11]; return route.fulfill({ status: 503, json: error('service_unavailable') }) }
+    })
+    await unfold(page)
+    const before = server.count('GET /api/note-favorites')
+    await star(page).click()
+    await pressed(page, true)
+    expect(server.count('GET /api/note-favorites')).toBe(before + 1) // 목록과 별을 한 번에 맞춘다
+    server.saveNote = null
+    await remove(page, title(11)).click()
+    await pressed(page, false)
+    await expect(notice(page)).toHaveCount(0)
+  })
+
+  test('Enter를 누르고 있어도 한 번만 저장한다', async ({ page }) => {
+    const server = await start(page, '/notes/11')
+    await star(page).focus()
+    await page.keyboard.down('Enter')
+    await pressed(page, true)
+    for (let index = 0; index < 3; index++) { await page.keyboard.down('Enter'); await page.waitForTimeout(60) }
+    await page.keyboard.up('Enter')
+    await pressed(page, true)
+    expect(server.count('PUT /api/note-favorites/11')).toBe(1)
+  })
+
+  test('저장보다 먼저 보낸 노트 읽기(E05) 응답이 늦게 와도 별을 되돌리지 않는다', async ({ page }) => {
+    const held = gate()
+    await page.route('https://storage.example.test/**', (route) => route.abort())
+    let reads = 0
+    const server = await start(page, '/notes/11', (each) => {
+      // 그림을 열지 못하면 화면이 새 주소를 받으려고 E05를 다시 부른다. 그 응답을 붙잡는다.
+      // 개발 서버의 StrictMode는 처음에 두 번 부르므로 세 번째가 그 요청이다.
+      each.readNote = async (route) => {
+        reads += 1
+        const again = reads > 2
+        const json = { id: 11, revision: 1, title: title(11), studied_on: null, subjects: [subject], sources: [], body_markdown: '![그림](note-image:blk-1)',
+          images: { 'blk-1': { url: `https://storage.example.test/${reads}.png`, alt: '그림', expires_at: '2027-01-02T00:00:00Z' } }, glossary_terms: [], glossary_spans: [], can_favorite: true, is_favorite: false }
+        if (again) await held.opened
+        return route.fulfill({ json })
+      }
+    })
+    await expect.poll(() => server.count('GET /api/notes/11')).toBe(3)
+    await star(page).click()
+    await pressed(page, true)
+    const late = page.waitForResponse('**/api/notes/11')
+    held.open()
+    await late
+    await settle(page)
+    await pressed(page, true)
+  })
+
   for (const unfolded of [false, true]) {
     test(`AC-6 저장하다 로그인이 풀린 것을 알면 별을 비우고 로그인 안내를 연다 (즐겨찾기 ${unfolded ? '펼침' : '접힘'})`, async ({ page }) => {
       await start(page, '/notes/11', (each) => {
@@ -399,6 +451,74 @@ test.describe('목록에서 해제하기', () => {
       await expect(sidebar(page).getByRole('alert')).toHaveCount(0)
     })
   }
+
+  for (const status of [429, 500]) {
+    test(`AC-10 해제를 기다리는 노트를 열고 해제가 ${status}로 실패하면 별은 저장된 상태다`, async ({ page }) => {
+      const held = gate()
+      await start(page, '/favorites', (each) => {
+        each.notes = [21]
+        each.saveNote = async (route) => { await held.opened; await route.fulfill({ status, json: error(status === 429 ? 'rate_limited' : 'internal_error') }) }
+      })
+      await remove(page, title(21)).click()
+      await notes(page).first().click()
+      await expect(page.getByRole('heading', { name: title(21) })).toBeVisible()
+      await expect(star(page)).toHaveAttribute('aria-disabled', 'true')
+      held.open()
+      await expect(star(page)).not.toHaveAttribute('aria-disabled')
+      await pressed(page, true)
+    })
+  }
+
+  test('AC-10 해제하지 못했다는 안내는 그 노트를 다시 저장해 돌아온 줄에 남지 않는다', async ({ page }) => {
+    const server = await start(page, '/notes/11', (each) => { each.notes = [11]; each.saveNote = (route) => route.fulfill({ status: 429, json: error('rate_limited') }) })
+    await unfold(page)
+    await remove(page, title(11)).click()
+    await expect(sidebar(page).getByRole('alert')).toBeVisible()
+    server.saveNote = null
+    await star(page).click()
+    await expect(notes(page)).toHaveCount(0)
+    await star(page).click()
+    await expect(notes(page)).toHaveCount(1)
+    await expect(sidebar(page).getByRole('alert')).toHaveCount(0)
+  })
+
+  for (const path of ['/', '/notes/11']) {
+    test(`AC-6 ${path}: 해제하다 로그인이 풀린 것을 알면 목록을 비우고, 안내를 닫으면 접기 버튼으로 포커스가 간다`, async ({ page }) => {
+      await start(page, path, (each) => { each.notes = [21]; each.saveNote = (route) => route.fulfill({ status: 401, json: error('login_required') }) })
+      await unfold(page)
+      await remove(page, title(21)).focus()
+      await page.keyboard.press('Enter')
+      await expect(loginDialog(page)).toBeVisible()
+      await expect(notes(page)).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await expect(loginDialog(page)).toHaveCount(0)
+      await expect(page.getByRole('button', { name: '사이드바', exact: true })).toBeFocused()
+    })
+  }
+
+  test('해제 별에 포커스가 있어도 Tab을 누르고 있으면 다음으로 넘어간다', async ({ page }) => {
+    await start(page, '/favorites', (each) => { each.notes = [21, 22] })
+    await remove(page, title(21)).focus()
+    await page.keyboard.down('Tab')
+    await page.keyboard.down('Tab') // 두 번째부터는 되풀이된 누르기다
+    await page.keyboard.up('Tab')
+    await expect(remove(page, title(22))).toBeFocused()
+  })
+
+  test('용어 요청을 기다리는 동안 설명의 버튼과 목록의 별이 함께 막힌다', async ({ page }) => {
+    const held = gate()
+    const server = await start(page, '/', (each) => { each.terms = [1]; each.saveTerm = async (route) => { await held.opened; await each.storeTerm(route) } })
+    await unfold(page)
+    await terms(page).first().click()
+    const button = page.getByRole('dialog', { name: 'TLS' }).getByRole('button', { name: '즐겨찾기함', exact: true })
+    await button.click()
+    await expect(button).toHaveAttribute('aria-disabled', 'true')
+    await expect(remove(page, 'TLS')).toHaveAttribute('aria-disabled', 'true')
+    await remove(page, 'TLS').click({ force: true })
+    held.open()
+    await expect(terms(page)).toHaveCount(0)
+    expect(server.count('PUT /api/favorites/1')).toBe(1)
+  })
 
   test('AC-10 용어 설명을 연 채 목록에서 해제하면 설명의 버튼도 바뀐다', async ({ page }) => {
     await start(page, '/', (each) => { each.terms = [1, 2] })

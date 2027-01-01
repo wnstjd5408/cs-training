@@ -57,7 +57,11 @@ function NoteList() {
   const foldRef = useRef<HTMLButtonElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const favorites = useFavorites({
-    onLoginRequired: openLoginPrompt,
+    onLoginRequired: (inList) => {
+      // 포커스가 있던 즐겨찾기 줄이 사라지기 전에, 안내를 닫으면 돌아갈 접기 버튼으로 옮긴다.
+      if (inList) toggleRef.current?.focus({ preventScroll: true })
+      openLoginPrompt()
+    },
     focusFallback: () => [foldRef.current, toggleRef.current, titleRef.current],
   })
   // 1200px보다 좁으면 설명을 연 동안 사이드바를 잠시 접는다(MEG-398).

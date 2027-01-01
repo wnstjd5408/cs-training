@@ -13,13 +13,16 @@ export type FavoriteEvent =
 // 저장된 뒤에도 날 수 있거나, 대상이 없어진 실패인지
 export const isUncertainFailure = (error: unknown) => !isApiError(error) || error.status < 400 || error.status >= 500 || error.status === 404
 
-const listeners = new Set<(event: FavoriteEvent) => void>()
+// 목록을 다시 부른 쪽은 'reloading'을 돌려준다.
+type Listener = (event: FavoriteEvent) => 'reloading' | void
+const listeners = new Set<Listener>()
 
-export function notifyFavorite(event: FavoriteEvent): void {
-  for (const listener of [...listeners]) listener(event)
+// 이 알림으로 목록을 다시 부르기 시작했는지 돌려준다.
+export function notifyFavorite(event: FavoriteEvent): boolean {
+  return [...listeners].map((listener) => listener(event)).includes('reloading')
 }
 
-export function subscribeFavorite(listener: (event: FavoriteEvent) => void): () => void {
+export function subscribeFavorite(listener: Listener): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }

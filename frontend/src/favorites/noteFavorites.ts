@@ -63,7 +63,8 @@ export async function saveNoteFavorite(noteId: number, favorited: boolean): Prom
   const session = currentSession()
   if (live().pending.has(noteId)) return 'ignored'
   writtenAt.set(noteId, ++clock)
-  update({ pending: new Set(live().pending).add(noteId) })
+  // 누르기 전 상태를 남긴다. 목록에서 해제하는 노트는 아직 연 적이 없어 모를 수 있고, 실패하면 이 상태로 돌아간다.
+  update({ pending: new Set(live().pending).add(noteId), saved: new Map(live().saved).set(noteId, !favorited) })
   const settled = () => {
     writtenAt.set(noteId, ++clock)
     return new Set([...live().pending].filter((id) => id !== noteId))
@@ -81,10 +82,8 @@ export async function saveNoteFavorite(noteId: number, favorited: boolean): Prom
       return 'login_required'
     }
     update({ pending: settled() })
-    if (isUncertainFailure(error)) {
-      matchServer()
-      notifyFavorite({ kind: 'uncertain' })
-    }
+    // 목록을 다시 부르면 그 응답이 별도 맞춘다. 부른 목록이 없으면 여기서 부른다.
+    if (isUncertainFailure(error) && !notifyFavorite({ kind: 'uncertain' })) matchServer()
     return 'failed'
   }
 }

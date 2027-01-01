@@ -11,7 +11,7 @@ import { StateMessage } from '../components/StateMessage.tsx'
 import { TermLink } from '../components/TermLink.tsx'
 import { useWideLayout } from '../components/useWideLayout.ts'
 import { subscribeFavorite } from '../favorites/favoriteEvents.ts'
-import { pendingTermFavorite, requestTermFavorite } from '../favorites/termFavorites.ts'
+import { isTermPending, pendingTermFavorite, requestTermFavorite, usePendingTerms } from '../favorites/termFavorites.ts'
 import { NoteBody } from '../notes/NoteBody.tsx'
 import styles from './TermSheet.module.css'
 
@@ -119,6 +119,8 @@ function TermSheetContent({ termId, onLoginRequired, onMissing, ask }: Pick<Term
   const [favoriteSaved, setFavoriteSaved] = useState<boolean | null>(null)
   // 같은 용어의 요청이 이미 진행 중이면(시트를 닫았다 다시 연 경우) 처음부터 막힌 상태로 시작한다.
   const [favoritePending, setFavoritePending] = useState(() => pendingTermFavorite(session, termId) !== undefined)
+  // 목록의 별로 같은 용어를 해제하는 중에도 기다린다.
+  const favoriteBusy = isTermPending(usePendingTerms(), session, termId) || favoritePending
   const [favoriteFailed, setFavoriteFailed] = useState(false)
   // 스크린 리더에 알릴 저장 결과. 이 시트에서 누른 요청의 결과만 알린다(다른 시트의 요청 결과는 상태만 맞춘다).
   const [favoriteMessage, setFavoriteMessage] = useState('')
@@ -198,8 +200,7 @@ function TermSheetContent({ termId, onLoginRequired, onMissing, ask }: Pick<Term
   }, [termId, attempt])
 
   async function changeFavorite(next: boolean) {
-    // 목록의 별로 같은 용어를 해제하는 중일 수도 있다.
-    if (favoritePending || pendingTermFavorite(session, termId)) return
+    if (favoriteBusy) return
     setFavoritePending(true)
     setFavoriteFailed(false)
     setFavoriteMessage('')
@@ -251,7 +252,7 @@ function TermSheetContent({ termId, onLoginRequired, onMissing, ask }: Pick<Term
       {favoriteFailed ? <p className={styles.notice} role="alert">{MESSAGES.favoriteFailed}</p> : null}
       {ask?.notice ? <p ref={noticeRef} tabIndex={-1} className={styles.notice} role="alert">{ask.notice.text}</p> : null}
       <div className={styles.actions}>
-        <FavoriteToggle pressed={favorite} aria-disabled={favoritePending} onPressedChange={changeFavorite} />
+        <FavoriteToggle pressed={favorite} aria-disabled={favoriteBusy} onPressedChange={changeFavorite} />
         {ask && !ask.notice?.unavailable
           ? <Button variant="primary" aria-disabled={ask.busy ? true : undefined} onClick={() => { if (!ask.busy) ask.onAsk() }}>{ask.label}</Button>
           : null}
