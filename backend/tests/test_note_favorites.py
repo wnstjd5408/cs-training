@@ -93,8 +93,8 @@ def test_saving_and_removing_are_idempotent_and_touch_only_my_row(client, fake):
 
 
 def test_saving_a_note_never_touches_term_favorites_or_views(client, fake):
-    put(client, NOTE, {"favorited": True})
-    # 가짜에는 favorite_term이 없어 부르면 500이 난다.
+    # 가짜에는 favorite_term이 없어 부르면 200이 아니다.
+    assert put(client, NOTE, {"favorited": True}).status_code == 200
     assert fake.favorites == set() and fake.view_inserts == []
 
 
