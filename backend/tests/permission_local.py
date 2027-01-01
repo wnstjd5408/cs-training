@@ -201,7 +201,7 @@ class LocalMatrix:
         headers = {**ORIGIN, "Idempotency-Key": str(uuid4())}
         body = {
             "E01": {"email": user["email"], "password": self.password},
-            "E07": {"term_id": TERM}, "E08": {"favorited": True},
+            "E07": {"term_id": TERM}, "E08": {"favorited": True}, "E36": {"favorited": True},
             "E09": {"note_id": note, "note_revision": 1, "selection": {"start": 0, "end": 10}},
             "E10": {"target": {"type": "quiz_item", "id": item}, "body": "Synthetic report"},
             "E12": {"answer": "Synthetic answer"}, "E14": {"answer": "Synthetic followup answer"},

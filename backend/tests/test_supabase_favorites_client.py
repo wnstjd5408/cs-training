@@ -156,3 +156,90 @@ def test_list_logs_the_row_limit_without_the_user_id(caplog, count, logged):
     assert len(client.list_favorites(USER_ID)) == count
     assert ("favorites=1000" in caplog.text) is logged
     assert USER_ID not in caplog.text
+
+
+# --- 노트 즐겨찾기 E35·E36 (MEG-420) ---
+
+NOTE_FK = {
+    "code": "23503",
+    "message": 'insert or update on table "note_favorites" violates foreign key constraint "note_favorites_note_id_fkey"',
+}
+NOTE_USER_FK = {
+    "code": "23503",
+    "message": 'insert or update on table "note_favorites" violates foreign key constraint "note_favorites_user_id_fkey"',
+}
+
+
+def published():
+    return httpx.Response(200, json=[{"id": 41}])
+
+
+@pytest.mark.parametrize("status", [200, 201, 204])
+def test_favorite_note_checks_that_it_is_published_then_inserts_ignoring_duplicates(status):
+    client, seen = recording_client([published(), httpx.Response(status)])
+    assert client.favorite_note(USER_ID, 41) is True
+    assert [(r.method, r.url.path) for r in seen] == [("GET", "/rest/v1/notes"), ("POST", "/rest/v1/note_favorites")]
+    assert dict(seen[0].url.params) == {"id": "eq.41", "is_published": "eq.true", "select": "id", "limit": "1"}
+    assert seen[1].headers["prefer"] == PREFER
+    assert json.loads(seen[1].content) == {"user_id": USER_ID, "note_id": 41}
+
+
+def test_favorite_note_that_is_not_published_is_false_without_a_write():
+    client, seen = recording_client([httpx.Response(200, json=[])])
+    assert client.favorite_note(USER_ID, 41) is False
+    assert len(seen) == 1
+
+
+def test_favorite_note_deleted_after_the_check_is_false():
+    client, _ = recording_client([published(), httpx.Response(409, json=NOTE_FK)])
+    assert client.favorite_note(USER_ID, 41) is False
+
+
+@pytest.mark.parametrize("response", [
+    httpx.Response(409, json=NOTE_USER_FK),
+    httpx.Response(409, json={"code": "23505", "message": "duplicate key"}),
+    httpx.Response(403, json={"message": "secret-detail"}),
+])
+def test_favorite_note_other_rejections_are_configuration_errors_without_details(response):
+    client, _ = recording_client([published(), response])
+    with pytest.raises(SupabaseConfigError) as error:
+        client.favorite_note(USER_ID, 41)
+    assert "secret-detail" not in str(error.value)
+
+
+@pytest.mark.parametrize("status", [200, 204])
+def test_unfavorite_note_deletes_only_that_users_row_and_reads_nothing(status):
+    client, seen = recording_client([httpx.Response(status)])
+    assert client.unfavorite_note(USER_ID, 41) is None
+    assert len(seen) == 1 and seen[0].method == "DELETE" and seen[0].url.path == "/rest/v1/note_favorites"
+    assert dict(seen[0].url.params) == {"user_id": f"eq.{USER_ID}", "note_id": "eq.41"}
+
+
+def test_unfavorite_note_failures():
+    client, _ = recording_client([httpx.Response(403, json={"message": "secret-detail"}), httpx.Response(503)])
+    with pytest.raises(SupabaseConfigError) as error:
+        client.unfavorite_note(USER_ID, 41)
+    assert "secret-detail" not in str(error.value)
+    with pytest.raises(SupabaseUnavailable):
+        client.unfavorite_note(USER_ID, 41)
+
+
+def test_note_list_keeps_only_published_notes_and_sorts_newest_first():
+    client, seen = recording_client([httpx.Response(200, json=[])])
+    assert client.list_note_favorites(USER_ID) == []
+    assert len(seen) == 1 and seen[0].url.path == "/rest/v1/note_favorites"
+    assert dict(seen[0].url.params) == {
+        "user_id": f"eq.{USER_ID}",
+        "notes.is_published": "eq.true",
+        "select": "created_at,notes!inner(id,title,note_subjects(subjects(id,name)))",
+        "order": "created_at.desc,note_id.desc",
+    }
+
+
+@pytest.mark.parametrize("count,logged", [(999, False), (1000, True)])
+def test_note_list_logs_the_row_limit_without_the_user_id(caplog, count, logged):
+    caplog.set_level("ERROR", logger="app.supabase")
+    client, _ = recording_client([httpx.Response(200, json=[{"notes": {"id": n}} for n in range(count)])])
+    assert len(client.list_note_favorites(USER_ID)) == count
+    assert ("note_favorites=1000" in caplog.text) is logged
+    assert USER_ID not in caplog.text

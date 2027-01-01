@@ -401,6 +401,18 @@ def test_get_note_for_operator_reads_unpublished_and_missing_is_none():
 
     assert client_with(handler).get_note(13, include_unpublished=True) is None
     assert "is_published" not in seen["params"]
+    # 공개 여부는 거르지 않고 값으로 읽는다(E05 can_favorite).
+    assert seen["params"]["select"] == NOTE_SELECT + ",is_published"
+
+
+def test_get_note_with_a_user_embeds_only_that_users_favorite():
+    seen, handler = capture([])
+
+    client_with(handler).get_note(11, include_unpublished=False, user_id=USER_ID)
+    assert seen["params"] == {
+        "id": "eq.11", "select": NOTE_SELECT + ",note_favorites(note_id)", "limit": "1",
+        "is_published": "eq.true", "note_favorites.user_id": f"eq.{USER_ID}",
+    }
 
 
 def test_list_glossary_terms_reads_only_terms_with_a_glossary_entry():

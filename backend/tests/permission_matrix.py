@@ -41,6 +41,8 @@ ENDPOINTS = (
     Endpoint("E25", "GET", "/api/admin/reports", 200, "operator"),
     Endpoint("E26", "PATCH", "/api/admin/reports/{report_id}", 200, "operator"),
     Endpoint("E33", "GET", "/api/favorites", 200, "login"),
+    Endpoint("E35", "GET", "/api/note-favorites", 200, "login"),
+    Endpoint("E36", "PUT", "/api/note-favorites/{note_id}", 200, "login"),
 )
 BY_ID = {endpoint.id: endpoint for endpoint in ENDPOINTS}
 ROLES = ("visitor", "member", "operator")

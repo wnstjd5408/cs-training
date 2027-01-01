@@ -165,6 +165,9 @@ class FakeSupabase(FakeAuth):
     ai_terms: set[int] = field(default_factory=set)
     favorites: set[tuple[str, int]] = field(default_factory=set)
     term_views: set[tuple[str, int, str]] = field(default_factory=set)
+    # 노트 즐겨찾기(user_id, note_id). get_note에 넘긴 user_id는 note_read_users에 남긴다.
+    note_favorites: set[tuple[str, int]] = field(default_factory=set)
+    note_read_users: list[str | None] = field(default_factory=list)
     # False면 GLOSSARY_IMAGE_BUCKET이 없는 것처럼 공개 주소 만들기가 설정 오류를 낸다.
     glossary_bucket_configured: bool = True
     # get_glossary_entry를 부를 때마다 넘긴 user_id(방문자는 None), record_term_view 호출(넣기 시도)
@@ -296,20 +299,26 @@ class FakeSupabase(FakeAuth):
             for n in rows
         ]
 
-    def get_note(self, note_id: int, include_unpublished: bool) -> dict | None:
+    def get_note(self, note_id: int, include_unpublished: bool, user_id: str | None = None) -> dict | None:
         """SupabaseClient.get_note와 같은 거르기와 내장 열(note_subjects·note_sources·note_images)."""
         if self.down:
             raise SupabaseUnavailable("down")
         self.note_reads.append((note_id, include_unpublished))
+        self.note_read_users.append(user_id)
         names = {s["id"]: s["name"] for s in self.subjects}
         for n in self.notes:
             if n["id"] == note_id and (include_unpublished or n["is_published"]):
-                return {
+                row = {
                     **{c: n[c] for c in ("id", "revision", "title", "studied_on", "body_markdown")},
                     "note_subjects": [{"subjects": {"id": sid, "name": names[sid]}} for sid in n["subject_ids"]],
                     "note_sources": list(n["sources"]),
                     "note_images": list(n["images"]),
                 }
+                if include_unpublished:
+                    row["is_published"] = n["is_published"]
+                if user_id is not None:
+                    row["note_favorites"] = [{"note_id": note_id}] if (user_id, note_id) in self.note_favorites else []
+                return row
         return None
 
     def list_glossary_terms(self) -> list[dict]:

@@ -88,6 +88,12 @@ def test_role_matrix(endpoint, role, case):
                 assert case.sql(f"select count(*) from term_views where user_id='{uid}' and term_id={TERM};") == "1"
         elif endpoint.id == "E08":
             assert body == {"term_id": TERM, "is_favorite": True}
+        elif endpoint.id == "E35":
+            assert body == {"notes": []}
+        elif endpoint.id == "E36":
+            assert body == {"note_id": NOTE, "is_favorite": True}
+            uid = case.users[role]["id"]
+            assert case.sql(f"select count(*) from note_favorites where user_id='{uid}' and note_id={NOTE};") == "1"
         elif endpoint.id == "E09":
             assert body["source"] == "ai" and body["explanation"]["cached"] is True
         elif endpoint.id == "E10":
