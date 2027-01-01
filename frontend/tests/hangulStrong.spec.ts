@@ -54,11 +54,12 @@ test('AC-1·AC-2·AC-5 괄호·따옴표로 끝나는 굵은 글자에 한글이
   }
 })
 
-test('AC-4 글자 별표, 이스케이프, 코드, 영어 문장은 규칙을 넣기 전과 똑같이 읽는다', () => {
+test('AC-4·AC-5 글자 별표, 이스케이프, 코드, 영어 문장은 규칙을 넣기 전과 똑같이 읽는다', () => {
   for (const [source, shown] of same) {
     expect(learner(source), source).toBe(shown)
     expect(learner(source, false), source).toBe(shown)
-    expect(editor(source), source).toBe(editor(source, false))
+    expect(editor(source), source).toBe(shown)
+    expect(editor(source, false), source).toBe(shown)
   }
 })
 
