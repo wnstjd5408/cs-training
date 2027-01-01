@@ -29,7 +29,7 @@ async function server(page: Page, options: { mode?: Mode; role?: Role } = {}) {
     id: 21, revision: 3, title: '합성 노트', body_markdown: NOTE_BODY, studied_on: '2026-11-01', subjects: [], sources: [], is_published: true,
     parent_note_id: null, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', images: {}, glossary_terms: [], glossary_spans: [],
   }
-  const item = { id: 51, question: '합성 문항', difficulty: '하', answered: false, can_request_followup: false, followups: [] }
+  const item = { id: 51, kind: 'new', term: null, question: '합성 문항 51', difficulty: '하', revealed: false, answered: false, rating: null, next_review_on: null, can_request_followup: false, followups: [] }
   const bodies: Record<string, () => unknown> = {
     'GET /api/me': me,
     'GET /api/notes': () => ({ subjects: [], notes: [{ id: 21, title: '합성 노트', subjects: [], studied_on: null }] }),
@@ -236,28 +236,36 @@ for (const path of ['/admin/notes/21', '/admin/glossary', '/admin/reports', '/ad
 test('퀴즈 답을 저장하지 못해도 문항과 쓴 답이 남는다', async ({ page }) => {
   const api = await server(page, { role: 'member' })
   await page.goto('/quiz')
-  await page.getByLabel('문항에 대한 답').fill('쓰던 답')
+  await page.getByRole('button', { name: '적어 보기' }).click()
+  await page.getByLabel('내 답').fill('쓰던 답')
   api.mode = 'maintenance'
-  await page.getByRole('button', { name: '답 제출', exact: true }).click()
+  await page.getByRole('button', { name: '제출하고 설명 보기' }).click()
   await expect(page.getByRole('alert')).toBeVisible()
-  await expect(page.getByLabel('문항에 대한 답')).toHaveValue('쓰던 답')
+  await expect(page.getByLabel('내 답')).toHaveValue('쓰던 답')
   await expect(heading(page)).toHaveCount(0)
   await expect(page).toHaveTitle(APP_TITLE)
 })
 
 test('퀴즈를 다시 불러오다 점검 응답을 받으면 모든 문항과 쓴 답이 남고, 다른 응답이면 전처럼 바뀐다', async ({ page }) => {
   const api = await server(page, { role: 'member' })
-  const items = [51, 52].map((id) => ({ id, question: `합성 문항 ${id}`, difficulty: '하', answered: false, can_request_followup: false, followups: [] }))
+  const items = [51, 52].map((id) => ({ id, kind: 'new', term: null, question: `합성 문항 ${id}`, difficulty: '하', revealed: false, answered: false, rating: null, next_review_on: null, can_request_followup: false, followups: [] }))
   const ready = (route: Route) => route.fulfill({ json: { status: 'ready', quiz_date: '2026-11-03', items } })
   api.overrides['POST /api/quiz/today'] = ready
   await page.goto('/quiz')
-  const answers = page.getByLabel('문항에 대한 답')
+  const answer = page.getByLabel('내 답').filter({ visible: true }) // 다른 문제의 입력은 숨겨져 있다
+  const write = async (text: string) => {
+    await page.getByRole('button', { name: '적어 보기' }).click()
+    await answer.fill(text)
+  }
   const reload = page.getByRole('button', { name: '퀴즈 다시 불러오기' })
   const loading = page.getByText('오늘의 퀴즈를 불러오는 중이에요')
-  await answers.nth(0).fill('첫 답')
-  await answers.nth(1).fill('둘째 답')
-  api.overrides['POST /api/quiz/items/51/answer'] = (route) => route.fulfill(failure('maintenance'))
-  await page.getByRole('button', { name: '답 제출', exact: true }).first().click()
+  await page.getByRole('button', { name: '다음 문제' }).click()
+  await write('둘째 답')
+  await page.getByRole('button', { name: '이전 문제' }).click()
+  await write('첫 답')
+  // 다시 불러와야 풀리는 오류라 다시 불러오기 버튼이 나온다
+  api.overrides['POST /api/quiz/items/51/answer'] = (route) => route.fulfill({ status: 409, json: { error: { code: 'conflict', detail: 'already_answered', message: 'x', request_id: 'r-1' } } })
+  await page.getByRole('button', { name: '제출하고 설명 보기' }).click()
   await expect(reload).toBeVisible()
 
   // 다시 불러오는 동안은 전처럼 불러오는 중만 보인다. 점검 응답이 오면 문항, 답, 실패 문구, 버튼이 모두 돌아온다. 여러 번 눌러도 같다.
@@ -273,10 +281,11 @@ test('퀴즈를 다시 불러오다 점검 응답을 받으면 모든 문항과 
     await expect(page.getByText('합성 문항 51')).toBeHidden()
     release()
     await expect(loading).toHaveCount(0)
-    await expect(answers.nth(0)).toBeVisible()
-    await expect(answers.nth(0)).toHaveValue('첫 답')
-    await expect(answers.nth(1)).toHaveValue('둘째 답')
-    await expect(page.getByRole('alert')).toHaveText('처리 결과를 확인하지 못했어요. 퀴즈를 다시 불러와 확인해 주세요.')
+    await expect(answer).toHaveValue('첫 답')
+    await expect(page.getByRole('alert')).toContainText('이미 다른 답이 저장되어 있어요.')
+    await page.getByRole('button', { name: '다음 문제' }).click()
+    await expect(answer).toHaveValue('둘째 답')
+    await page.getByRole('button', { name: '이전 문제' }).click()
     await expect(heading(page)).toHaveCount(0)
   }
 
@@ -284,15 +293,15 @@ test('퀴즈를 다시 불러오다 점검 응답을 받으면 모든 문항과 
   api.overrides['POST /api/quiz/today'] = ready
   await reload.click()
   await expect(reload).toHaveCount(0)
-  await expect(answers.nth(0)).toHaveValue('')
+  await expect(answer).toHaveCount(0)
 
   // 점검이 아닌 오류는 전처럼 오류 안내로 바뀐다. 문항이 없는 그 상태에서 점검 응답을 받으면 안내가 나온다.
-  await answers.nth(0).fill('다시 쓴 답')
-  await page.getByRole('button', { name: '답 제출', exact: true }).first().click()
+  await write('다시 쓴 답')
+  await page.getByRole('button', { name: '제출하고 설명 보기' }).click()
   api.overrides['POST /api/quiz/today'] = (route) => route.fulfill(failure('service_unavailable'))
   await reload.click()
   await expect(page.getByRole('alert')).toContainText('퀴즈를 불러오지 못했어요')
-  await expect(answers).toHaveCount(0)
+  await expect(answer).toHaveCount(0)
   api.overrides['POST /api/quiz/today'] = (route) => route.fulfill(failure('maintenance'))
   await page.getByRole('button', { name: '다시 시도' }).click()
   await expect(heading(page)).toBeFocused()

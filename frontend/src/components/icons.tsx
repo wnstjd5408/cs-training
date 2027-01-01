@@ -57,3 +57,12 @@ export function ExpandIcon() {
     </svg>
   )
 }
+
+// 이전·다음(꺾쇠). 옆에 글자를 함께 쓴다.
+export function ChevronIcon({ to }: { to: 'left' | 'right' }) {
+  return (
+    <svg {...common} width={18} height={18} fill="none" strokeLinecap="round" strokeLinejoin="round">
+      <path d={to === 'left' ? 'M15 18l-6-6 6-6' : 'M9 18l6-6-6-6'} />
+    </svg>
+  )
+}

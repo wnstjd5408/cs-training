@@ -1,10 +1,18 @@
-.page { max-width: 560px; min-height: 100svh; margin-inline: auto; }
-.main { padding: var(--space-6) var(--space-4) var(--space-8); }
-.title { margin: 0 0 var(--space-2); font-size: 24px; line-height: 32px; }
-.subtitle { margin: 0 0 var(--space-4); color: var(--ink-muted); font-size: 14px; line-height: 22px; }
-.list { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
-.answered { margin: 0; color: var(--ink-muted); font-size: 14px; line-height: 22px; font-weight: 600; }
-.footer { margin-top: var(--space-4); }
+/* 오늘의 퀴즈와 다시 볼 문제(승인된 시안 QR2·QR4·QR 예외, MEG-425). 색은 tokens.css만 쓴다. */
+.main { padding: var(--space-4); }
+.tabs { display: flex; gap: var(--space-2); margin-bottom: var(--space-4); }
+.tab { display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--space-4); border: 1px solid var(--line-strong); border-radius: var(--radius-pill); color: var(--ink); font-size: 14px; line-height: 22px; font-weight: 500; text-decoration: none; }
+.tab[aria-current] { border-color: var(--ink); background: var(--ink); color: var(--surface-100); font-weight: 600; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.link { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); font-size: 14px; line-height: 22px; font-weight: 600; }
 .body:focus { outline: none; }
+
+/* 본문은 720px로 가운데에 둔다. PC에서 설명 패널(480px)이 열리면 왼쪽 선은 그대로 두고 폭만 줄인다. */
+@media (min-width: 768px) {
+  .page { --left: max(24px, (100% - 720px) / 2); --right: 24px; }
+  .main { width: min(720px, 100% - var(--left) - var(--right)); margin-left: var(--left); padding: var(--space-4) 0; }
+}
+@media (min-width: 1024px) {
+  .main { padding: var(--space-8) 0; }
+  .tabs { margin-bottom: var(--space-6); }
+  .panelOpen { --right: 504px; }
+}
