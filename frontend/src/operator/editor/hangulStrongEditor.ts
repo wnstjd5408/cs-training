@@ -5,6 +5,7 @@ import { hangulStrong } from '../../notes/hangulStrong.ts'
 const STAR = 42
 
 // 편집기도 학습자 화면과 같은 규칙으로 굵게를 읽는다(MEG-430). 규칙이 걸리지 않는 별은 원래 강조 구문에 넘긴다.
+// `**`와 `***`을 섞어 겹친 글은 편집기 부품(lezer)이 짝을 다르게 맞춰 화면과 다를 수 있다. 이 규칙과 상관없이 원래 있던 차이다.
 export const hangulStrongEditor: MarkdownConfig = {
   parseInline: [{
     name: 'HangulStrong',

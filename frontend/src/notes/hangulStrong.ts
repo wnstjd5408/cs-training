@@ -5,6 +5,7 @@ import type { Code, Construct, Extension, Token } from 'micromark-util-types'
 // 바로 안쪽이 문장 부호이고 바로 바깥이 글자이기 때문이다. 띄어 쓰는 영어에 맞춘 규칙이라 조사가 붙는 한글에는 맞지 않는다.
 // 그래서 바깥 글자가 한글일 때만 열고 닫게 한다. 글자 별표(`단가(원)*수량(개)*할인율`)와 헷갈리지 않게 굵게로 쓰는 별 두세 개일 때만이다.
 // 같은 규칙을 편집기(operator/editor/hangulStrongEditor.ts)와 서버(backend/app/glossary_spans.py)도 쓴다.
+// 글자로 쓴 `)**한글`이 한 문단에 두 번 나오면 굵게와 구별할 수 없어 짝이 된다(`금액(원)**은 … 합계(원)**은`). 코드로 쓰거나 `\*`로 적으면 글자로 남는다.
 // 셋이 어긋나면 용어 밑줄이 밀리므로 함께 고친다. 셋 모두 backend/tests/hangul_strong_cases.json으로 시험한다.
 // 차례로 자모, 호환 자모, 자모 확장-A, 음절과 자모 확장-B, 반각 자모
 const HANGUL = /[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]/
