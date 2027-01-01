@@ -91,6 +91,7 @@ Vercel, the Vercel design, Next.js and related marks, designs and logos are trad
 - 요청 본문은 전체 5 MiB까지 받는다(`backend/app/middleware.py`, MEG-339). 넘으면 413 `payload_too_large`다. 길이 헤더가 없으면 앱이 본문을 읽으며 세므로, 본문을 읽지 않는 요청(GET 등)은 막지 않고 본문을 버린다. Vercel은 그보다 작은 4.5MB에서 먼저 막는다. 운영 이미지는 uvicorn 기본 접근 로그를 끄고, 앱이 경로 틀·상태·시간만 남긴다.
 - 모든 `/api` 응답에 `Cache-Control: private, no-store`를 붙인다. 같은 주소가 역할에 따라 다른 내용을 주기 때문이다. (결정, 2026-10-23)
 - 즐겨찾기(E08, `PUT /api/favorites/{term_id}`, `backend/app/favorites.py`)는 로그인한 사용자만 쓴다(방문자·비활성 계정 401). 본문 `favorited`(불리언만)로 추가·해제를 모두 맡고 응답은 바뀐 뒤의 `term_id`·`is_favorite`이다. 사용자 id는 세션에서만 꺼내고 본문에 다른 키를 넣으면 422다. 추가하면 오늘(KST) `favorite_events` 한 건을 먼저 넣고 `favorites`를 넣으며 둘 다 기본 키 충돌은 무시한다. 해제하면 `favorites`만 지우고 `favorite_events`는 남긴다(해제해도 그날 퀴즈 후보에 남는다, D-043). 둘을 한 트랜잭션으로 묶는 SQL 함수는 없고, 중간에 실패하면 이력만 남은 상태가 되지만 같은 요청을 다시 보내면 이어서 끝난다. 이미 즐겨찾기한 용어에 `true`를, 즐겨찾기가 아닌 용어에 `false`를 보내도 200이다. `terms`에 없거나 경로 id 모양이 틀린 용어는 `true`·`false` 모두 404이고 쓰기 제한(분당 30회)을 용어 확인보다 먼저 센다. (MEG-89)
+- 노트 즐겨찾기(E35 `GET /api/note-favorites`, E36 `PUT /api/note-favorites/{note_id}`, `backend/app/favorites.py`)도 로그인한 사용자만 쓴다. 용어 표와 이력에는 쓰지 않고 `note_favorites`만 쓰므로 퀴즈 후보가 바뀌지 않는다. 공개 노트만 저장할 수 있고, 비공개이거나 없는 노트의 저장은 운영자도 404다. 해제는 노트를 확인하지 않고 늘 200이다. 목록은 비공개 노트를 뺀다. 노트 읽기(E05)는 로그인한 사용자일 때 이 표를 함께 읽어 `is_favorite`을 주므로, 표가 없는 DB에 코드를 먼저 배포하면 로그인한 사용자의 노트 읽기가 실패한다. (MEG-420)
 - 최근 본 노트(E37 `GET /api/recent-notes`, E38 `PUT`·E39 `DELETE /api/recent-notes/{note_id}`, `backend/app/recent_notes.py`)는 로그인한 사용자만 쓴다(방문자·비활성 계정 401). 노트 본문이 화면에 뜨면 화면이 E38을 따로 보내고, 실패해도 노트 읽기(E05)에 영향이 없다. SQL 함수 `note_view_record`가 사용자별로 잠근 채 기록과 20개 보관을 함께 끝낸다. 비공개 노트는 운영자가 봐도 기록하지 않고(404), 기록된 노트가 비공개가 되면 목록에서만 뺀다. 지우기는 기록이 없어도 204다. 기록·지우기(합쳐 분당 60회)와 목록(분당 120회)은 다른 쓰기·읽기와 따로 센다. 퀴즈 후보를 고르는 표에는 쓰지 않는다. (MEG-415, MEG-416)
 - 신고는 그 용어의 현재 유효한 공유 AI 설명과 자기 퀴즈 문항에만 할 수 있다. 저장하지 않는 1회용 설명은 신고 대상이 아니다.
 - 신고 보내기(E10, `POST /api/reports`, `backend/app/reports.py`)는 대상이 없거나 남의 문항이거나 무효화된 설명이면 모두 같은 404다. 같은 사용자·같은 대상의 열린 신고는 하나라서(부분 유일 인덱스 `reports_open_*_idx`) 다시 보내면 새 행 없이 기존 신고를 200으로 돌려주고, 처리(`resolved`)된 뒤에는 새 신고를 받는다. 본문은 비어 있어도 되고 1,000자(코드포인트) 이하다. 사용자당 분당 쓰기 제한(30회)을 대상 확인보다 먼저 센다(E07과 같은 방식). (MEG-88)
@@ -112,7 +113,7 @@ Aurora로 옮길 스키마는 `db/migrations/`에 따로 있고 아직 원격에
 | 사용자 | `profiles` | 역할(`operator`·`member`)과 활성 여부. 인증 사용자마다 한 행 |
 | 용어·사전 | `terms`, `glossary_entries`, `glossary_images` | 사전 용어와 AI로 설명한 용어를 한 표(`terms`)에서 관리한다. `terms.key`는 정규화한 용어로 고유하다 |
 | AI 설명 | `ai_explanations` | 용어 단위로 모든 사용자가 같은 설명을 쓰는 공유 캐시. 사용자 정보는 넣지 않는다. 지우지 않고 `invalidated_at`으로 무효화한다 |
-| 학습 기록 | `term_views`, `favorites`, `favorite_events`, `note_favorites`, `note_views` | 열람 기록(사용자·용어·KST 날짜별 1행), 용어 즐겨찾기, 용어 즐겨찾기 추가 이력, 노트 즐겨찾기(표만 있고 아직 쓰지 않는다), 최근 본 노트(사용자마다 최근 20개, 퀴즈 후보에 쓰지 않음. MEG-415) |
+| 학습 기록 | `term_views`, `favorites`, `favorite_events`, `note_favorites`, `note_views` | 열람 기록(사용자·용어·KST 날짜별 1행), 용어 즐겨찾기, 용어 즐겨찾기 추가 이력, 노트 즐겨찾기, 최근 본 노트(사용자마다 최근 20개, 퀴즈 후보에 쓰지 않음. MEG-415) |
 | 퀴즈 | `quiz_sets`, `quiz_set_terms`, `quiz_items`, `quiz_answers`, `quiz_followups` | 사용자·날짜별 퀴즈 세트 1개, 후보 용어 스냅샷, 문항, 답, 꼬리 질문(문항당 최대 2개를 DB가 강제) |
 | 신고 | `reports` | AI 설명과 퀴즈 문항 중 정확히 하나를 가리킨다 |
 | 운영 | `ai_usage_ledger`, `storage_delete_jobs`, `rate_limit_counters` | AI 비용 예약·정산 원장, Storage 객체 삭제 재시도 기록, 속도 제한 카운터(고정 창, 키는 해시) |

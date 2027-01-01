@@ -240,23 +240,27 @@ class SupabaseClient:
             params["is_published"] = "eq.true"
         return self._select("notes", {"select": columns, **params})
 
-    def get_note(self, note_id: int, include_unpublished: bool) -> dict[str, Any] | None:
+    def get_note(self, note_id: int, include_unpublished: bool, user_id: str | None = None) -> dict[str, Any] | None:
         """E05 노트 한 개와 연결된 과목·출처·이미지 행. 없거나 볼 수 없으면 None이다.
 
         include_unpublished가 False면 공개 노트만 DB에서 거른다. 비공개 열(memo 등)은 읽지 않는다.
+        True면 공개 여부를 가릴 수 있게 is_published도 읽는다.
+        user_id를 주면 그 사용자의 즐겨찾기 행만 note_favorites 배열로 함께 읽는다(빈 배열이면 저장하지 않음).
         """
-        params = {
-            "id": f"eq.{int(note_id)}",
-            "select": (
-                "id,revision,title,studied_on,body_markdown,"
-                "note_subjects(subjects(id,name)),note_sources(id,url,label),"
-                "note_images(notion_block_id,storage_path,alt)"
-            ),
-            "limit": "1",
-        }
-        if not include_unpublished:
+        select = (
+            "id,revision,title,studied_on,body_markdown,"
+            "note_subjects(subjects(id,name)),note_sources(id,url,label),"
+            "note_images(notion_block_id,storage_path,alt)"
+        )
+        params = {"id": f"eq.{int(note_id)}", "limit": "1"}
+        if include_unpublished:
+            select += ",is_published"
+        else:
             params["is_published"] = "eq.true"
-        rows = self._select("notes", params)
+        if user_id is not None:
+            select += ",note_favorites(note_id)"
+            params["note_favorites.user_id"] = f"eq.{uuid.UUID(user_id)}"
+        rows = self._select("notes", {**params, "select": select})
         return rows[0] if rows else None
 
     def get_admin_note(self, note_id: int) -> dict[str, Any] | None:
@@ -476,6 +480,58 @@ class SupabaseClient:
         if response.json():
             return True
         return bool(self._select("terms", {"id": f"eq.{int(term_id)}", "select": "id", "limit": "1"}))
+
+    def list_note_favorites(self, user_id: str) -> list[dict[str, Any]]:
+        """E35: 그 사용자가 저장한 공개 노트를 최근에 저장한 순서로 읽는다. 행은 {created_at, notes: {id, title, note_subjects}}이다.
+
+        비공개 노트는 !inner와 is_published 필터로 DB에서 뺀다. 행 수가 PostgREST 최대 행에 닿으면 E33처럼 오류 로그를 남긴다.
+        """
+        rows = self._select("note_favorites", {
+            "user_id": f"eq.{uuid.UUID(user_id)}",
+            "notes.is_published": "eq.true",
+            "select": "created_at,notes!inner(id,title,note_subjects(subjects(id,name)))",
+            "order": "created_at.desc,note_id.desc",
+        })
+        if len(rows) >= GLOSSARY_PAGE_SIZE:
+            logger.error("stage=db note_favorites=%d reached the row limit; the list may be cut", len(rows))
+        return rows
+
+    def favorite_note(self, user_id: str, note_id: int) -> bool:
+        """E36 favorited: true. 공개 노트면 note_favorites 한 건을 넣는다. 이미 있으면 처음 저장한 시각을 그대로 둔다.
+
+        저장됐으면 True, 비공개이거나 없는 노트면 False다. 공개 여부를 확인한 뒤 노트가 지워져 외래 키에 걸려도 False다.
+        사용자 쪽 외래 키 같은 다른 거절은 설정 오류(500)로 낸다. 제약 이름은 마이그레이션의 기본 이름이다.
+        """
+        user_id = str(uuid.UUID(user_id))
+        note_id = int(note_id)
+        if not self._select("notes", {"id": f"eq.{note_id}", "is_published": "eq.true", "select": "id", "limit": "1"}):
+            return False
+        response = self._db_request(
+            "POST",
+            "/note_favorites",
+            json={"user_id": user_id, "note_id": note_id},
+            headers={**self._db_headers(), "Prefer": "resolution=ignore-duplicates,return=minimal"},
+        )
+        if response.status_code in (200, 201, 204):
+            return True
+        if (
+            response.status_code == 409
+            and _error_field(response, "code") == "23503"
+            and "note_favorites_note_id_fkey" in (_error_field(response, "message") or "")
+        ):
+            return False
+        raise SupabaseConfigError(f"note_favorites insert status {response.status_code}")
+
+    def unfavorite_note(self, user_id: str, note_id: int) -> None:
+        """E36 favorited: false. 그 사용자의 그 노트 행만 지운다. 지울 행이 없어도 성공이고, 노트가 있는지는 확인하지 않는다."""
+        response = self._db_request(
+            "DELETE",
+            "/note_favorites",
+            params={"user_id": f"eq.{uuid.UUID(user_id)}", "note_id": f"eq.{int(note_id)}"},
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
+        )
+        if response.status_code not in (200, 204):
+            raise SupabaseConfigError(f"note_favorites delete status {response.status_code}")
 
     def list_recent_notes(self, user_id: str) -> list[dict[str, Any]]:
         """E37: 그 사용자가 본 공개 노트를 최근에 본 순서로 읽는다. 행은 {notes: {id, title}}이다.

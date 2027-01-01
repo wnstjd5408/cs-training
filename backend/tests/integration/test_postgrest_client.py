@@ -455,6 +455,69 @@ def test_favorites_list(stack, client):
     assert ids(user) == [old, tie]
 
 
+def test_note_favorites(stack, client):
+    user, other, operator = new_user(stack), new_user(stack), new_user(stack, "operator")
+    old, tie, new = (new_note(stack, title) for title in ("old", "tie", "new"))
+    private = new_note(stack, "private", published=False)
+    subjects = [int(stack.value(f"insert into public.subjects (name) values ('{name}') returning id;")) for name in ("s1", "s2")]
+    stack.sql(f"insert into public.note_subjects values ({new}, {subjects[0]}), ({new}, {subjects[1]});")
+
+    def ids(who):
+        return [row["notes"]["id"] for row in client.list_note_favorites(who)]
+
+    def saved(note, who, include_unpublished=False):
+        return client.get_note(note, include_unpublished, who)["note_favorites"]
+
+    assert ids(user) == [] and saved(old, user) == []
+    for note in (old, tie, new):
+        assert client.favorite_note(user, note) is True
+    assert client.favorite_note(other, old) is True
+    stack.sql(f"update public.note_favorites set created_at = '2026-12-01T00:00:00Z' where user_id = '{user}' and note_id = {old};"
+              f"update public.note_favorites set created_at = '2026-12-02T00:00:00.5Z' where user_id = '{user}' and note_id <> {old};")
+
+    # 최근 순, 같은 시각이면 id가 큰 순. 다시 저장해도 처음 시각이 남아 순서가 그대로다. 다른 사용자의 행은 섞이지 않는다.
+    assert client.favorite_note(user, old) is True
+    assert ids(user) == [new, tie, old] and ids(other) == [old]
+    first = client.list_note_favorites(user)[0]
+    assert first["created_at"].startswith("2026-12-02T00:00:00.5") and first["notes"]["title"] == "new"
+    assert sorted(link["subjects"]["name"] for link in first["notes"]["note_subjects"]) == ["s1", "s2"]
+    assert saved(new, user) == [{"note_id": new}] and saved(new, other) == []
+    assert "note_favorites" not in client.get_note(new, False)
+
+    # 비공개·없는 노트는 저장되지 않는다. 운영자도 같다. 없는 사용자는 설정 오류다.
+    for who in (user, operator):
+        assert client.favorite_note(who, private) is False
+        assert client.favorite_note(who, private + 100) is False
+    with pytest.raises(SupabaseConfigError, match="insert status 409$"):
+        client.favorite_note(str(uuid.uuid4()), old)
+
+    # 비공개가 되면 목록에서 빠지고 다시 공개하면 돌아온다. 노트 읽기는 공개 여부를 값으로 준다.
+    assert client.favorite_note(operator, tie) is True
+    stack.sql(f"update public.notes set is_published = false where id = {tie};")
+    assert ids(user) == [new, old] and ids(operator) == []
+    assert client.get_note(tie, True, operator)["is_published"] is False and saved(tie, operator, True) == [{"note_id": tie}]
+    stack.sql(f"update public.notes set is_published = true where id = {tie};")
+    assert ids(user) == [new, tie, old] and ids(operator) == [tie]
+    # 비공개 노트도 해제할 수 있다.
+    stack.sql(f"update public.notes set is_published = false where id = {tie};")
+    client.unfavorite_note(user, tie)
+    stack.sql(f"update public.notes set is_published = true where id = {tie};")
+    assert ids(user) == [new, old] and ids(operator) == [tie]
+
+    # 해제는 다시 해도 되고, 다시 저장하면 맨 위로 온다. 노트를 지우면 목록에서 사라진다.
+    for _ in range(2):
+        client.unfavorite_note(user, old)
+    client.unfavorite_note(user, private + 100)
+    assert ids(user) == [new] and ids(other) == [old]
+    assert client.favorite_note(user, old) is True
+    assert ids(user) == [old, new]
+    stack.sql(f"delete from public.notes where id = {old};")
+    assert ids(user) == [new] and ids(other) == []
+    # 용어 즐겨찾기와 퀴즈 후보 기록에는 쓰지 않는다.
+    assert stack.value("select (select count(*) from public.favorites) + (select count(*) from public.favorite_events) "
+                       "+ (select count(*) from public.term_views);") == "0"
+
+
 def test_recent_notes(stack, client):
     user, other = new_user(stack), new_user(stack)
     old, tie, new = (new_note(stack, title) for title in ("오래된 노트", "같은 시각", "새 노트"))
@@ -486,9 +549,15 @@ def test_recent_notes(stack, client):
     assert client.record_note_view(user, old, 2) is True
     assert ids(user) == [old, new]
 
+    # 기록과 노트 즐겨찾기는 서로 따로다. 기록을 지워도 즐겨찾기가 남고, 즐겨찾기를 해제해도 기록이 남는다.
+    assert client.favorite_note(user, old) is True and client.favorite_note(user, new) is True
     for _ in range(2):  # 다시 지워도 같다
         assert client.delete_note_view(user, old) is None
     assert (ids(user), ids(other)) == ([new], [old])
+    client.unfavorite_note(user, new)
+    assert ids(user) == [new]
+    assert [row["notes"]["id"] for row in client.list_note_favorites(user)] == [old]
+    assert client.get_note(old, False, user)["note_favorites"] == [{"note_id": old}]
 
     # 퀴즈 후보를 고르는 표에는 쓰지 않는다.
     assert stack.value("select (select count(*) from public.term_views) || ':' || (select count(*) from public.favorites) "
