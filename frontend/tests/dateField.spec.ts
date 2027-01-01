@@ -3,11 +3,11 @@ import type { Page } from '@playwright/test'
 import { addDays, addMonths, checkDate, weeksOf } from '../src/operator/notes/dates.ts'
 import { editor, setDoc } from './liveEditor.ts'
 
-// MEG-397 학습일 입력 칸과 달력. VITE_API_MOCK을 끈 빌드(playwright.notes.config.ts)에서 합성 응답으로 시험한다.
+// MEG-397 작성일 입력 칸과 달력, MEG-399 새 노트의 오늘 기본값. VITE_API_MOCK을 끈 빌드(playwright.notes.config.ts)에서 합성 응답으로 시험한다.
 const DRAFT_KEY = 'cs-training:note-draft:21'
 
-// 서버 역할. 저장한 학습일을 기억해 다시 열 때 돌려준다.
-async function setup(page: Page, studiedOn = '2026-10-14', body = '합성 본문') {
+// 서버 역할. 저장한 작성일을 기억해 다시 열 때 돌려준다.
+async function setup(page: Page, studiedOn: string | null = '2026-10-14', body = '합성 본문') {
   const server = { studiedOn, saved: [] as unknown[] }
   // 한국 시간으로 2027-01-01 08:30이다(UTC로는 아직 2026-12-31).
   await page.clock.setFixedTime(new Date('2026-12-31T23:30:00Z'))
@@ -33,9 +33,9 @@ async function setup(page: Page, studiedOn = '2026-10-14', body = '합성 본문
   return server
 }
 
-const input = (page: Page) => page.getByLabel('학습일', { exact: true })
+const input = (page: Page) => page.getByLabel('작성일', { exact: true })
 const openButton = (page: Page) => page.getByRole('button', { name: '달력에서 고르기' })
-const calendar = (page: Page) => page.getByRole('dialog', { name: '학습일 고르기' })
+const calendar = (page: Page) => page.getByRole('dialog', { name: '작성일 고르기' })
 const month = (page: Page) => calendar(page).getByRole('heading')
 const day = (page: Page, name: string) => calendar(page).getByRole('button', { name })
 // 칸 아래 끝과 달력 위 끝의 거리. 화면이 움직이는 중에도 어긋나지 않게 한 번에 잰다.
@@ -96,7 +96,7 @@ for (const [name, width] of [['PC', 1280], ['모바일', 375], ['좁은 화면',
     const today = day(page, '2027년 1월 1일 금요일, 오늘')
     await expect(today).toBeFocused()
     await expect(today).toHaveAttribute('aria-current', 'date')
-    await expect(calendar(page).locator('[aria-selected="true"]')).toHaveCount(0)
+    await expect(calendar(page).getByRole('gridcell', { selected: true })).toHaveText('1')
     await expect.poll(() => gap(page)).toBe(4)
     const box = (await calendar(page).boundingBox())!
     expect(box.width).toBe(Math.min(334, width - 16))
@@ -274,11 +274,12 @@ test('AC-5 저장 막대와 초안: 쓰다 만 날짜도 그대로 보관하고 
   await expect(page.getByLabel('제목', { exact: true })).toBeFocused()
 })
 
-test('새 노트: 비운 채로는 저장되지 않고, 날짜를 치면 저장된다', async ({ page }) => {
+test('새 노트: 날짜를 지우면 저장되지 않고, 날짜를 치면 저장된다', async ({ page }) => {
   const server = await setup(page)
   await open(page, '/admin/notes/new')
   await page.getByLabel('제목', { exact: true }).fill('합성 새 노트')
   await setDoc(editor(page), '합성 본문')
+  await input(page).fill('')
   await save(page).click()
   await expect(input(page)).toBeFocused()
   expect(server.saved).toEqual([])
@@ -286,6 +287,102 @@ test('새 노트: 비운 채로는 저장되지 않고, 날짜를 치면 저장�
   await save(page).click()
   await expect(page.getByText('노트를 저장했어요.')).toBeVisible()
   expect(server.saved).toEqual(['2026-12-31'])
+})
+
+const NEW_DRAFT_KEY = 'cs-training:note-draft:new'
+const saveStatus = (page: Page) => page.getByRole('region', { name: '저장 막대' }).getByRole('status')
+
+// 모두 UTC로는 아직 전날이거나 막 같은 날이 된 때다.
+for (const [name, utc] of [['00:00', '2026-12-31T15:00:00Z'], ['08:59', '2026-12-31T23:59:00Z'], ['23:59', '2027-01-01T14:59:00Z']]) {
+  test(`MEG-399 AC-1 한국 시간 ${name}: 새 노트에 오늘이 들어 있고 그대로 저장된다`, async ({ page }) => {
+    const server = await setup(page)
+    await page.clock.setFixedTime(new Date(utc))
+    await open(page, '/admin/notes/new')
+    await expect(input(page)).toHaveValue('2027-01-01')
+    await page.getByLabel('제목', { exact: true }).fill('합성 새 노트')
+    await setDoc(editor(page), '합성 본문')
+    await save(page).click()
+    await expect(page.getByText('노트를 저장했어요.')).toBeVisible()
+    expect(server.saved).toEqual(['2027-01-01'])
+  })
+}
+
+test('MEG-399 AC-3 새 노트를 열기만 하면 초안도 나가기 확인도 없다', async ({ page }) => {
+  await setup(page)
+  const dialogs: string[] = []
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.type())
+    void dialog.accept()
+  })
+  await open(page, '/admin/notes/new')
+  // 브라우저는 화면을 한 번이라도 누른 뒤에만 나가기 확인을 띄운다.
+  await page.getByLabel('제목', { exact: true }).click()
+  await expect(saveStatus(page)).toHaveText('변경 없음')
+  // 초안을 보관하는 1초를 넘긴다.
+  await page.waitForTimeout(1500)
+  expect(await page.evaluate((key) => window.localStorage.getItem(key), NEW_DRAFT_KEY)).toBeNull()
+  await page.reload()
+  await expect(input(page)).toHaveValue('2027-01-01')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(dialogs).toEqual([])
+  // 무언가 쓰면 확인이 뜬다. 위의 「없다」가 시험 방법 때문이 아님을 함께 확인한다.
+  await page.getByLabel('제목', { exact: true }).click()
+  await page.keyboard.type('a')
+  await expect(saveStatus(page)).toContainText('저장 안 됨')
+  await page.reload()
+  expect(dialogs).toEqual(['beforeunload'])
+})
+
+test('MEG-399 AC-4 날짜가 비어 있던 노트는 빈칸으로 두고, 달력은 오늘부터 연다', async ({ page }) => {
+  await setup(page, null)
+  await open(page)
+  await expect(input(page)).toHaveValue('')
+  await expect(saveStatus(page)).toHaveText('변경 없음')
+  await openButton(page).click()
+  await expect(day(page, '2027년 1월 1일 금요일, 오늘')).toBeFocused()
+  await expect(calendar(page).getByRole('gridcell', { selected: true })).toHaveCount(0)
+})
+
+for (const studiedOn of ['2026-12-30', '']) {
+  test(`MEG-399 AC-4 새 노트의 초안을 되살리면 초안의 날짜(${studiedOn || '빈칸'})를 쓴다`, async ({ page }) => {
+    await setup(page)
+    await page.addInitScript(([key, value]) => window.localStorage.setItem(key, value), [
+      NEW_DRAFT_KEY, JSON.stringify({ title: '합성 초안', studiedOn, body: '합성 본문', revision: null, savedAt: '2026-12-30T05:00:00.000Z' }),
+    ])
+    await page.goto('/admin/notes/new')
+    await page.getByRole('button', { name: '이어서 쓰기' }).click()
+    await expect(page.getByLabel('제목', { exact: true })).toHaveValue('합성 초안')
+    await expect(input(page)).toHaveValue(studiedOn)
+  })
+}
+
+test('MEG-399 AC-5 노트 목록의 열 이름은 「작성일」이다', async ({ page }) => {
+  await setup(page)
+  await page.route('**/api/notes', (route) => route.fulfill({ json: { subjects: [], notes: [
+    { id: 21, revision: 3, title: '합성 노트', studied_on: '2026-10-14', subjects: [], is_published: true, parent_note_id: null },
+  ] } }))
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/admin')
+  await expect(page.getByRole('columnheader', { name: '작성일' })).toBeVisible()
+  await expect(page.getByText('학습일')).toHaveCount(0)
+})
+
+test('MEG-399 AC-6 달력을 연 채 자정을 넘기면 오늘 표시가 옮겨 가고 「오늘로 고르기」가 새 날짜를 넣는다', async ({ page }) => {
+  await setup(page)
+  await page.clock.setFixedTime(new Date('2027-01-01T14:59:59Z'))
+  await open(page, '/admin/notes/new')
+  await openButton(page).click()
+  const first = day(page, '2027년 1월 1일 금요일')
+  await expect(first).toHaveAttribute('aria-current', 'date')
+  await page.clock.setFixedTime(new Date('2027-01-01T15:00:00Z'))
+  await expect(day(page, '2027년 1월 2일 토요일, 오늘')).toHaveAttribute('aria-current', 'date')
+  await expect(first).not.toHaveAttribute('aria-current')
+  // 고른 날, 포커스, 칸의 날짜는 그대로다.
+  await expect(calendar(page).getByRole('gridcell', { selected: true })).toHaveText('1')
+  await expect(first).toBeFocused()
+  await expect(input(page)).toHaveValue('2027-01-01')
+  await calendar(page).getByRole('button', { name: '오늘로 고르기' }).click()
+  await expect(input(page)).toHaveValue('2027-01-02')
 })
 
 for (const width of [1280, 375]) {
