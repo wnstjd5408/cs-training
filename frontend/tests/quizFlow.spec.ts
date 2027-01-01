@@ -25,12 +25,14 @@ for (const width of [390, 1440]) {
       await expect(page.getByText('2문제 중 1번째')).toBeVisible()
       await expect(page.getByText('합성 핵심 51')).toHaveCount(0)
       await expect(button(page, '이전 문제')).toHaveCount(0)
+      await expect(page.getByText(/난이도|정답률|점수/)).toHaveCount(0)
 
       await button(page, '설명 보기').click()
       await expect(heading(page, '답의 핵심')).toBeFocused()
       for (const text of ['합성 핵심 51', '합성 이유 51', '합성 쓰이는 곳', '합성 헷갈림']) await expect(page.getByText(text, { exact: true })).toBeVisible()
       for (const name of ['이유', '쓰이는 곳', '헷갈리기 쉬운 점']) await expect(heading(page, name)).toBeVisible()
       await expect(button(page, '꼬리 질문 받기')).toHaveCount(0) // 답을 쓰지 않았다
+      await expect(page.getByText(/난이도|정답률|점수/)).toHaveCount(0)
       expect(await fits(page)).toBe(true)
 
       await option(page, '다시 볼래요').click()
@@ -117,6 +119,12 @@ for (const width of [390, 1440]) {
       delete api.fail['DELETE /api/quiz/reviews/62']
       await button(page, '합성 질문 62 다시 빼기').click()
       await expect(page.getByText('다시 볼 문제 1개')).toBeFocused()
+
+      // 다시 고르면 목록의 결과와 날짜가 바뀐다
+      await page.getByRole('link', { name: '합성 질문 63 지금 보기' }).click()
+      await button(page, '설명 보기').click()
+      await option(page, '헷갈려요').click()
+      await expect(page.getByText('헷갈려요 · 1월 9일부터 다시 나와요')).toBeVisible()
       await button(page, '합성 질문 63 목록에서 빼기').click()
       await expect(heading(page, '다시 볼 문제가 없어요')).toBeFocused()
     })
