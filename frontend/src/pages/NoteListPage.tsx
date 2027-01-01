@@ -15,7 +15,7 @@ import { AccountMenu } from '../account/AccountMenu.tsx'
 import { LOGIN_PROMPT_MESSAGES } from '../loginPrompt/messages.ts'
 import { useLoginPrompt } from '../loginPrompt/useLoginPrompt.ts'
 import { useMaintenance } from '../maintenance/useMaintenance.ts'
-import { noteReadPath, operatorPaths, userPaths } from '../routes/paths.ts'
+import { noteReadPath, userPaths } from '../routes/paths.ts'
 import { GuideList } from '../guides/GuideList.tsx'
 import { GUIDES_ENABLED, listGuides } from '../guides/catalog.ts'
 import { NoteListSidebar, SidebarToggle } from './NoteListSidebar.tsx'
@@ -127,7 +127,6 @@ function NoteList() {
     {/* 사이드바가 있거나 설명을 연 동안에는 패널이 헤더 바로 아래에 붙어 있도록 헤더를 위에 고정한다 */}
     <AppHeader title="CS 학습 노트" wide stickyOnWide={sidebar || favorites.sheet.open}
       leadAction={sidebar ? <SidebarToggle {...side.toggleProps} controls={sidebarId} /> : null} actions={<>
-      {auth.role === 'operator' && <Link className={styles.link} to={operatorPaths.home}>운영자 메뉴</Link>}
       {auth.role === 'visitor'
         ? <LinkButton to={userPaths.login}>로그인</LinkButton>
         : <AccountMenu />}

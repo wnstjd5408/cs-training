@@ -204,10 +204,10 @@ test.describe('1280px', () => {
     await expect(heading(page)).toHaveText('AI')
   })
 
-  test('AC-5 운영자: 운영자 메뉴와 접기 버튼이 함께 있고 퀴즈는 링크다', async ({ page }) => {
+  test('AC-5 운영자: 계정 버튼과 접기 버튼이 함께 있고 퀴즈는 링크다', async ({ page }) => {
     await setup(page, 'operator')
     await page.goto('/')
-    await expect(page.getByRole('banner').getByRole('link', { name: '운영자 메뉴' })).toBeVisible()
+    await expect(page.getByRole('banner').getByRole('button', { name: '내 계정(운영자)' })).toBeVisible()
     await expect(toggle(page)).toBeVisible()
     await expect(sidebar(page).getByRole('link', { name: '오늘의 퀴즈' })).toBeVisible()
     await toggle(page).click()

@@ -1,11 +1,13 @@
-/* 모바일 한 열. 로그인 화면·시트와 같은 최대 폭 */
+/* 헤더는 창 전체 폭이다. 계정 아이콘이 다른 화면과 같은 자리에 온다(F4-6d) */
 .page {
-  max-width: 560px;
   min-height: 100svh;
-  margin: 0 auto;
 }
 
+/* 본문은 한 열. 로그인 화면·시트와 같은 최대 폭 */
 .main {
+  box-sizing: border-box;
+  max-width: 560px;
+  margin: 0 auto;
   padding: var(--space-6) var(--space-4);
 }
 

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import { Link } from 'react-router'
 import styles from './AppHeader.module.css'
 import { cx } from './cx.ts'
@@ -9,6 +9,8 @@ type AppHeaderProps = {
   // 뒤로 가기형 헤더: 이동할 경로와 글자(기본 "목록")
   backTo?: string
   backLabel?: string
+  // 뒤로 가기 링크를 누를 때 먼저 부른다. 기본 이동을 막고 다른 방법으로 돌아갈 때 쓴다.
+  onBack?: (event: MouseEvent<HTMLAnchorElement>) => void
   // 앱 이름 왼쪽 자리(예: PC 노트 목록의 사이드바 접기 버튼)
   leadAction?: ReactNode
   // 오른쪽 자리. 로그인 버튼·계정 아이콘처럼 화면이 정한 조작을 넣는다(로그인 여부로 고르는 일은 화면이 한다).
@@ -20,14 +22,14 @@ type AppHeaderProps = {
 }
 
 // 화면 맨 위 56px 띠. 모양만 맡고 로그인 상태 같은 화면 로직은 갖지 않는다.
-export function AppHeader({ title, backTo, backLabel = '목록', leadAction, actions, wide = false, stickyOnWide = false }: AppHeaderProps) {
+export function AppHeader({ title, backTo, backLabel = '목록', onBack, leadAction, actions, wide = false, stickyOnWide = false }: AppHeaderProps) {
   return (
     <header className={cx(styles.header, wide && styles.wide, stickyOnWide && styles.stickyOnWide)}>
       <div className={styles.lead}>
         {leadAction}
         {title && (!backTo || wide) ? <span className={cx(styles.title, backTo && styles.titleBesideBack)}>{title}</span> : null}
         {backTo ? (
-          <Link to={backTo} className={styles.back}>
+          <Link to={backTo} className={styles.back} onClick={onBack}>
             {backLabel}
           </Link>
         ) : null}
