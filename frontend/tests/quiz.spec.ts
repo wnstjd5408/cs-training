@@ -38,7 +38,7 @@ test('개발용 합성 API로도 답 제출, 꼬리 질문, 고르기, 다시 �
   await page.getByRole('button', { name: '제출하고 설명 보기' }).click()
   await expect(page.getByRole('heading', { name: '답의 핵심' })).toBeVisible()
   await page.getByRole('button', { name: '꼬리 질문 받기' }).click()
-  await page.getByLabel('꼬리 질문에 대한 답').fill('합성 후속 답')
+  await page.getByRole('textbox', { name: '꼬리 질문에 대한 답' }).fill('합성 후속 답')
   await page.getByRole('button', { name: '답 저장', exact: true }).click()
   await expect(page.getByText('합성 후속 답', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: /^다시 볼래요/ }).click()

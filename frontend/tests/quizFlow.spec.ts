@@ -319,6 +319,15 @@ test('답은 저장됐지만 응답을 못 받았어도 설명을 보면 꼬리 
   await expect(button(page, '꼬리 질문 받기')).toBeVisible()
 })
 
+test('다음 문제를 빠르게 두 번 눌러도 한 문제만 넘어간다', async ({ page }) => {
+  await quizServer(page, { items: [question(51), question(52), question(53)] })
+  await page.goto('/quiz')
+  await button(page, '다음 문제').dblclick()
+  await expect(page.getByText('3문제 중 2번째')).toBeVisible()
+  await button(page, '다음 문제').click()
+  await expect(page.getByText('3문제 중 3번째')).toBeVisible()
+})
+
 test('퀴즈를 다시 불러와도 보던 문제로 돌아온다', async ({ page }) => {
   const api = await quizServer(page, { items: [question(51, { revealed: true, answered: true, your_answer: '답', followups: [{ seq: 1, question: '합성 꼬리 질문 1', answered: true }] }), question(52)] })
   api.fail['POST /api/quiz/items/51/followups'] = (route) => route.fulfill(error(409, 'conflict', 'followup_limit_reached'))

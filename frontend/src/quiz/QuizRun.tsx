@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { MouseEvent } from 'react'
 import type { QuizItem } from '../api/types.ts'
 import { Button, LinkButton } from '../components/index.ts'
 import { ChevronIcon } from '../components/icons.tsx'
@@ -53,7 +54,14 @@ export function QuizRun({ items, carriedOver, session, patch, reload, openTerm, 
     root.current?.querySelector<HTMLElement>('[data-current] [data-question]')?.focus({ preventScroll: true })
   }, [current, visible, onMove])
 
-  return <div ref={root}>
+  // 빠르게 두 번 누르면 두 번째 클릭이 새로 나온 문제의 같은 자리에 있는 버튼에 닿아 문제를 건너뛴다. 두 번째 클릭은 버리고 한 번으로 센다.
+  const ignoreRepeat = (event: MouseEvent) => {
+    if (event.detail < 2 || !(event.target as Element).closest('button, a')) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
+
+  return <div ref={root} onClickCapture={ignoreRepeat}>
     {current === 'end' ? null : <>
       {carriedOver ? <p className={styles.sub}>어제 끝내지 않은 문제예요. 오늘 문제는 아침 8시 30분부터 볼 수 있어요.</p> : null}
       <p className={styles.progress}>{items.length}문제 중 {index + 1}번째</p>
