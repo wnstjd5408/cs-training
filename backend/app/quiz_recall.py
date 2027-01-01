@@ -98,18 +98,15 @@ def reveal_item(
     limiter.check(WRITE, f"user:{user.user_id}")
     now = quiz.kst_now()
     quiz_date = quiz.quiz_day(now).isoformat()
-    if not supabase.reveal_quiz_item(user.user_id, target, quiz_date):
-        raise ApiError("not_found", stage="db")
     item = supabase.get_quiz_item_for_answer(user.user_id, target)
-    if item is None:
-        # 기록한 뒤 문항이 지워졌다.
+    # 읽은 뒤 문항이 지워졌으면 함수가 False를 준다.
+    if item is None or not supabase.reveal_quiz_item(user.user_id, target, quiz.review_date(item, now)):
         raise ApiError("not_found", stage="db")
 
     progress = quiz._one(item.get("quiz_item_progress")) or {}
-    shown = quiz._one(item.get("quiz_day_reviews"))
-    shown_today = shown is not None and shown["quiz_date"] == quiz_date
+    shown_on = max((row["quiz_date"] for row in item.get("quiz_day_reviews") or []), default=None)
     due = progress.get("next_review_on")
-    opened = shown_today
+    opened = shown_on == quiz_date
     if due is not None and due <= now.date().isoformat() and not opened:
         day = supabase.get_quiz_day(user.user_id, quiz_date)
         opened = day is not None and day["opened_at"] is not None
@@ -117,10 +114,19 @@ def reveal_item(
         "item_id": item["id"],
         **quiz.explanation_view(item),
         **quiz.answer_view(item),
-        # 오늘 다시 나온 문제는 오늘 고른 값만 준다(E11과 같다).
-        "rating": (shown if shown_today else progress).get("rating"),
+        "rating": quiz.current_rating(progress, shown_on),
         "next_review_on": quiz.next_review_date(due, now, opened=opened),
     }
+
+
+def _seen_yesterday(supabase: SupabaseClient, user_id: str, item_id: int, now: datetime) -> bool:
+    """어제의 퀴즈에서 설명을 보고 고르기 전에 08:30이 지나, 오늘 퀴즈에 같은 문제가 또 나온 경우인가.
+
+    보던 화면에서 마저 고를 수 있어야 하므로 오늘도 본 것으로 친다.
+    """
+    yesterday = (quiz.quiz_day(now) - timedelta(days=1)).isoformat()
+    item = supabase.get_quiz_item_for_answer(user_id, item_id) or {}
+    return any(row["quiz_date"] == yesterday and row["revealed_at"] for row in item.get("quiz_day_reviews") or [])
 
 
 @router.put("/quiz/items/{item_id}/rating", summary="E40 save how well the user could recall the item")
@@ -135,21 +141,20 @@ def rate_item(
     target = _item_id(item_id)
     limiter.check(WRITE, f"user:{user.user_id}")
     now = quiz.kst_now()
-    outcome, next_review_on = supabase.rate_quiz_item(
-        user.user_id, target, body.rating, now.date().isoformat(), quiz.quiz_day(now).isoformat()
-    )
+    quiz_date = quiz.quiz_day(now).isoformat()
+
+    def save() -> tuple[str, str | None]:
+        return supabase.rate_quiz_item(user.user_id, target, body.rating, now.date().isoformat(), quiz_date)
+
+    outcome, next_review_on = save()
+    if outcome == "reveal_first" and _seen_yesterday(supabase, user.user_id, target, now):
+        supabase.reveal_quiz_item(user.user_id, target, quiz_date)
+        outcome, next_review_on = save()
     if outcome == "not_found":
         raise ApiError("not_found", stage="db")
     if outcome == "reveal_first":
         raise ApiError("conflict", "reveal_first", stage="validate")
     return {"item_id": target, "rating": body.rating, "next_review_on": next_review_on}
-
-
-def _skipped(progress: dict, shown: dict | None) -> bool:
-    """다시 나온 날 설명을 봤지만 고르지 않았는가. 그 뒤 목록에서 골랐으면 아니다."""
-    if shown is None or shown["revealed_at"] is None or shown["rating"] is not None:
-        return False
-    return datetime.fromisoformat(shown["revealed_at"]) > datetime.fromisoformat(progress["rated_at"])
 
 
 @router.get("/quiz/reviews", summary="E41 items to review again")
@@ -167,15 +172,15 @@ def list_reviews(
     items = []
     for row in supabase.list_quiz_reviews(user.user_id):
         item = quiz._one(row["quiz_items"])
-        shown = quiz._one(item.get("quiz_day_reviews"))
-        pending = shown is not None and shown["quiz_date"] == quiz_date and shown["revealed_at"] is None
+        shown = item.get("quiz_day_reviews") or []
+        pending = any(day["quiz_date"] == quiz_date and day["revealed_at"] is None for day in shown)
         items.append(
             {
                 "id": item["id"],
                 "question": item["question"],
                 "term": quiz.term_view(item),
                 "rating": row["rating"],
-                "skipped": _skipped(row, shown),
+                "skipped": quiz.was_skipped(row, shown),
                 "next_review_on": quiz.next_review_date(row["next_review_on"], now, opened=opened, pending=pending),
             }
         )

@@ -98,6 +98,7 @@ class QuizFake(FakeSupabase):
     # (user_id, quiz_date) -> {opened_at, prompt_choice, prompt_closed_at}
     quiz_days: dict = field(default_factory=dict)
     quiz_day_reviews: list = field(default_factory=list)
+    answered_at: dict = field(default_factory=dict)
     db_reads: int = 0
     recall_writes: int = 0
     store_outcome: str | None = None
@@ -165,7 +166,7 @@ class QuizFake(FakeSupabase):
 
     def item_row(self, item):
         answer, progress = self.quiz_answers.get(item["id"]), self.quiz_item_progress.get(item["id"])
-        answered_at = progress["revealed_at"] if progress else self.timestamp()
+        answered_at = self.answered_at.get(item["id"], self.timestamp())
         return {
             **{k: item[k] for k in ("id", "term_id", "difficulty", "question", "answer", "explanation")},
             "usage_note": item.get("usage_note"),
@@ -187,9 +188,9 @@ class QuizFake(FakeSupabase):
             return None
         return item
 
-    def latest_review(self, item_id):
-        rows = sorted((r for r in self.quiz_day_reviews if r["item_id"] == item_id), key=lambda r: r["quiz_date"])
-        return [{k: rows[-1][k] for k in ("quiz_date", "revealed_at", "rating")}] if rows else []
+    def latest_reviews(self, item_id, limit):
+        rows = sorted((r for r in self.quiz_day_reviews if r["item_id"] == item_id), key=lambda r: r["quiz_date"], reverse=True)
+        return [{k: r[k] for k in ("quiz_date", "revealed_at")} for r in rows[:limit]]
 
     def day_review(self, user_id, quiz_date, item_id):
         return next(
@@ -204,7 +205,7 @@ class QuizFake(FakeSupabase):
     def get_quiz_item_for_answer(self, user_id, item_id):
         self._read()
         item = self.owned_item(user_id, item_id)
-        return None if item is None else {**self.item_row(item), "quiz_day_reviews": self.latest_review(item_id)}
+        return None if item is None else {**self.item_row(item), "quiz_day_reviews": self.latest_reviews(item_id, 2)}
 
     def get_quiz_day(self, user_id, quiz_date):
         self._read()
@@ -238,7 +239,7 @@ class QuizFake(FakeSupabase):
         ]
 
         def order(item_id):
-            last = self.latest_review(item_id)
+            last = self.latest_reviews(item_id, 1)
             return (last[0]["quiz_date"] if last else "", self.quiz_item_progress[item_id]["next_review_on"], item_id)
 
         for item_id in sorted(due, key=order)[:3]:
@@ -249,7 +250,7 @@ class QuizFake(FakeSupabase):
     def list_quiz_day_reviews(self, user_id, quiz_date):
         self._read()
         return [
-            {"revealed_at": r["revealed_at"], "rating": r["rating"], "quiz_items": self.item_row(self._item(r["item_id"]))}
+            {"revealed_at": r["revealed_at"], "quiz_items": self.item_row(self._item(r["item_id"]))}
             for r in self.quiz_day_reviews
             if r["user_id"] == user_id and r["quiz_date"] == quiz_date
         ]
@@ -261,10 +262,10 @@ class QuizFake(FakeSupabase):
         ]
         return [
             {
-                **{k: p[k] for k in ("rating", "rated_at", "next_review_on")},
+                **{k: p[k] for k in ("rating", "next_review_on")},
                 "quiz_items": {
                     "id": i, "question": self._item(i)["question"], "terms": self.term_row(self._item(i)["term_id"]),
-                    "quiz_day_reviews": self.latest_review(i),
+                    "quiz_day_reviews": self.latest_reviews(i, 10),
                 },
             }
             for i, p in sorted(rows, key=lambda row: (row[1]["next_review_on"], row[0]))
@@ -292,7 +293,7 @@ class QuizFake(FakeSupabase):
             return "same" if self.quiz_answers[item_id] == answer else "already_answered"
         if item_id in self.quiz_item_progress:
             return "already_revealed"
-        self.quiz_answers[item_id] = answer
+        self.quiz_answers[item_id], self.answered_at[item_id] = answer, self.timestamp()
         self.see(user_id, item_id)
         return "stored"
 

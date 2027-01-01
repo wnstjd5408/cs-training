@@ -113,7 +113,8 @@ def test_reviews_come_first_and_new_items_fill_only_the_rest_of_five(client, fak
 def test_an_unseen_review_hides_the_answers_it_already_has(client, fake):  # noqa: F811
     no_new_terms(fake)
     old_item(fake, 501, TODAY)
-    fake.quiz_answers[501] = "처음 쓴 답"
+    fake.quiz_answers[501], fake.answered_at[501] = "처음 쓴 답", "2026-10-19T15:30:00+00:00"  # KST로 10월 20일
+    fake.quiz_item_progress[501]["revealed_at"] = "2026-10-25T00:00:00+00:00"  # 본 날과 답한 날을 가른다
     fake.quiz_items[-1].update(usage_note="쓰이는 곳", pitfall_note=None)
     fake.quiz_followups.append({"item_id": 501, "seq": 1, "question": "예전 꼬리 질문", "user_answer": "꼬리 답"})
 
@@ -355,6 +356,52 @@ def test_a_returned_item_must_be_seen_again_before_rating(client, fake):  # noqa
     assert (item["rating"], item["next_review_on"]) == ("confused", "2026-11-08")
 
 
+def test_crossing_0830_with_an_unseen_review_keeps_it_in_yesterdays_quiz(client, fake, monkeypatch):  # noqa: F811
+    no_new_terms(fake)
+    old_item(fake, 501, TODAY)
+    today(client)
+    clock(monkeypatch, kst(2026, 11, 4, 8, 31))
+
+    for _ in range(2):  # 다시 눌러도 지난번에 고른 값이 나오지 않는다
+        shown = reveal(client, 501).json()
+        assert (shown["rating"], shown["next_review_on"]) == (None, TOMORROW)
+    assert reviews(client)[0]["skipped"] is True
+
+
+def test_crossing_0830_after_seeing_a_review_can_still_be_rated_when_it_came_up_again(client, fake, monkeypatch):  # noqa: F811
+    no_new_terms(fake)
+    old_item(fake, 501, TODAY)
+    today(client)
+    reveal(client, 501)
+    clock(monkeypatch, kst(2026, 11, 4, 8, 31))
+    assert [i["revealed"] for i in today(client).json()["items"]] == [False]
+    # 오늘 퀴즈를 연 뒤에도 넘긴 문제로 보인다.
+    assert reviews(client)[0]["skipped"] is True
+
+    assert rate(client, 501).json()["next_review_on"] == "2026-11-06"
+    (item,) = today(client).json()["items"]
+    assert (item["revealed"], item["rating"]) == (True, "review_again") and reviews(client)[0]["skipped"] is False
+
+
+def test_sending_the_first_answer_again_for_a_returned_item_counts_as_seeing_it(client, fake):  # noqa: F811
+    no_new_terms(fake)
+    old_item(fake, 501, TODAY)
+    fake.quiz_answers[501] = "내 답"
+    today(client)
+    assert answer(client, 501).status_code == 200
+    assert today(client).json()["items"][0]["revealed"] is True
+    assert rate(client, 501).status_code == 200
+
+
+def test_rating_just_before_midnight_counts_from_that_day(client, fake, monkeypatch):  # noqa: F811
+    item_id = today(client).json()["items"][0]["id"]
+    reveal(client, item_id)
+    clock(monkeypatch, kst(2026, 11, 3, 23, 59, 59))
+    assert rate(client, item_id).json()["next_review_on"] == "2026-11-05"
+    clock(monkeypatch, kst(2026, 11, 4, 0, 0))
+    assert rate(client, item_id).json()["next_review_on"] == "2026-11-06"
+
+
 # --- E41·E42 다시 볼 문제 ---
 
 
@@ -420,11 +467,13 @@ def test_removing_keeps_the_first_answer_and_drops_an_unseen_item_from_today(cli
 
     for _ in range(2):
         assert remove(client, 501).json() == {"item_id": 501}
+    rate(client, 502, "confused")
     remove(client, 502)
 
     assert reviews(client) == [] and fake.quiz_answers == {501: "처음 쓴 답", 502: "처음 쓴 답"}
     # 이미 본 문제는 오늘 퀴즈에 남는다.
-    assert [(i["id"], i["next_review_on"]) for i in today(client).json()["items"]] == [(502, None)]
+    assert [(i["id"], i["rating"], i["next_review_on"]) for i in today(client).json()["items"]] == [(502, None, None)]
+    assert reveal(client, 502).json()["rating"] is None
 
 
 # --- 권한·제한 (AC-4) ---

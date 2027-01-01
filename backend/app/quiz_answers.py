@@ -23,7 +23,7 @@ from pydantic_core import PydanticCustomError
 
 from app.auth import SessionUser, require_login
 from app.errors import ApiError
-from app.quiz import _one, explanation_view, followup_progress
+from app.quiz import _one, explanation_view, followup_progress, kst_now, review_date
 from app.rate_limit import WRITE, RateLimiter, get_rate_limiter
 from app.supabase import SupabaseClient, get_supabase
 
@@ -102,6 +102,11 @@ def answer_item(
     if outcome == "already_revealed":
         # 답 없이 설명을 먼저 봤다. 본 뒤에 쓴 답은 저장하지 않는다.
         raise ApiError("conflict", "already_revealed", stage="validate")
+
+    shown_on = review_date(item, kst_now())
+    if any(day["quiz_date"] == shown_on and day["revealed_at"] is None for day in item.get("quiz_day_reviews") or []):
+        # 다시 나온 문제에 처음 쓴 답과 같은 답을 보냈다. 설명을 주므로 그날 본 것으로 남긴다.
+        supabase.reveal_quiz_item(user.user_id, target, shown_on)
 
     can_request, remaining = followup_progress(True, item.get("quiz_followups") or [])
     return {

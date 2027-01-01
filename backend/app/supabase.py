@@ -792,28 +792,28 @@ class SupabaseClient:
             raise SupabaseConfigError(f"quiz_days update status {response.status_code}")
 
     def list_quiz_day_reviews(self, user_id: str, quiz_date: str) -> list[dict[str, Any]]:
-        """그날 다시 나온 문제를 정한 순서대로 준다. revealed_at·rating은 그날의 값이고 문항은 quiz_items에 들어 있다."""
+        """그날 다시 나온 문제를 정한 순서대로 준다. revealed_at은 그날의 값이고 문항은 quiz_items에 들어 있다."""
         return self._select(
             "quiz_day_reviews",
             {
                 "user_id": f"eq.{uuid.UUID(user_id)}",
                 "quiz_date": f"eq.{quiz_date}",
-                "select": f"revealed_at,rating,quiz_items({_QUIZ_ITEM_SELECT})",
+                "select": f"revealed_at,quiz_items({_QUIZ_ITEM_SELECT})",
                 "order": "position.asc",
             },
         )
 
     def list_quiz_reviews(self, user_id: str) -> list[dict[str, Any]]:
-        """E37·E41: 다시 나올 날이 있는 문제 전부. 문항마다 가장 최근에 다시 나온 날의 기록 하나(quiz_day_reviews)를 함께 준다."""
+        """E37·E41: 다시 나올 날이 있는 문제 전부. 문항마다 최근에 다시 나온 날의 기록(quiz_day_reviews, 새 것부터 10개)을 함께 준다."""
         return self._select(
             "quiz_item_progress",
             {
                 "user_id": f"eq.{uuid.UUID(user_id)}",
                 "next_review_on": "not.is.null",
-                "select": "rating,rated_at,next_review_on,quiz_items(id,question,terms(id,label,glossary_entries(term_id)),"
-                "quiz_day_reviews(quiz_date,revealed_at,rating))",
+                "select": "rating,next_review_on,quiz_items(id,question,terms(id,label,glossary_entries(term_id)),"
+                "quiz_day_reviews(quiz_date,revealed_at))",
                 "quiz_items.quiz_day_reviews.order": "quiz_date.desc",
-                "quiz_items.quiz_day_reviews.limit": "1",
+                "quiz_items.quiz_day_reviews.limit": "10",
                 "order": "next_review_on.asc,item_id.asc",
             },
         )
@@ -863,18 +863,18 @@ class SupabaseClient:
     def get_quiz_item_for_answer(self, user_id: str, item_id: int) -> dict[str, Any] | None:
         """E12·E14·E39: 그 사용자 자신의 퀴즈 세트의 문항. 남의 문항은 없는 문항과 같게 None이다.
 
-        정답·해설과 이 사용자의 답(quiz_answers, 없으면 null), 꼬리 질문 슬롯 전부(seq 순), 본 기록, 가장 최근에 다시 나온
-        날의 기록 하나(quiz_day_reviews)를 함께 읽는다.
+        정답·해설과 이 사용자의 답(quiz_answers, 없으면 null), 꼬리 질문 슬롯 전부(seq 순), 본 기록, 최근에 다시 나온 날의
+        기록(quiz_day_reviews, 새 것부터 2개)을 함께 읽는다.
         """
         rows = self._select(
             "quiz_items",
             {
                 "id": f"eq.{int(item_id)}",
                 "quiz_sets.user_id": f"eq.{uuid.UUID(user_id)}",
-                "select": f"{_QUIZ_ITEM_SELECT},quiz_sets!inner(user_id),quiz_day_reviews(quiz_date,revealed_at,rating)",
+                "select": f"{_QUIZ_ITEM_SELECT},quiz_sets!inner(user_id),quiz_day_reviews(quiz_date,revealed_at)",
                 "quiz_followups.order": "seq.asc",
                 "quiz_day_reviews.order": "quiz_date.desc",
-                "quiz_day_reviews.limit": "1",
+                "quiz_day_reviews.limit": "2",
                 "limit": "1",
             },
         )

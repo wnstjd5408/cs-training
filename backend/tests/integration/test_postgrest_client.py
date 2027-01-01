@@ -583,7 +583,7 @@ def test_quiz_recall(stack, client, ledger, monkeypatch):
     client.quiz_open_day(user, "2026-12-04")
     (review,) = client.list_quiz_day_reviews(user, "2026-12-04")
     row = review["quiz_items"]
-    assert (review["revealed_at"], review["rating"], row["id"]) == (None, None, first)
+    assert (review["revealed_at"], row["id"]) == (None, first)
     assert row["terms"] == {"id": terms[0], "label": row["terms"]["label"], "glossary_entries": {"term_id": terms[0]}}
     assert (row["usage_note"], row["pitfall_note"]) == ("쓰이는 곳", None)
     assert row["quiz_item_progress"]["next_review_on"] == "2026-12-04"
@@ -608,6 +608,15 @@ def test_quiz_recall(stack, client, ledger, monkeypatch):
     assert [r["id"] for r in web.get("/api/quiz/reviews").json()["items"]] == [first]
     assert web.get("/api/quiz/prompt").json() == {"show": False, "quiz_date": "2026-12-04", "kind": None}
     assert client.remove_quiz_review(other, first, "2026-12-04") is False
+
+    # 두 문제가 다시 나오면 정한 순서(position)대로 오고, 답한 날은 본 날과 따로 읽는다.
+    stack.value(f"update public.quiz_item_progress set rating='confused', rated_at=now(), next_review_on='2026-12-04' where item_id in ({second},{third}) returning 1;")
+    stack.value(f"insert into public.quiz_answers (item_id, user_answer, answered_at) values ({third}, '옛 답', '2026-11-30T15:30:00Z') returning 1;")
+    client.quiz_open_day(user, "2026-12-05")
+    assert [row["quiz_items"]["id"] for row in client.list_quiz_day_reviews(user, "2026-12-05")] == [second, third]
+    monkeypatch.setattr(quiz, "kst_now", lambda: datetime(2026, 12, 5, 12, tzinfo=timezone(timedelta(hours=9))))
+    shown = web.post(f"/api/quiz/items/{third}/reveal").json()
+    assert (shown["your_answer"], shown["answered_on"], shown["rating"]) == ("옛 답", "2026-12-01", None)
 
 
 def claim_payload(user, conversation, key=None):

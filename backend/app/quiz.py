@@ -231,7 +231,36 @@ def term_view(row: dict) -> dict | None:
     return {"id": term["id"], "label": term["label"], "has_entry": bool(term.get("glossary_entries"))}
 
 
-def item_view(row: dict, now: datetime, review: dict | None = None) -> dict:
+def _unrated(progress: dict, shown_on: str) -> bool:
+    """shown_on에 다시 나온 뒤 아직 고르지 않았는가. 나온 날의 예정일은 그날 이전이고, 고르거나 빼면 그날 뒤로 가거나 없어진다."""
+    due = progress.get("next_review_on")
+    return due is not None and due <= shown_on
+
+
+def current_rating(progress: dict, shown_on: str | None) -> str | None:
+    """지금 고른 것으로 보여 줄 값. 다시 나온 뒤 아직 고르지 않았으면 지난번에 고른 값이 아니라 null이다."""
+    return None if shown_on is not None and _unrated(progress, shown_on) else progress.get("rating")
+
+
+def was_skipped(progress: dict, shown: list[dict]) -> bool:
+    """다시 나온 날 설명을 봤지만 고르지 않았는가. 그 뒤에 고르거나 뺐으면 아니다."""
+    return any(row["revealed_at"] is not None and _unrated(progress, row["quiz_date"]) for row in shown)
+
+
+def review_date(item: dict, now: datetime) -> str:
+    """본 기록을 남길 퀴즈 날짜. 보통은 지금의 퀴즈 날짜다.
+
+    어제 다시 나온 문제를 08:30을 넘겨서 보면 어제의 기록으로 남긴다. 오늘 또 나왔으면 오늘의 기록이 먼저다.
+    """
+    today = quiz_day(now)
+    yesterday = (today - timedelta(days=1)).isoformat()
+    shown = {row["quiz_date"]: row for row in item.get("quiz_day_reviews") or []}
+    if today.isoformat() not in shown and yesterday in shown and shown[yesterday]["revealed_at"] is None:
+        return yesterday
+    return today.isoformat()
+
+
+def item_view(row: dict, now: datetime, quiz_date: date, review: dict | None = None) -> dict:
     """문항 하나. review는 오늘 다시 나온 문제일 때 그날의 기록이다.
 
     설명을 보기 전에는 정답·해설·처음 쓴 답을 넣지 않는다(떠올려 보기 AC-4). 다시 나온 문제는 그날 다시 봐야 본 것이고, 결과도
@@ -253,7 +282,7 @@ def item_view(row: dict, now: datetime, review: dict | None = None) -> dict:
         "revealed": revealed,
         "answered": answered,
         **({**answer_view(row), **explanation_view(row)} if revealed else {}),
-        "rating": day.get("rating"),
+        "rating": current_rating(progress, None if review is None else quiz_date.isoformat()),
         "next_review_on": next_review_date(
             progress.get("next_review_on"), now, opened=True, pending=review is not None and not revealed
         ),
@@ -269,8 +298,8 @@ def item_view(row: dict, now: datetime, review: dict | None = None) -> dict:
 
 def ready_response(quiz_date: date, now: datetime, reviews: list[dict], rows: list[dict]) -> dict:
     """다시 볼 문제를 앞에, 새 문제를 뒤에 둔다."""
-    items = [item_view(_one(review["quiz_items"]), now, review) for review in reviews]
-    items += [item_view(row, now) for row in rows]
+    items = [item_view(_one(review["quiz_items"]), now, quiz_date, review) for review in reviews]
+    items += [item_view(row, now, quiz_date) for row in rows]
     return {"status": "ready", "quiz_date": quiz_date.isoformat(), "carried_over": quiz_date != now.date(), "items": items}
 
 
