@@ -180,7 +180,7 @@ export default function NotesPage() {
               <tr>
                 <th scope="col">제목</th>
                 <th scope="col">과목</th>
-                <th scope="col">학습일</th>
+                <th scope="col">작성일</th>
                 <th scope="col">공개</th>
                 <th scope="col">동작</th>
               </tr>
