@@ -8,24 +8,42 @@
 .article:focus { outline: none; }
 .termHint { display: none; }
 
-/* PC 폭(1024px 이상): 헤더는 화면 전체 폭이고 본문 열은 최대 640px로 가운데에 둔다(MEG-372) */
+/* PC 폭(1024px 이상): 헤더는 화면 전체 폭이고 왼쪽에 사이드바가 있다(MEG-393·MEG-398). useWideLayout의 값과 같아야 한다.
+   본문은 최대 640px이고 오른쪽 자리(--right)를 뺀 폭의 가운데에 두되, 사이드바의 선에서 40px 이상 띄운다.
+   그래서 창이 넓으면 접고 펴도 본문이 움직이지 않는다. 공간이 모자라면 본문이 줄어든다. */
 @media (min-width: 1024px) {
   .page { --gutter: calc(var(--space-6) + var(--space-4)); position: relative; max-width: none; }
-  .main { padding: var(--space-6) var(--gutter) var(--space-8); }
-  .article { max-width: 640px; margin-inline: auto; }
-  /* 패널이 열려 있으면 오른쪽 480px를 비운다. 본문 열은 남은 영역의 가운데에 놓이고, 공간이 모자라면 줄어든다 */
-  .panelOpen .main { margin-right: var(--agent-panel-width, 480px); }
+  .layout {
+    --side: 248px;
+    --right: 0px;
+    --left: max(var(--side) + var(--gutter), (100% - var(--right) - 640px) / 2);
+    display: flex;
+    min-height: calc(100svh - var(--app-header-height));
+  }
+  .sidebarClosed { --side: 0px; }
+  .main {
+    flex: none;
+    box-sizing: border-box;
+    width: min(640px, 100% - var(--left) - var(--right) - var(--gutter));
+    margin-left: var(--left);
+    padding: var(--space-6) 0 var(--space-8);
+  }
+  /* 패널이 열려 있으면 오른쪽 480px를 비운다 */
+  .panelOpen .layout { --right: var(--agent-panel-width, 480px); }
   /* 떠 있는 창(F6-3f, 폭 420px + 오른쪽 24px)이 열려 있으면 그만큼 비워 본문이 창에 가리지 않게 한다 */
-  .floatingOpen .main { margin-right: calc(420px + var(--space-6)); }
+  .floatingOpen .layout { --right: calc(420px + var(--space-6)); }
+  /* 사이드바를 펼치고 접을 때만 함께 움직인다 */
+  .moving .main { transition: margin-left 0.2s ease, width 0.2s ease; }
   .login { border-color: var(--line-strong); }
 }
 
 /* 사전 용어가 있는 노트는 오른쪽 480px를 늘 비워, 용어를 열고 닫아도 본문이 움직이지 않는다(MEG-372).
-   'AI에게 질문' 패널을 480px보다 넓힐 때만 그만큼 더 비운다. 1200px보다 좁으면 본문이 너무 좁아져 비우지 않는다. */
+   'AI에게 질문' 패널을 480px보다 넓힐 때만 그만큼 더 비운다. 1200px보다 좁으면 본문이 너무 좁아져 비우지 않는다.
+   1360px(useRoomyReadLayout)보다 좁으면 사이드바를 접었을 때만 비운다. 펼쳤을 때는 설명을 열면 사이드바가 잠시 접힌다(MEG-398). */
 @media (min-width: 1200px) {
-  .reserved:has([data-note-body] a[data-term-id]) .main { margin-right: max(480px, var(--agent-panel-width, 480px)); }
-  .reserved:has([data-note-body] a[data-term-id]) .termHint {
-    display: block;
+  .reserved:has([data-note-body] a[data-term-id]) .sidebarClosed { --right: max(480px, var(--agent-panel-width, 480px)); }
+  .reserved:has([data-note-body] a[data-term-id]) .sidebarClosed .termHint { display: block; }
+  .termHint {
     position: absolute;
     top: calc(var(--app-header-height) + var(--space-8));
     right: 0;
@@ -39,27 +57,11 @@
     user-select: none;
   }
 }
-
-/* 왼쪽 사이드바가 있는 폭(MEG-393). useReadSidebarLayout의 값과 같아야 한다.
-   본문은 오른쪽 자리(--right)를 뺀 폭의 가운데에 두되 사이드바의 선에서 40px 이상 띄운다. 그래서 창이 넓으면 접고 펴도 본문이 움직이지 않는다.
-   오른쪽 자리는 위의 margin-right와 같은 값이다. 본문 폭에서 이미 뺐으므로 여백이 함께 걸려도 넘치지 않는다. */
-@media (min-width: 1440px) {
-  .layout {
-    --side: 248px;
-    --right: 0px;
-    --left: max(var(--side) + var(--gutter), (100% - var(--right) - 640px) / 2);
-    display: flex;
-    min-height: calc(100svh - var(--app-header-height));
-  }
-  .sidebarClosed { --side: 0px; }
-  .panelOpen .layout { --right: var(--agent-panel-width, 480px); }
-  .floatingOpen .layout { --right: calc(420px + var(--space-6)); }
+@media (min-width: 1360px) {
   .reserved:has([data-note-body] a[data-term-id]) .layout { --right: max(480px, var(--agent-panel-width, 480px)); }
-  .main {
-    flex: none;
-    box-sizing: border-box;
-    width: min(640px, 100% - var(--left) - var(--right) - var(--gutter));
-    margin-left: calc(var(--left) - var(--side));
-    padding-inline: 0;
-  }
+  .reserved:has([data-note-body] a[data-term-id]) .termHint { display: block; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .moving .main { transition: none; }
 }

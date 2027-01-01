@@ -34,7 +34,8 @@ type Options = {
   focusFallback: () => (HTMLElement | null)[]
 }
 
-const isVisible = (element: HTMLElement | null): element is HTMLElement => element !== null && element.getClientRects().length > 0
+// 접힌 사이드바는 자리에 남아 있고 inert다(MEG-398).
+const isVisible = (element: HTMLElement | null): element is HTMLElement => element !== null && element.getClientRects().length > 0 && element.closest('[inert]') === null
 
 export function useFavorites({ ownScreen = false, onLoginRequired, focusFallback }: Options) {
   const session = useSession()

@@ -90,7 +90,7 @@ Environment 비밀값 이름은 `AWS_ROLE_ARN`, `BACKUP_BUCKET`, `SUPABASE_DB_UR
 
 ## 제품 테스트 CI (MEG-168)
 
-`Product tests`는 `pull_request`의 병합 결과와 main·staging push 커밋을 검사한다. PR 대상에는 main·staging과 함께 기능 통합 브랜치(`meg-*-integration`)가 들어간다. 통합 브랜치 보호(ruleset)는 사람이 따로 설정한다(MEG-219). checkout의 기본 ref를 사용하고 자격증명을 저장하지 않는다. 경로 필터가 없어 문서 PR도 결과가 보고된다. 동일 PR/브랜치의 이전 실행은 취소하며, job 중 실패·취소·skip이 하나라도 있으면 최종 **Product CI**는 성공하지 않는다. 예외는 문서만 바뀐 PR의 E2E 하나다(아래 "문서만 바뀐 PR"). CI 자체에는 배포 명령이 없고 Vercel Git 연동은 별도로 동작한다.
+`Product tests`는 `pull_request`의 병합 결과와 main·staging push 커밋을 검사한다. PR 대상에는 main·staging과 함께 기능 통합 브랜치(`meg-*-integration`)가 들어간다. 통합 브랜치 보호(ruleset)는 사람이 따로 설정한다(MEG-219). checkout의 기본 ref를 사용하고 자격증명을 저장하지 않는다. 경로 필터가 없어 문서 PR도 결과가 보고된다. 동일 PR/브랜치의 이전 실행은 취소하며, job 중 실패·취소·skip이 하나라도 있으면 최종 **Product CI**는 성공하지 않는다. 예외는 문서만 바뀐 PR의 E2E job 두 개다(아래 "문서만 바뀐 PR"). CI 자체에는 배포 명령이 없고 Vercel Git 연동은 별도로 동작한다.
 
 | check 이름 | 실행 범위 |
 |---|---|
@@ -99,19 +99,20 @@ Environment 비밀값 이름은 `AWS_ROLE_ARN`, `BACKUP_BUCKET`, `SUPABASE_DB_UR
 | Product backend SQL | `tests/integration/`에서 PostgREST 시험을 뺀 전체. 격리된 PostgreSQL에서 실제 SQL 함수 검사. `supabase/migrations/`와 `db/migrations/`의 구조도 비교([db/README.md](../db/README.md)) |
 | Product backend SQL (Aurora) | 기존 SQL 시험을 Aurora 스키마(`db/migrations/`)에서 한 번 더 실행. 앱의 DB 메서드 전부를 실제 PostgREST에 붙이는 시험(MEG-364)도 여기서만 실행. 구조 비교와 역할 시험은 제외. Product backend SQL과 동시에 실행 |
 | Product frontend build | lint와 TypeScript·Vite build |
-| Product frontend E2E | 기본 Playwright + notes 전용 설정. 로컬 서버와 합성 데이터만 사용. 문서만 바뀐 PR에서는 skip |
+| Product frontend E2E (mock) | 기본 Playwright 설정(`npm run test:e2e`). 로컬 서버와 합성 데이터만 사용. 문서만 바뀐 PR에서는 skip |
+| Product frontend E2E (notes) | notes 전용 설정(`npm run test:e2e:notes`). 로컬 서버와 합성 데이터만 사용. 문서만 바뀐 PR에서는 skip. mock과 동시에 실행(MEG-409) |
 | Product CI | 위 결과가 모두 success인지 확인하는 최종 필수 검사 후보 |
 
 ### 문서만 바뀐 PR (MEG-224)
 
-바뀐 파일이 모두 `docs/` 아래이거나 저장소 루트의 `*.md`인 PR은 **Product frontend E2E**를 건너뛴다. 나머지 job은 그대로 실행한다. 판정 규칙은 다음과 같다.
+바뀐 파일이 모두 `docs/` 아래이거나 저장소 루트의 `*.md`인 PR은 **Product frontend E2E (mock)** 과 **Product frontend E2E (notes)** 를 건너뛴다. 나머지 job은 그대로 실행한다. 판정 규칙은 다음과 같다.
 
 - 하위 폴더의 `.md`(예: 테스트 fixture)와 `.github/` 변경은 문서로 보지 않는다.
 - 이름이 바뀐 파일은 이전 경로도 같은 기준으로 본다. 코드를 `docs/`로 옮긴 PR은 문서만 바뀐 PR이 아니다.
 - GitHub API가 돌려준 파일 수가 PR의 `changed_files`와 다르면(3,000개 초과 등) 문서만 바뀐 PR로 보지 않는다.
 - main·staging push는 판정하지 않고 항상 모든 job을 실행한다.
 
-**Product CI**는 판정 job이 성공했고 결과가 "문서만 바뀐 PR"일 때에만 E2E의 skip을 성공으로 받는다. 그 밖의 skip·실패·취소는 지금처럼 실패다. 판정 job은 바뀐 파일 목록을 읽으려고 `pull-requests: read` 권한만 추가로 쓰고 PR 코드를 checkout하지 않는다.
+**Product CI**는 판정 job이 성공했고 결과가 "문서만 바뀐 PR"이고 E2E job 두 개가 모두 skip일 때에만 그 skip을 성공으로 받는다. 그 밖의 skip·실패·취소는 지금처럼 실패다. 판정 job은 바뀐 파일 목록을 읽으려고 `pull-requests: read` 권한만 추가로 쓰고 PR 코드를 checkout하지 않는다.
 
 ### 재현 명령과 미실행 방지
 
@@ -148,15 +149,23 @@ CI=true PLAYWRIGHT_JUNIT_OUTPUT_FILE=test-results/notes.xml npm run test:e2e:not
 python ../backend/scripts/check_test_report.py test-results/notes.xml
 ```
 
-notes 시험 일부는 Python의 Notion 변환기로 합성 입력을 만들므로 E2E job에도 uv·Python·백엔드 잠금 의존성을 설치한다. 원격 Notion이나 DB를 호출하지 않는다.
+notes 시험 일부는 Python의 Notion 변환기로 합성 입력을 만들므로 notes E2E job에도 uv·Python·백엔드 잠금 의존성을 설치한다. 원격 Notion이나 DB를 호출하지 않는다.
 
 각 테스트 명령이 성공한 뒤 JUnit 검사를 실행한다. 보고서 누락·파싱 오류·0개 testcase·skip·실패·error는 모두 거부한다. 필수 실행에만 적용하며 기본 로컬 pytest의 opt-in 동작은 바꾸지 않는다. 테스트 수는 현재 커밋의 결과로 기록하며 과거 숫자를 하드코딩하지 않는다. `test.only`는 CI에서 거부한다.
 
 `test_account_issuance_local.py`는 별도 일회용 Supabase를 요구하므로 이 CI에서 명시적으로 제외한다. `e2e-deployed/`는 배포 주소·시험 계정을 요구하는 별도 실환경 검증이다. 두 항목은 Product CI 성공으로 검증됐다고 보고하지 않는다. Windows에서 심볼릭 링크 권한이 없어 로컬 백업 시험이 skip되면 보고서 검사도 실패한다. Ubuntu CI 결과와 구분하여 기록한다.
 
+### 실패한 E2E의 증거 (MEG-409)
+
+E2E job이 실패하면 실패한 시험의 `trace.zip`과 스크린샷을 `e2e-mock-failures-<시도 번호>` 또는 `e2e-notes-failures-<시도 번호>` artifact로 올리고 3일 뒤에 지운다. 성공하거나 취소되면 올리지 않는다. job 제한 시간을 넘긴 경우도 취소라서 남지 않는다.
+
+받은 `trace.zip`은 `npx playwright show-trace trace.zip`으로 연다.
+
+저장소가 공개라 GitHub에 로그인한 사람은 누구나 받을 수 있다. trace에는 화면, 시험이 주고받은 요청과 응답, 시험 소스가 담긴다. 그래서 E2E에는 합성 데이터만 쓰고, E2E job에 비밀값·실제 계정·배포 주소를 넣지 않는다. 넣어야 하는 시험은 이 job에 두지 않는다.
+
 ### 권한과 필수 검사 연결
 
-PR job은 `contents: read`만 사용한다. 운영 비밀값·GitHub Environment·OIDC·배포 권한을 제공하지 않는다. Actions는 전체 commit SHA에 고정하고 의존성은 잠금 파일로 설치한다. 결과 파일·브라우저 trace를 공개 아티팩트로 업로드하지 않는다. 기존 metadata의 `pull_request_target`에는 제품 코드를 추가하지 않는다.
+PR job은 `contents: read`만 사용한다. 운영 비밀값·GitHub Environment·OIDC·배포 권한을 제공하지 않는다. Actions는 전체 commit SHA에 고정하고 의존성은 잠금 파일로 설치한다. 결과 파일은 공개 아티팩트로 업로드하지 않는다. 예외는 실패한 E2E의 trace와 스크린샷이다(아래 "실패한 E2E의 증거"). 기존 metadata의 `pull_request_target`에는 제품 코드를 추가하지 않는다.
 
 사람이 실제 실행을 확인한 뒤 main ruleset에서 다음을 적용한다. 파일 병합만으로 자동 설정되지 않는다.
 

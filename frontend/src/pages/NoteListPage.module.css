@@ -7,38 +7,32 @@
 .message { padding: var(--space-4); }
 .linkButton { display: inline-flex; align-items: center; min-height: 44px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; line-height: 22px; font-weight: 600; cursor: pointer; text-decoration: underline; }
 
-/* 과목 칩과 "오늘의 퀴즈": 모바일은 위아래, PC는 한 줄 */
-.toolbar { display: block; }
-
-/* PC 폭(1024px 이상): 헤더는 화면 전체 폭이고 본문 열은 720px로 가운데에 둔다. 과목 칩과 "오늘의 퀴즈"는 한 줄이다 */
-@media (min-width: 1024px) {
-  .page { max-width: none; }
-  .main { max-width: 720px; margin-inline: auto; }
-  .heading { padding-inline: 0; }
-  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding-bottom: var(--space-4); }
-  .toolbar .filters, .toolbar .quiz { padding: 0; }
-  .quiz { flex-shrink: 0; }
-}
-
 .actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
-/* 사이드바가 있는 폭(1200px 이상, MEG-374·MEG-380). useSidebarLayout의 값과 같아야 한다.
+/* PC 폭(1024px 이상, MEG-374·MEG-380·MEG-398): 헤더는 화면 전체 폭이고 왼쪽에 사이드바가 있다. useWideLayout의 값과 같아야 한다.
    사이드바(248px)는 창 왼쪽 끝에 붙고, 목록은 최대 800px로 창 가운데에 둔다. 창이 좁으면 사이드바의 선에서 48px 띄운다.
    설명 패널(480px)이 열리면 목록의 왼쪽 선은 그대로 두고 폭만 줄인다. */
-@media (min-width: 1200px) {
-  .layout { --side: 248px; --left: max(296px, (100% - 800px) / 2); --right: 24px; display: flex; align-items: stretch; min-height: calc(100svh - var(--app-header-height)); }
-  .sidebarClosed { --side: 0px; --left: max(24px, (100% - 800px) / 2); }
+@media (min-width: 1024px) {
+  .page { max-width: none; }
+  .layout { --left: max(296px, (100% - 800px) / 2); --right: 24px; display: flex; align-items: stretch; min-height: calc(100svh - var(--app-header-height)); }
+  .sidebarClosed { --left: max(24px, (100% - 800px) / 2); }
   .panelOpen { --right: 504px; }
-  .main { flex: none; box-sizing: border-box; width: min(800px, 100% - var(--left) - var(--right)); max-width: none; margin: 0 0 0 calc(var(--left) - var(--side)); padding: var(--space-8) 0; }
+  .main { flex: none; box-sizing: border-box; width: min(800px, 100% - var(--left) - var(--right)); margin: 0 0 0 var(--left); padding: var(--space-8) 0; }
   .titleRow { display: flex; align-items: flex-start; gap: var(--space-4); }
   .titleRow .heading { flex: 1 1 0; min-width: 0; padding: 0 0 var(--space-3); overflow-wrap: anywhere; }
   .notes > a { padding-inline: 0; }
   .message { padding-inline: 0; }
+  /* 사이드바를 펼치고 접을 때만 함께 움직인다 */
+  .moving .main { transition: margin-left 0.2s ease, width 0.2s ease; }
 }
 
-/* 설명을 연 채 창을 1200px보다 줄였을 때 패널에 가리지 않게 한다 */
+/* 1200px(useRoomyListLayout)보다 좁으면 설명을 연 동안 사이드바가 접히고 목록이 왼쪽 24px부터 놓인다(MEG-398) */
 @media (min-width: 1024px) and (max-width: 1199.98px) {
-  .panelOpen .main { margin: 0 504px 0 24px; }
+  .panelOpen { --left: 24px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .moving .main { transition: none; }
 }
 
 /* 제목 줄의 높이를 바꾸지 않고 44px 누르는 영역을 둔다(위아래 여백 음수). 긴 과목 이름은 링크 왼쪽에서 줄을 바꾼다. */
