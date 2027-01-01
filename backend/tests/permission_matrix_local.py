@@ -150,14 +150,20 @@ def test_role_matrix(endpoint, role, case):
             assert body == {"show": False, "quiz_date": "2026-11-03", "kind": None}
         elif endpoint.id == "E41":
             assert body == {"quiz_date": "2026-11-03"}
+            assert case.sql("select prompt_choice from quiz_days "
+                            f"where user_id='{case.users[role]['id']}' and quiz_date='2026-11-03';") == "later"
         elif endpoint.id == "E42":
             assert body["correct_answer"] == "Synthetic answer" and body["your_answer"] is None
         elif endpoint.id == "E43":
             assert body["rating"] == "confused" and body["next_review_on"] == "2026-11-08"
         elif endpoint.id == "E44":
-            assert body == {"items": []}
+            assert [(i["id"], i["rating"], i["next_review_on"]) for i in body["items"]] == [
+                (case.users[role]["item"], "confused", "2026-11-10")]
         elif endpoint.id == "E45":
-            assert body == {"item_id": case.users[role]["item"]}
+            item = case.users[role]["item"]
+            assert body == {"item_id": item}
+            left = case.sql("select item_id from quiz_item_progress where next_review_on is not null order by 1;")
+            assert left.split() == [str(i) for i in range(69101, 69104) if i != item]
 
 
 @pytest.mark.parametrize("endpoint", [e for e in ENDPOINTS if e.access != "public" or e.id in ("E03", "E07")], ids=lambda e: e.id)
@@ -202,7 +208,9 @@ def test_foreign_quiz(endpoint, role, case):
     with case.client(role) as client:
         response = client.request(endpoint.method, path, **kwargs)
     verify_response(response, 404, "not_found")
-    case.assert_no_effect(before, offset)
+    # 이 두 API는 문항의 주인을 SQL 함수가 확인하므로 함수를 부르는 것까지는 정상이다. 데이터가 그대로인지는 똑같이 본다.
+    owner_checked = {"E43": ("quiz_rate_item",), "E45": ("quiz_remove_review",)}.get(endpoint.id, ())
+    case.assert_no_effect(before, offset, owner_checked_rpcs=owner_checked)
 
 
 @pytest.mark.parametrize("endpoint", [e for e in ENDPOINTS if e.method != "GET"], ids=lambda e: e.id)
