@@ -77,6 +77,7 @@ TRACES = (
     ("term_views", {"user_id": _ALL_USERS}),
     ("favorites", {"user_id": _ALL_USERS}),
     ("favorite_events", {"user_id": _ALL_USERS}),
+    ("note_favorites", {"user_id": _ALL_USERS}),
     ("quiz_sets", {"user_id": _ALL_USERS}),
     ("reports", {"user_id": _ALL_USERS}),
     ("ai_turns", {"user_id": _ALL_USERS}),
