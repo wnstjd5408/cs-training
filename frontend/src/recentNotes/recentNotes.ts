@@ -37,8 +37,10 @@ let state = emptyState(currentSession())
 const listeners = new Set<() => void>()
 const lists = new Set<RecentList>()
 const requests = createLatestRequest()
-// 응답을 기다리는 기록 요청. 같은 노트를 지우는 요청은 이것이 끝난 뒤에 보낸다.
-const recording = new Map<number, Promise<void>>()
+// 노트마다 응답을 기다리는 마지막 쓰기(기록, 지우기). 같은 노트의 다음 쓰기는 이것이 끝난 뒤에 보내 누른 순서를 지킨다.
+const writes = new Map<number, Promise<void>>()
+// 기록 응답을 기다리는 시간(ms). 연결이 멈췄을 때 같은 노트의 지우기까지 오래 멈추지 않게 한다.
+const RECORD_TIMEOUT = 10_000
 // 목록에서 눌러 옮겨 가는 노트. 그 노트 화면은 목록을 펼친 채로 연다.
 let carried: { session: number; noteId: number } | null = null
 
@@ -60,6 +62,12 @@ export function useRecentNotes(): State {
   const session = useSession()
   const current = useSyncExternalStore(subscribe, () => state)
   return current.session === session ? current : emptyState(session)
+}
+
+// 목록이나 지우기에서 로그인이 풀린 것을 알았는지. 이 값만 보는 화면은 목록이 바뀔 때 다시 그리지 않는다.
+export function useRecentLoginLost(): boolean {
+  const session = useSession()
+  return useSyncExternalStore(subscribe, () => state.session === session && state.loginRequired)
 }
 
 export function attachRecentList(list: RecentList): () => void {
@@ -95,37 +103,45 @@ export function refreshRecentNotes(): void {
   if ([...lists].some((list) => list.unfolded)) loadRecentNotes({ quiet: true })
 }
 
+// 앞선 쓰기가 끝나면 보낸다. 기다리는 사이 세션이 바뀌었으면 보내지 않는다. write는 실패를 스스로 처리한다.
+function enqueue(noteId: number, write: (isCurrent: () => boolean) => Promise<void>): Promise<void> {
+  const session = currentSession()
+  const isCurrent = () => currentSession() === session
+  const before = writes.get(noteId)
+  const settled = (before ? before.then(() => isCurrent() ? write(isCurrent) : undefined) : write(isCurrent)).then(() => {
+    if (writes.get(noteId) === settled) writes.delete(noteId)
+  })
+  writes.set(noteId, settled)
+  return settled
+}
+
 // 본 노트를 기록한다. 실패는 401을 포함해 알리지 않는다.
 export function recordRecentNote(noteId: number): void {
-  const session = currentSession()
-  const request = apiFetch<void>(`/api/recent-notes/${noteId}`, { method: 'PUT' }).then(() => {
-    if (currentSession() === session) refreshRecentNotes()
-  }, () => {})
-  const settled = Promise.all([recording.get(noteId), request]).then(() => {
-    if (recording.get(noteId) === settled) recording.delete(noteId)
-  })
-  recording.set(noteId, settled)
+  void enqueue(noteId, (isCurrent) => apiFetch<void>(`/api/recent-notes/${noteId}`, { method: 'PUT', signal: AbortSignal.timeout(RECORD_TIMEOUT) }).then(() => {
+    if (isCurrent()) refreshRecentNotes()
+  }, () => {}))
 }
 
 // 지워졌는지 알 수 없는 실패인지. 서버가 지우기 전에 거절한 응답은 아니다.
 const isUncertain = (error: unknown) => !['forbidden', 'origin_not_allowed', 'not_found', 'rate_limited', 'maintenance'].some((code) => isApiError(error, code))
 
-export async function removeRecentNote(noteId: number): Promise<void> {
-  const session = currentSession()
-  if (state.session !== session || state.removing.has(noteId)) return
+export function removeRecentNote(noteId: number): void {
+  if (state.session !== currentSession() || state.removing.has(noteId)) return
   update({ removing: withId(state.removing, noteId), removeFailed: withoutId(state.removeFailed, noteId) })
-  await recording.get(noteId)
-  if (currentSession() !== session) return
+  void enqueue(noteId, (isCurrent) => sendRemove(noteId, isCurrent))
+}
+
+async function sendRemove(noteId: number, isCurrent: () => boolean): Promise<void> {
   try {
     await apiFetch<void>(`/api/recent-notes/${noteId}`, { method: 'DELETE' })
   } catch (error) {
-    if (currentSession() !== session) return
+    if (!isCurrent()) return
     if (isLoginRequired(error)) return loseLogin()
     update({ removing: withoutId(state.removing, noteId), removeFailed: withId(state.removeFailed, noteId) })
     if (isUncertain(error)) refreshRecentNotes()
     return
   }
-  if (currentSession() !== session) return
+  if (!isCurrent()) return
   // 지우기 전에 보낸 목록 요청의 응답에는 이 노트가 남아 있을 수 있어 버린다.
   requests.begin()
   update({

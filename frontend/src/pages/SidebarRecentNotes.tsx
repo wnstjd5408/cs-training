@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import type { MouseEvent, RefObject } from 'react'
+import type { KeyboardEvent, MouseEvent, RefObject } from 'react'
 import { Link } from 'react-router'
 import { Button } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
@@ -13,7 +13,7 @@ import styles from './NoteListSidebar.module.css'
 
 // 펼쳤을 때 보이는 노트 수(PRD v0.2 AC-4)
 const SHOWN = 5
-// 줄이 없어진 뒤 ×를 받지 않는 시간(ms). 두 번 눌러 올라온 줄의 기록까지 지우지 않게 한다.
+// 줄의 자리가 바뀐 뒤 ×를 받지 않는 시간(ms). 그 자리에 새로 온 다른 노트의 기록을 지우지 않게 한다.
 const REMOVE_PAUSE = 500
 const pauseEnd = () => performance.now() + REMOVE_PAUSE
 
@@ -86,23 +86,28 @@ export function SidebarRecentNotes({ currentNoteId, onLoginRequired, toggleRef }
   const idsKey = ids.join()
   useLayoutEffect(() => {
     const now = idsKey === '' ? [] : idsKey.split(',').map(Number)
-    if (lastIds.current.some((id) => !now.includes(id))) pausedUntil.current = pauseEnd()
+    if (lastIds.current.some((id, index) => now[index] !== id)) pausedUntil.current = pauseEnd()
     lastIds.current = now
     const last = pressed.current
     if (!last || now.includes(last.id)) return
     pressed.current = null
     // 그 사이 다른 곳으로 옮긴 포커스는 빼앗지 않는다.
     if (document.activeElement !== document.body) return
-    const target = last.order.map((id) => rootRef.current?.querySelector<HTMLElement>(`[data-remove-note="${id}"]`)).find(Boolean)
+    const target = last.order.filter((id) => !removing.has(id)).map((id) => rootRef.current?.querySelector<HTMLElement>(`[data-remove-note="${id}"]`)).find(Boolean)
     ;(target ?? foldRef.current)?.focus({ preventScroll: true })
-  }, [idsKey])
+  }, [idsKey, removing])
 
   // pressedAt은 누른 시각(event.timeStamp)이고 performance.now()와 같은 기준이다.
   function remove(item: RecentNote, pressedAt: number) {
     if (removing.has(item.id) || pressedAt < pausedUntil.current) return
     const at = ids.indexOf(item.id)
     pressed.current = { id: item.id, order: [...ids.slice(at + 1), ...ids.slice(0, at).reverse()] }
-    void removeRecentNote(item.id)
+    removeRecentNote(item.id)
+  }
+
+  // Enter를 누르고 있으면 브라우저가 누르기를 되풀이한다. 포커스가 다음 ×로 가므로 기록이 차례로 지워지지 않게 막는다.
+  function keepSingle(event: KeyboardEvent) {
+    if (event.repeat) event.preventDefault()
   }
 
   // 새 탭으로 여는 누르기는 이 화면을 옮기지 않는다.
@@ -134,7 +139,7 @@ export function SidebarRecentNotes({ currentNoteId, onLoginRequired, toggleRef }
                 <span className={cx(styles.name, styles.clip)}>{item.title}</span>
               </Link>
               <button type="button" className={styles.remove} data-remove-note={item.id} aria-label={M.removeNote(item.title)} title={M.remove}
-                aria-disabled={removing.has(item.id) || undefined} onClick={(event) => remove(item, event.timeStamp)}><SidebarIcon name="close" /></button>
+                aria-disabled={removing.has(item.id) || undefined} onKeyDown={keepSingle} onClick={(event) => remove(item, event.timeStamp)}><SidebarIcon name="close" /></button>
               {removeFailed.has(item.id) ? <p className={styles.removeError} role="alert">{M.removeFailed}</p> : null}
             </li>)}
           </ul> : null}

@@ -41,6 +41,8 @@ class Server {
         return route.fulfill({ json: this.meBody() })
       }
       if (path === '/api/auth/logout') { this.role = 'visitor'; return route.fulfill({ status: 204 }) }
+      if (path === '/api/auth/login') { this.role = 'member'; return route.fulfill({ json: { user: { role: 'member', display_name: '합성 사용자' } } }) }
+      if (path === '/api/ai/explanations') return route.fulfill({ status: 409, json: { error: { ...error('conflict').error, detail: 'stale_revision' } } })
       if (path === '/api/favorites') return route.fulfill({ json: { favorites: [{ term: { id: 2, label: 'DNS' }, favorited_at: '2026-12-29T10:00:00Z' }] } })
       if (path === '/api/notes') return route.fulfill({ json: { subjects: [subject], notes: [11, 12, 13].map((id) => ({ id, title: title(id), studied_on: null, subjects: [subject] })) } })
       if (path.startsWith('/api/notes/')) {
@@ -95,6 +97,19 @@ async function unfold(page: Page, ids: number[]) {
 }
 const recorded = (server: Server, id: number) => expect.poll(() => server.count(`PUT /api/recent-notes/${id}`))
 
+async function logout(page: Page) {
+  await page.getByRole('button', { name: '내 계정' }).click()
+  await page.getByRole('menuitem', { name: '로그아웃' }).click()
+}
+// 새로 고치지 않고 로그인한다. 합성 서버는 계정을 가리지 않는다.
+async function loginInApp(page: Page) {
+  await goInApp(page, '/login')
+  await page.getByLabel('이메일').fill('member@example.test')
+  await page.getByLabel('비밀번호').fill('example-password')
+  await page.getByRole('main').getByRole('button', { name: '로그인' }).click()
+  await expect(page.getByRole('button', { name: '내 계정' })).toBeVisible()
+}
+
 test.use({ viewport: { width: 1520, height: 900 } })
 
 test.describe('기록', () => {
@@ -144,6 +159,30 @@ test.describe('기록', () => {
     await page.goBack()
     await recorded(server, 11).toBe(2)
     expect(server.views).toEqual([11, 12])
+  })
+
+  test('AC-1 같은 화면에서 노트를 다시 불러와도 기록은 한 번이다', async ({ page }) => {
+    const server = await start(page, '/notes/11')
+    await recorded(server, 11).toBe(1)
+    await page.locator('[data-note-body] p').first().click({ clickCount: 3 })
+    await page.getByRole('button', { name: 'AI 설명', exact: true }).click()
+    await expect(page.getByRole('button', { name: '노트 다시 불러오기' })).toBeVisible()
+    const before = server.count('GET /api/notes/11') // 개발 모드는 처음에 두 번 부른다
+    await page.getByRole('button', { name: '노트 다시 불러오기' }).click()
+    await expect.poll(() => server.count('GET /api/notes/11')).toBeGreaterThan(before)
+    await expect(page.locator('[data-note-body]')).toBeVisible()
+    await page.waitForTimeout(200)
+    expect(server.count('PUT /api/recent-notes/11')).toBe(1)
+  })
+
+  test('AC-1 비로그인으로 읽다가 로그인하고 노트로 돌아오면 한 번 기록한다', async ({ page }) => {
+    const server = await start(page, '/notes/11', (each) => { each.role = 'visitor' })
+    await expect(heading(page)).toHaveText(title(11))
+    await loginInApp(page)
+    await goInApp(page, '/notes/11')
+    await recorded(server, 11).toBe(1)
+    await page.waitForTimeout(200)
+    expect(server.count('PUT /api/recent-notes/11')).toBe(1)
   })
 
   for (const [status, code] of [[401, 'login_required'], [429, 'rate_limited'], [503, 'maintenance'], [500, 'internal_error']] as const) {
@@ -415,7 +454,145 @@ test.describe('지우기', () => {
   })
 })
 
+test.describe('지우기가 겹칠 때', () => {
+  test('AC-1·AC-6 지우는 중인 노트를 열면 지우기가 끝난 뒤에 기록해 목록에 남는다', async ({ page }) => {
+    const held = gate()
+    const server = await start(page, '/notes/11', (each) => { each.views = [21, 22]; each.remove = async (route) => { await held.opened; return each.store(route) } })
+    await recorded(server, 11).toBe(1)
+    await unfold(page, [21, 22])
+    await removeButton(page, 21).click()
+    await rows(page).first().click()
+    await expect(heading(page)).toHaveText(title(21))
+    await page.waitForTimeout(200)
+    expect(server.count('PUT /api/recent-notes/21')).toBe(0)
+    held.open()
+    await recorded(server, 21).toBe(1)
+    await expect.poll(() => server.views).toEqual([21, 11, 22])
+    await expect(rows(page)).toHaveText([11, 22].map(title))
+  })
+
+  test('AC-6 Enter를 누르고 있어도 한 줄만 지운다', async ({ page }) => {
+    const server = await start(page, '/', (each) => { each.views = [21, 22, 23] })
+    await unfold(page, [21, 22, 23])
+    await removeButton(page, 21).focus()
+    await page.keyboard.down('Enter')
+    await expect(removeButton(page, 22)).toBeFocused()
+    await pause(page)
+    await page.keyboard.down('Enter') // 누르고 있을 때의 되풀이(repeat)다
+    await page.keyboard.down('Enter')
+    await page.waitForTimeout(200)
+    await page.keyboard.up('Enter')
+    expect(server.views).toEqual([22, 23])
+  })
+
+  test('AC-6 이어서 누른 두 줄의 응답이 거꾸로 와도 포커스를 잃지 않는다', async ({ page }) => {
+    const held = gate()
+    const server = await start(page, '/', (each) => { each.views = [21, 22]; each.remove = async (route) => { if (route.request().url().endsWith('/21')) await held.opened; return each.store(route) } })
+    await unfold(page, [21, 22])
+    await removeButton(page, 21).click()
+    await removeButton(page, 22).click()
+    await expect(rows(page)).toHaveText([title(21)])
+    await expect(fold(page)).toBeFocused()
+    held.open()
+    await expect(rows(page)).toHaveCount(0)
+    await expect(fold(page)).toBeFocused()
+    expect(server.views).toEqual([])
+  })
+
+  test('AC-6 새 줄이 위에 끼어들어 줄이 밀린 직후의 ×는 받지 않는다', async ({ page }) => {
+    const server = await start(page, '/', (each) => { each.views = [21, 22] })
+    await unfold(page, [21, 22])
+    server.views = [23, 21, 22] // 다른 기기에서 본 노트
+    // 줄이 밀리는 순간 그 자리(첫 줄)의 ×를 누른다.
+    await page.evaluate(() => new MutationObserver((_, observer) => {
+      const first = document.querySelector<HTMLElement>('[data-remove-note]')
+      if (first?.dataset.removeNote === '23') { observer.disconnect(); setTimeout(() => first.click(), 50) }
+    }).observe(document.body, { childList: true, subtree: true }))
+    await rows(page).nth(1).click()
+    await expect(rows(page)).toHaveText([23, 21].map(title))
+    await page.waitForTimeout(300)
+    expect(server.calls.filter((call) => call.startsWith('DELETE'))).toEqual([])
+  })
+
+  test('AC-6 지우는 사이 목록을 접었다 펴도 지운 노트가 돌아오지 않는다', async ({ page }) => {
+    const listed = gate()
+    const removed = gate()
+    const server = await start(page, '/', (each) => { each.views = [21, 22] })
+    await unfold(page, [21, 22])
+    const old = server.listBody()
+    server.remove = async (route) => { await removed.opened; return server.store(route) }
+    await removeButton(page, 21).click()
+    server.list = async (route) => { await listed.opened; return route.fulfill({ json: old }) }
+    await fold(page).click()
+    await fold(page).click()
+    await expect.poll(() => server.count('GET /api/recent-notes')).toBe(2)
+    await fold(page).click()
+    removed.open()
+    await expect.poll(() => server.views).toEqual([22])
+    await page.waitForTimeout(200)
+    listed.open()
+    await page.waitForTimeout(200)
+    // 다시 펼쳤을 때 새 응답이 오기 전에도 지난 목록에 21이 없다.
+    server.list = () => new Promise(() => {})
+    await fold(page).click()
+    await expect(rows(page)).toHaveText([title(22)])
+  })
+
+  test('AC-6 터치로 누르면 지운다', async ({ browser }) => {
+    const page = await browser.newPage({ baseURL: 'http://127.0.0.1:4184', viewport: { width: 1100, height: 900 }, hasTouch: true, isMobile: true })
+    const server = await start(page, '/', (each) => { each.views = [21, 22] })
+    await fold(page).tap()
+    await removeButton(page, 21).tap()
+    await expect(rows(page)).toHaveText([title(22)])
+    expect(server.views).toEqual([22])
+    await page.close()
+  })
+})
+
 test.describe('계정', () => {
+  for (const late of ['목록', '기록', '지우기'] as const) {
+    test(`AC-9 계정을 바꾼 뒤 늦게 온 이전 계정의 ${late} 응답은 새 계정의 목록을 바꾸지 않는다`, async ({ page }) => {
+      const held = gate()
+      const server = await start(page, '/notes/11', (each) => {
+        each.views = [21, 22]
+        if (late === '기록') each.record = async (route) => { await held.opened; return route.fulfill({ status: 204 }) }
+      })
+      await recorded(server, 11).toBe(1)
+      const old = server.listBody()
+      await unfold(page, server.views.filter((id) => id !== 11))
+      if (late === '목록') {
+        server.list = async (route) => { await held.opened; return route.fulfill({ json: old }) }
+        await fold(page).click()
+        await fold(page).click()
+        await expect.poll(() => server.count('GET /api/recent-notes')).toBe(2)
+      }
+      if (late === '지우기') {
+        server.remove = async (route) => { await held.opened; return route.fulfill({ status: 204 }) }
+        await removeButton(page, 21).click()
+        await expect.poll(() => server.count('DELETE /api/recent-notes/21')).toBe(1)
+      }
+      await logout(page)
+      await expect(page.getByRole('button', { name: '내 계정' })).toHaveCount(0)
+      // 새 계정도 21을 봤다. 이전 계정의 지우기가 이 줄을 빼면 안 된다.
+      server.views = [21, 31]
+      server.record = null
+      const pending = gate()
+      server.list = async (route) => { if (late === '목록') await pending.opened; return route.fulfill({ json: server.listBody() }) }
+      await loginInApp(page)
+      await goInApp(page, '/')
+      await expect(heading(page)).toHaveText('전체 노트')
+      await fold(page).click()
+      if (late !== '목록') await expect(rows(page)).toHaveText([21, 31].map(title))
+      const lists = server.count('GET /api/recent-notes')
+      held.open()
+      await page.waitForTimeout(300)
+      await expect(page.getByText(title(22))).toHaveCount(0)
+      expect(server.count('GET /api/recent-notes')).toBe(lists)
+      pending.open()
+      await expect(rows(page)).toHaveText([21, 31].map(title))
+    })
+  }
+
   test('AC-9 로그아웃하면 목록이 바로 비고, 늦게 온 응답도 보이지 않는다', async ({ page }) => {
     const held = gate()
     const server = await start(page, '/notes/11', (each) => { each.views = [21, 22] })
@@ -438,6 +615,25 @@ test.describe('계정', () => {
     await expect(fold(page)).toHaveCount(0)
     // 이전 사용자의 역할로 새 기록을 보내지 않는다.
     expect(server.count('PUT /api/recent-notes/11')).toBe(1)
+  })
+
+  test('AC-9 로그아웃한 뒤 이전 목록 요청이 늦게 401로 끝나도 로그인 안내를 열지 않는다', async ({ page }) => {
+    const held = gate()
+    const server = await start(page, '/notes/11', (each) => { each.views = [21, 22] })
+    await recorded(server, 11).toBe(1)
+    await unfold(page, [21, 22])
+    server.list = async (route) => { await held.opened; return route.fulfill({ status: 401, json: error('login_required') }) }
+    await fold(page).click()
+    await fold(page).click()
+    await expect.poll(() => server.count('GET /api/recent-notes')).toBe(2)
+    server.me = () => new Promise(() => {}) // 로그인 상태를 다시 읽는 중이라 사이드바에 항목이 아직 있다
+    await logout(page)
+    await expect.poll(() => server.count('POST /api/auth/logout')).toBe(1)
+    await expect(rows(page)).toHaveCount(0)
+    held.open()
+    await page.waitForTimeout(300)
+    await expect(login(page)).toHaveCount(0)
+    await expect(fold(page)).toBeVisible()
   })
 
   for (const action of ['목록', '지우기'] as const) {
