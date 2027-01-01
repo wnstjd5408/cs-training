@@ -514,9 +514,9 @@ test('AC-4 점검 10 메뉴·단축키·기호 치기로 바꾼 서식을 Ctrl+Z
 test('AC-9 본문이 비면 저장하지 않고 필수 입력을 알린다', async ({ page }) => {
   await openNewNote(page)
   await page.getByRole('textbox', { name: '제목' }).fill('합성 제목')
-  await page.getByLabel('학습일').fill('2026-11-27')
+  await page.getByLabel('작성일').fill('2026-11-27')
   await page.getByRole('button', { name: '저장' }).click()
-  await expect(page.getByText('제목, 학습일, 본문을 입력해 주세요.')).toBeVisible()
+  await expect(page.getByText('제목, 작성일, 본문을 입력해 주세요.')).toBeVisible()
   await expect(page).toHaveURL(/\/admin\/notes\/new$/)
   await expect(body(page)).toHaveAttribute('aria-required', 'true')
 })

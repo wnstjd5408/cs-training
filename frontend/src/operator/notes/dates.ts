@@ -1,4 +1,4 @@
-// 학습일 입력(MEG-397)의 날짜 계산. 날짜는 모두 `YYYY-MM-DD` 문자열이고, 시간대에 흔들리지 않게 UTC로만 계산한다.
+// 작성일 입력(MEG-397)의 날짜 계산. 날짜는 모두 `YYYY-MM-DD` 문자열이고, 시간대에 흔들리지 않게 UTC로만 계산한다.
 export type ParsedDate = { ok: true; value: string } | { ok: false; reason: 'format' | 'missing' }
 
 const pad = (value: number, length: number) => String(value).padStart(length, '0')
