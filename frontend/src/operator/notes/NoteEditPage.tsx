@@ -11,6 +11,8 @@ import { operatorPaths } from '../../routes/paths.ts'
 import { MarkdownEditor } from '../editor/MarkdownEditor.tsx'
 import { useMaintenance } from '../../maintenance/useMaintenance.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
+import { DateField } from './DateField.tsx'
+import { checkDate } from './dates.ts'
 import { NoteDeleteDialog } from './NoteDeleteDialog.tsx'
 import { NoteDraftDialog } from './NoteDraftDialog.tsx'
 import { allowDrafts, readDraft, registerDraftFlush, removeDraft, writeDraft } from './noteDrafts.ts'
@@ -125,6 +127,7 @@ function NoteForm({ note, onReload }: NoteFormProps) {
   const creating = note === null
   const noteId = note?.id ?? null
   const formRef = useRef<HTMLFormElement>(null)
+  const dateRef = useRef<HTMLInputElement>(null)
   // 서버에 저장된 값(새 노트는 빈 값). 이 값과 다르면 「저장 안 됨」이다.
   const [saved] = useState<Fields>(() => ({ title: note?.title ?? '', studiedOn: note?.studiedOn ?? '', body: note?.body ?? '' }))
   const [title, setTitle] = useState(saved.title)
@@ -144,6 +147,7 @@ function NoteForm({ note, onReload }: NoteFormProps) {
   // 화면을 떠날 때 마지막 입력을 바로 보관하려고 최신 값을 둔다(1초 기다리는 사이에 떠나도 잃지 않게).
   const latest = useRef({ title: saved.title, studiedOn: saved.studiedOn, body: saved.body, dirty: false, offer: false, baseRevision: note?.revision ?? null })
   const [error, setError] = useState('')
+  const [dateError, setDateError] = useState('')
   const [conflict, setConflict] = useState(false)
   const [busy, setBusy] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
@@ -229,7 +233,7 @@ function NoteForm({ note, onReload }: NoteFormProps) {
   useEffect(() => {
     if (offer === null && hadOffer.current) {
       hadOffer.current = false
-      formRef.current?.querySelector<HTMLInputElement>('input:not([type="date"])')?.focus()
+      formRef.current?.querySelector<HTMLInputElement>('input')?.focus()
     }
   }, [offer])
 
@@ -251,15 +255,26 @@ function NoteForm({ note, onReload }: NoteFormProps) {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
-    if (!title.trim() || !studiedOn || !body.trim()) {
+    if (!title.trim() || !studiedOn.trim() || !body.trim()) {
       setError(MESSAGES.required)
       return
     }
+    // Ctrl+S는 칸을 벗어나지 않고 저장하므로 여기서도 날짜를 고치고 검사한다.
+    const date = checkDate(studiedOn)
+    setDateError(date.error)
+    if (date.error) {
+      setError('')
+      // 오류 줄까지 그린 뒤 칸을 보인다. 위쪽 저장 막대에 가리지 않는 여백은 CSS(scroll-margin)가 준다.
+      dateRef.current?.focus({ preventScroll: true })
+      requestAnimationFrame(() => dateRef.current?.scrollIntoView({ block: 'nearest' }))
+      return
+    }
+    setStudiedOn(date.value)
     setBusy(true)
     setError('')
     setConflict(false)
     try {
-      await saveNote(operatorFetch, noteId, { title: title.trim(), studiedOn, body }, baseRevision)
+      await saveNote(operatorFetch, noteId, { title: title.trim(), studiedOn: date.value, body }, baseRevision)
       doneRef.current = true
       // 찾은 초안을 아직 고르지 않고 저장했으면(Ctrl+S 등) 그 초안은 남겨 둔다. 사람이 고르지 않은 초안을 지우지 않는다.
       if (!offer) removeDraft(noteId)
@@ -367,14 +382,16 @@ function NoteForm({ note, onReload }: NoteFormProps) {
           setTitle(event.target.value)
         }}
       />
-      <TextField
+      <DateField
         label="학습일"
-        type="date"
         required
+        inputRef={dateRef}
         value={studiedOn}
-        onChange={(event) => {
-          latest.current = { ...latest.current, studiedOn: event.target.value }
-          setStudiedOn(event.target.value)
+        error={dateError}
+        onErrorChange={setDateError}
+        onChange={(next) => {
+          latest.current = { ...latest.current, studiedOn: next }
+          setStudiedOn(next)
         }}
       />
       <MarkdownEditor
