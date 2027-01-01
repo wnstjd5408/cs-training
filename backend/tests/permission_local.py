@@ -33,7 +33,8 @@ PUBLIC_TABLES = (
     "profiles", "subjects", "notes", "note_subjects", "note_sources", "note_images",
     "terms", "glossary_entries", "glossary_images", "term_views", "favorites",
     "favorite_events", "ai_explanations", "ai_usage_ledger", "quiz_sets",
-    "quiz_set_terms", "quiz_items", "quiz_answers", "quiz_followups", "reports",
+    "quiz_set_terms", "quiz_items", "quiz_answers", "quiz_followups",
+    "quiz_item_progress", "quiz_days", "quiz_day_reviews", "reports",
     "storage_delete_jobs",
 )
 
