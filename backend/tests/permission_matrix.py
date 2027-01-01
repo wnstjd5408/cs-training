@@ -41,6 +41,8 @@ ENDPOINTS = (
     Endpoint("E25", "GET", "/api/admin/reports", 200, "operator"),
     Endpoint("E26", "PATCH", "/api/admin/reports/{report_id}", 200, "operator"),
     Endpoint("E33", "GET", "/api/favorites", 200, "login"),
+    Endpoint("E35", "GET", "/api/note-favorites", 200, "login"),
+    Endpoint("E36", "PUT", "/api/note-favorites/{note_id}", 200, "login"),
     Endpoint("E37", "GET", "/api/quiz/prompt", 200, "login"),
     Endpoint("E38", "PUT", "/api/quiz/prompt", 200, "login"),
     Endpoint("E39", "POST", "/api/quiz/items/{item_id}/reveal", 200, "login"),
