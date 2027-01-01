@@ -18,6 +18,9 @@ import { useLoginPrompt } from '../loginPrompt/useLoginPrompt.ts'
 import { NoteBody } from '../notes/NoteBody.tsx'
 import { sourceRangeOfSelection } from '../notes/selection.ts'
 import { useMaintenance } from '../maintenance/useMaintenance.ts'
+import { refreshRecentNotes } from '../recentNotes/recentNotes.ts'
+import { useRecentNotesShown } from '../recentNotes/useRecentNotesShown.ts'
+import { useRecordRecentNote } from '../recentNotes/useRecordRecentNote.ts'
 import { userPaths } from '../routes/paths.ts'
 import type { ExplainTarget } from '../ai/explain.ts'
 import { AgentPanel } from '../agent/AgentPanel.tsx'
@@ -34,6 +37,7 @@ import { useAgentSource } from '../agent/useAgentSource.ts'
 import type { OpenSource } from '../agent/useAgentSource.ts'
 import { NoteListSidebar, SidebarToggle } from './NoteListSidebar.tsx'
 import { SidebarFavorites } from './SidebarFavorites.tsx'
+import { SidebarRecentNotes } from './SidebarRecentNotes.tsx'
 import { SidebarIcon } from './SidebarIcon.tsx'
 import { useSidebarClosed } from './sidebarState.ts'
 import { useSidebarSubjects } from './sidebarSubjects.ts'
@@ -181,6 +185,14 @@ function NoteRead({ noteId }: { noteId: string }) {
 
   const note = current && 'data' in current ? current.data : null
 
+  // 본문이 뜬 노트를 기록한다(MEG-416). 사이드바가 없는 폭에서도 기록한다.
+  useRecordRecentNote(note?.id ?? null)
+  // 비공개가 됐거나 삭제된 노트면 펼쳐 둔 최근 본 노트에서도 그 줄을 없앤다.
+  const missing = current !== null && 'error' in current && current.error === 'not_found'
+  useEffect(() => {
+    if (missing) refreshRecentNotes()
+  }, [missing])
+
   const noteRevision = note?.revision
   const noteBody = note?.body_markdown
   const loginStatus = auth.status
@@ -304,6 +316,7 @@ function NoteRead({ noteId }: { noteId: string }) {
     focusFallback: () => [foldRef.current, toggleRef.current, articleRef.current, mainRef.current?.querySelector<HTMLElement>('a[href], button') ?? null],
   })
   const favoritesShown = auth.role !== 'visitor' && !favorites.loginRequired
+  const recentShown = useRecentNotesShown()
   // 오른쪽 자리에는 한 번에 하나만 연다(PC 폭에서는 모달이 아니라 다른 것을 연 채로 누를 수 있다). 곧 열 것(keep)만 두고 모두 닫는다.
   function closeOthers(keep?: 'agent' | 'favorite') {
     setOpenTerm(null)
@@ -455,6 +468,13 @@ function NoteRead({ noteId }: { noteId: string }) {
     openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })
   }
 
+  // 최근 본 노트를 불러오거나 지우다가 로그인이 풀린 것을 알았을 때
+  const askRecentLogin = () => {
+    closeOthers()
+    side.leavePeek()
+    openLoginPrompt()
+  }
+
   return <div className={pageClass} style={pageStyle}>
     <AppHeader title="CS 학습 노트" backTo={userPaths.noteList} backLabel="목록" wide stickyOnWide
       leadAction={wide ? <SidebarToggle {...side.toggleProps} controls={sidebarId} concealed={agentFullscreen} /> : null} actions={
@@ -467,7 +487,8 @@ function NoteRead({ noteId }: { noteId: string }) {
       quiz={auth.role === 'visitor'
         ? <button type="button" className={sidebarStyles.row} onClick={(event) => askQuizLogin(event.currentTarget)}>{quizRow}</button>
         : <Link className={sidebarStyles.row} to={userPaths.quiz}>{quizRow}</Link>}
-      favorites={favoritesShown ? <SidebarFavorites favorites={sidebarFavorites} panelId={termOpen ? panelId : favoritePanelId} foldRef={foldRef} /> : null} /> : null}
+      favorites={favoritesShown ? <SidebarFavorites favorites={sidebarFavorites} panelId={termOpen ? panelId : favoritePanelId} foldRef={foldRef} /> : null}
+      recentNotes={recentShown ? <SidebarRecentNotes currentNoteId={valid ? Number(noteId) : null} onLoginRequired={askRecentLogin} toggleRef={toggleRef} /> : null} /> : null}
     <main ref={mainRef} className={styles.main} aria-busy={valid && !current} inert={agentFullscreen}>
       {!valid || (current && 'error' in current && current.error === 'not_found')
         ? <StateMessage kind="empty" title={MESSAGES.notFound} headingLevel={2}

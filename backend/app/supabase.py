@@ -477,6 +477,37 @@ class SupabaseClient:
             return True
         return bool(self._select("terms", {"id": f"eq.{int(term_id)}", "select": "id", "limit": "1"}))
 
+    def list_recent_notes(self, user_id: str) -> list[dict[str, Any]]:
+        """E37: 그 사용자가 본 공개 노트를 최근에 본 순서로 읽는다. 행은 {notes: {id, title}}이다.
+
+        비공개 노트는 기록을 둔 채 목록에서만 뺀다. 보관하는 기록이 20개 이하라 나눠 읽지 않는다.
+        """
+        return self._select("note_views", {
+            "user_id": f"eq.{uuid.UUID(user_id)}",
+            "notes.is_published": "eq.true",
+            "select": "notes!inner(id,title)",
+            "order": "viewed_at.desc,note_id.desc",
+        })
+
+    def record_note_view(self, user_id: str, note_id: int, keep: int) -> bool:
+        """E38: 본 시각을 지금으로 남기고 최근 keep개만 둔다. 공개 노트가 아니면(비공개·삭제·없음) 기록하지 않고 False다."""
+        payload = {"p_user_id": str(uuid.UUID(user_id)), "p_note_id": int(note_id), "p_keep": int(keep)}
+        recorded = self.rpc("note_view_record", payload)
+        if not isinstance(recorded, bool):
+            raise SupabaseConfigError("rpc note_view_record returned an unexpected value")
+        return recorded
+
+    def delete_note_view(self, user_id: str, note_id: int) -> None:
+        """E39: 그 사용자의 그 노트 기록만 지운다. 기록이 없어도 오류가 아니다."""
+        response = self._db_request(
+            "DELETE",
+            "/note_views",
+            params={"user_id": f"eq.{uuid.UUID(user_id)}", "note_id": f"eq.{int(note_id)}"},
+            headers=self._db_headers(),
+        )
+        if response.status_code not in (200, 204):
+            raise SupabaseConfigError(f"note_views delete status {response.status_code}")
+
     def report_target_exists(self, target_type: str, target_id: int, user_id: str) -> bool:
         """E10: 신고할 수 있는 대상인지. 그 사용자가 신고할 수 있는 것만 True다(없는 것과 볼 수 없는 것을 구분하지 않는다).
 
