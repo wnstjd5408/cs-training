@@ -26,6 +26,8 @@ export function mockError(status: number, code: string, message: string, detail?
 const loginRequired = () => mockError(401, 'login_required', 'Login is required')
 const notFound = () => mockError(404, 'not_found', 'Resource not found')
 
+const publicNotes = () => readNoteList(null).notes.filter((note) => note.is_published !== false)
+
 // 운영자 API의 가짜 응답이 맨 앞에서 부른다. 서버처럼 방문자는 401 login_required, 일반 사용자는 403 forbidden을 돌려주고,
 // 운영자면 null이라 그대로 이어서 처리한다(backend/app/auth.py의 require_operator와 같은 규칙이다).
 //   handle: () => operatorOnly() ?? { status: 200, body: ... }
@@ -44,6 +46,8 @@ const ACCOUNTS = {
 
 // E06 예시 2의 용어 7을 즐겨찾기했는지. 가짜 응답이 흉내 낸다.
 let favoriteTerm7 = false
+// E38로 기록한 최근 본 노트의 id. 앞이 가장 최근이다.
+let recentNoteIds: number[] = []
 // E10 가짜 응답이 같은 대상의 재신고(200)를 흉내 내려고 기억하는 신고 대상. 새로 고치면 비워진다.
 const reportedTargets = new Set<string>()
 
@@ -316,6 +320,36 @@ const routes: Route[] = [
       if (termId !== '7') return notFound()
       favoriteTerm7 = Boolean((body as { favorited?: boolean } | undefined)?.favorited)
       return { status: 200, body: { term_id: 7, is_favorite: favoriteTerm7 } }
+    },
+  },
+  // E37 최근 본 노트 목록, E38 기록, E39 지우기. 비공개 노트는 기록하지 않고 목록에도 없다.
+  {
+    method: 'GET',
+    pattern: /^\/api\/recent-notes$/,
+    handle: () => {
+      if (getMockSession() === 'visitor') return loginRequired()
+      const open = publicNotes()
+      return { status: 200, body: { notes: recentNoteIds.flatMap((id) => open.filter((note) => note.id === id).map(({ title }) => ({ id, title }))) } }
+    },
+  },
+  {
+    method: 'PUT',
+    pattern: /^\/api\/recent-notes\/(\d+)$/,
+    handle: (_, [noteId]) => {
+      if (getMockSession() === 'visitor') return loginRequired()
+      const id = Number(noteId)
+      if (!publicNotes().some((note) => note.id === id)) return notFound()
+      recentNoteIds = [id, ...recentNoteIds.filter((each) => each !== id)].slice(0, 20)
+      return { status: 204 }
+    },
+  },
+  {
+    method: 'DELETE',
+    pattern: /^\/api\/recent-notes\/(\d+)$/,
+    handle: (_, [noteId]) => {
+      if (getMockSession() === 'visitor') return loginRequired()
+      recentNoteIds = recentNoteIds.filter((each) => each !== Number(noteId))
+      return { status: 204 }
     },
   },
   // E24 계정 발급(POST /api/admin/users, 운영자만). 요청 본문은 백엔드 CreateAccountRequest와 같다: { email, display_name, initial_password }(모르는 필드는 422).

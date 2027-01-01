@@ -178,7 +178,7 @@ class MoveTest(base.JobCase):
         code, output = self.verify()
         self.assertEqual(code, 0, output)
         self.assertIn("대조 일치", output)
-        self.assertIn("표 26개", output)
+        self.assertIn("표 28개", output)
         self.assertIn("옮기지 않은 표: rate_limit_counters", output)
         expected = {name: sorted(re.sub("|".join(NEW), lambda m: NEW[m[0]], line) for line in lines) for name, lines in self.source_rows.items()}
         expected["rate_limit_counters"] = []
@@ -666,7 +666,7 @@ class MoveTest(base.JobCase):
         self.assertEqual(sql("cs_stg", query).split(), [
             "ai_conversations.user_id", "ai_turns.user_id", "ai_usage_ledger.user_id", "ai_web_searches.user_id",
             "favorite_events.user_id", "favorites.user_id",
-            "glossary_entries.updated_by", "profiles.user_id", "quiz_sets.user_id", "reports.user_id", "term_views.user_id"])
+            "glossary_entries.updated_by", "note_favorites.user_id", "note_views.user_id", "profiles.user_id", "quiz_sets.user_id", "reports.user_id", "term_views.user_id"])
         # 이름이 달라도, 다른 표를 거쳐도 찾는다.
         sql("cs_stg", "create table public.x (who uuid unique references public.profiles); create table public.y (via uuid references public.x (who));")
         self.assertLessEqual({"x.who", "y.via"}, set(sql("cs_stg", query).split()))

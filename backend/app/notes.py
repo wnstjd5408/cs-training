@@ -98,6 +98,7 @@ def read_note(
     """본문은 원문 그대로 준다. note-image: 토큰을 서명 URL로 바꾸지 않고 images 맵으로 따로 준다(2.4).
 
     운영자가 아니면 비공개 노트는 없는 노트와 같은 404다. 운영자도 응답 모양은 같다(비공개 열은 E15).
+    can_favorite은 공개 노트인지이고, is_favorite은 로그인했을 때만 온다(노트 즐겨찾기 API spec v0.2 2절).
     """
     if not _NOTE_ID_SHAPE.fullmatch(note_id) or int(note_id) > _MAX_BIGINT:
         raise ApiError("not_found", stage="validate")
@@ -106,7 +107,9 @@ def read_note(
     # 비공개 id를 무제한으로 두드릴 수 없고, 세는 방식이 같아 노트가 있는지도 새지 않는다(2026-10-30 김준성 결정).
     limiter.check(PUBLIC_READ, ip_key)
     operator = user is not None and user.is_operator
-    note = supabase.get_note(int(note_id), include_unpublished=operator)
+    note = supabase.get_note(
+        int(note_id), include_unpublished=operator, user_id=user.user_id if user is not None else None
+    )
     if note is None:
         raise ApiError("not_found", stage="db")
 
@@ -140,7 +143,8 @@ def read_note(
             level = logging.ERROR if not images else logging.WARNING
             logger.log(level, "stage=storage note_id=%s unsigned_images=%d of %d", note["id"], missing, len(rows))
 
-    return {
+    can_favorite = not operator or note["is_published"]
+    result = {
         "id": note["id"],
         "revision": note["revision"],
         "title": note["title"],
@@ -159,4 +163,9 @@ def read_note(
             {"term_id": term_id, "key": terms[term_id]["key"], "label": terms[term_id]["label"]} for term_id in used
         ],
         "glossary_spans": [{"term_id": span.term_id, "start": span.start, "end": span.end} for span in spans],
+        "can_favorite": can_favorite,
     }
+    if user is not None:
+        # 저장한 뒤 비공개가 된 노트는 기록이 남아 있어도 false다.
+        result["is_favorite"] = can_favorite and bool(note["note_favorites"])
+    return result

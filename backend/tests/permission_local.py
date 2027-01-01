@@ -32,9 +32,9 @@ NOTE_BUCKET = "meg69-notes"
 PUBLIC_TABLES = (
     "profiles", "subjects", "notes", "note_subjects", "note_sources", "note_images",
     "terms", "glossary_entries", "glossary_images", "term_views", "favorites",
-    "favorite_events", "ai_explanations", "ai_usage_ledger", "quiz_sets",
+    "favorite_events", "note_favorites", "ai_explanations", "ai_usage_ledger", "quiz_sets",
     "quiz_set_terms", "quiz_items", "quiz_answers", "quiz_followups", "reports",
-    "storage_delete_jobs",
+    "storage_delete_jobs", "note_views",
 )
 
 
@@ -201,7 +201,7 @@ class LocalMatrix:
         headers = {**ORIGIN, "Idempotency-Key": str(uuid4())}
         body = {
             "E01": {"email": user["email"], "password": self.password},
-            "E07": {"term_id": TERM}, "E08": {"favorited": True},
+            "E07": {"term_id": TERM}, "E08": {"favorited": True}, "E36": {"favorited": True},
             "E09": {"note_id": note, "note_revision": 1, "selection": {"start": 0, "end": 10}},
             "E10": {"target": {"type": "quiz_item", "id": item}, "body": "Synthetic report"},
             "E12": {"answer": "Synthetic answer"}, "E14": {"answer": "Synthetic followup answer"},

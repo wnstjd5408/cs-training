@@ -144,7 +144,7 @@ function Calendar({ label, value, anchor, onPick, onClose }: CalendarProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const gridRef = useRef<HTMLTableElement>(null)
   const pressedOutside = useRef(false)
-  const [today] = useState(todayInKorea)
+  const [today, setToday] = useState(todayInKorea)
   const [selected] = useState(() => {
     const parsed = parseDate(value)
     return parsed.ok ? parsed.value : null
@@ -153,6 +153,12 @@ function Calendar({ label, value, anchor, onPick, onClose }: CalendarProps) {
   const [cursor, setCursor] = useState(selected ?? today)
   const { year, month } = partsOf(cursor)
   const monthLabel = `${year}년 ${month}월`
+
+  // 달력을 연 채 자정을 넘기면 오늘 표시를 옮긴다(MEG-399). 날짜가 그대로면 다시 그리지 않는다.
+  useEffect(() => {
+    const timer = window.setInterval(() => setToday(todayInKorea()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current
@@ -292,7 +298,7 @@ function Calendar({ label, value, anchor, onPick, onClose }: CalendarProps) {
           </tbody>
         </table>
         <div className={styles.foot}>
-          <button type="button" className={styles.text} onClick={() => pick(today)}>
+          <button type="button" className={styles.text} onClick={() => pick(todayInKorea())}>
             {MESSAGES.pickToday}
           </button>
           <button type="button" className={styles.text} onClick={() => dialogRef.current?.close()}>
