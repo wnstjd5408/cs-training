@@ -224,10 +224,13 @@ def test_items_never_shown_come_first_then_the_ones_shown_longest_ago(database, 
 @pytest.mark.parametrize("change", ["quiz_remove_review('{user}', {item}, '{day}')",
                                     "quiz_rate_item('{user}', {item}, 'can_explain', '{day}', '{day}')",
                                     "quiz_rate_item('{user}', {item}, 'confused', '{day}', '{day}')"])
-def test_opening_waits_for_a_change_and_uses_its_result(database, user, change):
+def test_opening_twice_waits_for_a_change_and_uses_its_result(database, user, change):
     items = reviewed_items(database, user, 4)
     held = f"select * from public.{change.format(user=user, item=items[0], day=D3)};"
-    while_held(database, held, lambda: open_day(database, user, D3))
+    # 모달에서 고른 기록이 있으면 두 열기가 모두 그날의 행을 지나 여기까지 온다.
+    app(database, f"insert into public.quiz_days (user_id, quiz_date, prompt_choice, prompt_closed_at) values ('{user}', '{D3}', 'start', now());")
+    opening = lambda: open_day(database, user, D3)
+    while_held(database, held, opening, opening)  # 두 탭에서 함께 열어도 한 번만 정한다.
     assert shown(database, user, D3) == items[1:]
 
 
