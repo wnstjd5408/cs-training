@@ -30,10 +30,10 @@ export function OperatorAccountIcon() {
   )
 }
 
-// 즐겨찾기(별). filled가 true면 채워서 켜진 상태를 보여 준다.
+// 즐겨찾기(별). filled가 true면 안을 노란색으로 채워 켜진 상태를 보여 준다. 테두리는 놓인 자리의 글자색이다.
 export function StarIcon({ filled = false }: { filled?: boolean }) {
   return (
-    <svg {...common} fill={filled ? 'currentColor' : 'none'} strokeLinejoin="round">
+    <svg {...common} fill={filled ? 'var(--favorite)' : 'none'} strokeLinejoin="round">
       <path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.15 1 5.85L12 16.9l-5.25 2.8 1-5.85L3.5 9.7l5.9-.9L12 3.5z" />
     </svg>
   )
