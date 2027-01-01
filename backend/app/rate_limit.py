@@ -47,8 +47,11 @@ AI_FOLLOWUP = RateRule("ai_followup", 10, 60)
 AI_AGENT_READ = RateRule("ai_agent_read", 120, 60)
 # CS Agent 질문 E29(MEG-236, CS Agent spec v0.2 2.2). 사용자당 60초에 10회다. 원장 한도와 별개다. 숫자는 제안값이다.
 AI_AGENT = RateRule("ai_agent", 10, 60)
-# 즐겨찾기 목록 E33(MEG-380). 다른 읽기와 한도를 나눠 쓰지 않게 따로 둔다. 숫자는 임시다.
+# 즐겨찾기 목록 E33(용어, MEG-380)과 E35(노트, MEG-420)가 함께 쓴다. 다른 읽기와는 한도를 나눠 쓰지 않는다. 숫자는 임시다.
 FAVORITES_READ = RateRule("favorites_read", 120, 60)
+# 최근 본 노트 기록·지우기 E38·E39와 목록 E37(MEG-416). 노트를 빠르게 넘겨 봐도 즐겨찾기와 답안 저장의 한도를 쓰지 않는다. 숫자는 임시다.
+NOTE_VIEW = RateRule("note_view", 60, 60)
+NOTE_VIEWS_READ = RateRule("note_views_read", 120, 60)
 
 
 @dataclass(frozen=True)

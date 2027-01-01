@@ -6,7 +6,7 @@ from permission_matrix import ENDPOINTS
 
 def test_endpoint_inventory():
     paths = app.openapi()["paths"]
-    assert [e.id for e in ENDPOINTS] == [f"E{i:02}" for i in range(1, 27)] + ["E33"]
+    assert [e.id for e in ENDPOINTS] == [f"E{i:02}" for i in range(1, 27)] + ["E33", "E35", "E36", "E37", "E38", "E39"]
     for endpoint in ENDPOINTS:
         present = endpoint.method.lower() in paths.get(endpoint.path, {})
         if endpoint.pending:

@@ -30,11 +30,13 @@ type NoteListSidebarProps = {
   quiz: ReactNode
   // "오늘의 퀴즈" 바로 아래의 즐겨찾기(MEG-380). 비로그인이면 없다.
   favorites?: ReactNode
+  // 즐겨찾기 아래의 최근 본 노트(MEG-416). 비로그인이면 없다.
+  recentNotes?: ReactNode
   inert?: boolean
 }
 
-// PC(1024px 이상) 노트 목록과 노트 읽기의 왼쪽 메뉴: 내 학습(오늘의 퀴즈, 즐겨찾기)과 과목(MEG-374·MEG-380·MEG-393·MEG-398).
-export function NoteListSidebar({ id, ref, collapsed, peeking, moving, edge, hover, onBlur, subjects, selected, subjectSearch, pathname, quiz, favorites, inert = false }: NoteListSidebarProps) {
+// PC(1024px 이상) 노트 목록과 노트 읽기의 왼쪽 메뉴: 내 학습(오늘의 퀴즈, 즐겨찾기, 최근 본 노트)과 과목(MEG-374·MEG-380·MEG-393·MEG-398).
+export function NoteListSidebar({ id, ref, collapsed, peeking, moving, edge, hover, onBlur, subjects, selected, subjectSearch, pathname, quiz, favorites, recentNotes, inert = false }: NoteListSidebarProps) {
   const row = (key: string, label: string, search: string, count?: number) => (
     <li key={key}>
       <Link to={{ pathname, search }} className={styles.row} aria-current={selected === key ? 'true' : undefined}>
@@ -52,6 +54,7 @@ export function NoteListSidebar({ id, ref, collapsed, peeking, moving, edge, hov
         <p id={`${id}-my`} className={styles.heading}>내 학습</p>
         {quiz}
         {favorites}
+        {recentNotes}
       </section>
       <nav aria-labelledby={`${id}-subjects`}>
         <p id={`${id}-subjects`} className={styles.heading}>과목</p>
