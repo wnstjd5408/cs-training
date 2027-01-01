@@ -73,6 +73,7 @@ def while_held(database, held, *others):
     hold = f"""begin; {held} select pg_advisory_xact_lock({HELD});
       do $$ begin
         for i in 1..600 loop
+          perform pg_stat_clear_snapshot();  -- 같은 트랜잭션에서는 처음 읽은 접속 목록이 그대로 나온다.
           if (select count(*) from pg_stat_activity a where pg_backend_pid() = any(pg_blocking_pids(a.pid))
                 or exists (select from unnest(pg_blocking_pids(a.pid)) b where pg_backend_pid() = any(pg_blocking_pids(b)))) >= {len(others)}
             then return; end if;

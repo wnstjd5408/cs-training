@@ -46,7 +46,7 @@ def names(catalog, kind):
 
 def test_baseline_creates_every_table_and_function(aurora_db, old, new):
     # 표를 더하면 이 수도 바꾼다. 두 폴더에서 같은 표가 함께 빠지는 실수를 막는다.
-    assert len(names(new, "table")) == 30
+    assert len(names(new, "table")) == 31
     assert len(names(new, "function")) == 29
     assert names(new, "table") == names(old, "table")
     assert names(new, "function") == names(old, "function")
