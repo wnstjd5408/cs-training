@@ -1,15 +1,17 @@
 // F4-4 계정 메뉴(MEG-65). 헤더 오른쪽의 사람 아이콘을 누르면 "내 정보"와 "로그아웃"이 아래로 열린다.
+// 운영자는 모자를 쓴 아이콘을 보고, 메뉴 맨 위에서 운영자 화면과 노트 목록을 오간다(F4-6, MEG-400).
 // 로그인한 사용자(member·operator)에게만 보여 준다. 로그인 여부로 이 메뉴와 로그인 버튼 중 무엇을 둘지는 화면이 정한다.
 import { useEffect, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { KeyboardEvent, MouseEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { IconButton } from '../components/IconButton.tsx'
-import { AccountIcon } from '../components/icons.tsx'
+import { AccountIcon, OperatorAccountIcon } from '../components/icons.tsx'
 import { cx } from '../components/cx.ts'
+import { isPlainClick } from '../components/isPlainClick.ts'
 import { markExplicitLogout } from '../auth/logoutIntent.ts'
 import { useAuth } from '../auth/useAuth.ts'
 import { clearAllDrafts, flushDrafts, listDrafts } from '../operator/notes/noteDrafts.ts'
-import { userPaths } from '../routes/paths.ts'
+import { operatorPaths, userPaths } from '../routes/paths.ts'
 import { LogoutDraftsDialog } from './LogoutDraftsDialog.tsx'
 import { checkLoggedOut, logout } from './logout.ts'
 import styles from './AccountMenu.module.css'
@@ -27,11 +29,25 @@ const MESSAGES = {
 // failed: 로그아웃이 안 됨, unconfirmed: 로그아웃했는지 확인하지 못함
 type Failure = 'failed' | 'unconfirmed'
 
-// myInfoPath: "내 정보"가 여는 화면. 기본은 사용자 내 정보(F4-5)이고, 운영자 셸은 셸 안의 운영자 내 정보(F4-3d)를 넘긴다.
-export function AccountMenu({ myInfoPath = userPaths.myInfo }: { myInfoPath?: string } = {}) {
+// 메뉴가 놓인 곳마다 "내 정보"가 여는 화면과 운영자에게 보이는 첫 항목이 다르다.
+const AREAS = {
+  user: { myInfo: userPaths.myInfo, first: { label: '운영자 메뉴', to: operatorPaths.home } },
+  operator: { myInfo: operatorPaths.myInfo, first: { label: '노트 목록 보기', to: userPaths.noteList } },
+} as const
+
+// 로그인한 사용자에게만 계정 메뉴를 그린다. 방문자용 버튼이 따로 없는 화면(내 정보, 가이드)이 쓴다.
+export function SignedInAccountMenu() {
+  const { status, role } = useAuth()
+  return status === 'ready' && role !== 'visitor' ? <AccountMenu /> : null
+}
+
+export function AccountMenu({ area = 'user' }: { area?: keyof typeof AREAS } = {}) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { apply } = useAuth()
+  const { apply, role } = useAuth()
+  const isOperator = role === 'operator'
+  const { myInfo, first } = AREAS[area]
+  const onMyInfo = location.pathname === myInfo
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -102,6 +118,13 @@ export function AccountMenu({ myInfoPath = userPaths.myInfo }: { myInfoPath?: st
     }
   }
 
+  function handleMyInfo(event: MouseEvent) {
+    if (!onMyInfo || !isPlainClick(event)) return setOpen(false)
+    // 이미 내 정보에 있다. 다시 이동하면 "돌아가기"가 내 정보 자신을 가리키므로 메뉴만 닫는다.
+    event.preventDefault()
+    closeAndFocusTrigger()
+  }
+
   // 공용 PC에서 다음 사람이 보지 않게 로그아웃하면 초안을 지운다. 초안이 있으면 확인 창으로 먼저 묻는다.
   function handleLogout() {
     if (busy) return
@@ -152,18 +175,31 @@ export function AccountMenu({ myInfoPath = userPaths.myInfo }: { myInfoPath?: st
     <div ref={rootRef} className={styles.root}>
       <IconButton
         ref={triggerRef}
-        label={open ? '내 계정 메뉴 닫기' : '내 계정'}
+        label={open ? '내 계정 메뉴 닫기' : isOperator ? '내 계정(운영자)' : '내 계정'}
         aria-haspopup="menu"
         aria-expanded={open}
         className={cx(open && styles.open)}
         onClick={() => setOpen((value) => !value)}
       >
-        <AccountIcon />
+        {isOperator ? <OperatorAccountIcon /> : <AccountIcon />}
       </IconButton>
       {open ? (
         <div ref={menuRef} role="menu" aria-label="내 계정" className={styles.menu} onKeyDown={handleKeyDown}>
+          {isOperator ? (
+            <Link role="menuitem" tabIndex={-1} to={first.to} className={styles.item} onClick={() => setOpen(false)}>
+              {first.label}
+            </Link>
+          ) : null}
           {/* 어디서 열었는지 넘겨, 내 정보의 "돌아가기"가 그 화면으로 돌아가게 한다 */}
-          <Link role="menuitem" tabIndex={-1} to={myInfoPath} state={{ from: location.pathname }} className={styles.item} onClick={() => setOpen(false)}>
+          <Link
+            role="menuitem"
+            tabIndex={-1}
+            to={myInfo}
+            state={{ from: location.pathname }}
+            aria-current={onMyInfo ? 'page' : undefined}
+            className={styles.item}
+            onClick={handleMyInfo}
+          >
             내 정보
           </Link>
           <button

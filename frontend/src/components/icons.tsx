@@ -18,6 +18,18 @@ export function AccountIcon() {
   )
 }
 
+// 운영자 계정(모자를 쓴 사람, 캔버스 K-6)
+export function OperatorAccountIcon() {
+  return (
+    <svg {...common} fill="none" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M7.5 7.5 5 4.8C7 3 9.4 2 12 2s5 1 7 2.8l-2.5 2.7z" fill="currentColor" />
+      <path d="M6.5 10c3.4-1.3 7.6-1.3 11 0" />
+      <path d="M8 10v.5a4 4 0 0 0 8 0V10" />
+      <path d="M4 22c0-3.9 3.6-6 8-6s8 2.1 8 6" />
+    </svg>
+  )
+}
+
 // 즐겨찾기(별). filled가 true면 채워서 켜진 상태를 보여 준다.
 export function StarIcon({ filled = false }: { filled?: boolean }) {
   return (

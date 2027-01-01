@@ -12,7 +12,8 @@
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 2;
+  /* 노트 수정의 저장 막대와 오른쪽 패널(5)보다 위에 온다 */
+  z-index: 10;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
