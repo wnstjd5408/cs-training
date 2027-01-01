@@ -91,7 +91,7 @@ export function readNoteList(subjectId: string | null): NoteListResponse {
 //  - found: 이 저장소의 내용을 준다(운영자는 어느 노트든, 그 밖에는 공개 노트만).
 //  - hidden: 볼 수 없다. 비공개 노트를 운영자가 아닌 사람이 읽거나 삭제한 노트다. 기존 예시 노트(11·12)가 있어도 예시로 넘기지 않고 404로 답한다.
 //  - null: 이 저장소가 맡을 노트가 아니다(처음 그대로인 공개 노트, 이 저장소에 없는 id). 기존 예시 응답으로 이어 간다.
-export type NoteRead = { kind: 'found'; body: object } | { kind: 'hidden' } | null
+export type NoteRead = { kind: 'found'; published: boolean; body: { id: number; title: string; subjects: { id: number; name: string }[]; [field: string]: unknown } } | { kind: 'hidden' } | null
 
 export function readNoteForMock(id: number): NoteRead {
   if (deletedIds.has(id)) return { kind: 'hidden' }
@@ -102,6 +102,7 @@ export function readNoteForMock(id: number): NoteRead {
   if (!operator && !note.touched) return null
   return {
     kind: 'found',
+    published: note.isPublished,
     body: {
       id: note.id,
       revision: note.revision,

@@ -54,6 +54,10 @@ export type NoteReadResponse = {
   images: Record<string, { url: string; alt: string; expires_at: string }>
   glossary_terms: { term_id: number; key: string; label: string }[]
   glossary_spans: { term_id: number; start: number; end: number }[]
+  // 운영자가 연 비공개 노트만 false다.
+  can_favorite: boolean
+  // 로그인했을 때만 온다.
+  is_favorite?: boolean
 }
 
 // E06 GET /api/glossary/{term_id}. 사전에 없는 용어(AI로만 설명된 용어 포함)는 404다. is_favorite는 로그인했을 때만 온다.
@@ -76,6 +80,12 @@ export type FavoriteListResponse = { favorites: { term: { id: number; label: str
 
 // E37 GET /api/recent-notes. 최근에 본 순서이고 지금 읽는 노트도 들어 있다. E38 PUT(기록)·E39 DELETE(지우기) /api/recent-notes/{note_id}는 본문 없이 204다.
 export type RecentNoteListResponse = { notes: { id: number; title: string }[] }
+
+// E35 GET /api/note-favorites. 최근에 저장한 순서다. 비공개 노트는 빠진다.
+export type NoteFavoriteListResponse = { notes: { note: { id: number; title: string; subjects: { id: number; name: string }[] }; favorited_at: string }[] }
+
+// E36 PUT /api/note-favorites/{note_id}
+export type NoteFavoriteResponse = { note_id: number; is_favorite: boolean }
 
 // E09 POST /api/ai/explanations. 헤더 Idempotency-Key. selection은 body_markdown 원문의 코드포인트 위치이고 끝은 포함하지 않는다.
 export type ExplainRequest = { note_id: number; note_revision: number; selection: { start: number; end: number } }

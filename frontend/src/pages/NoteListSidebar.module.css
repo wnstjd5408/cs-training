@@ -75,7 +75,9 @@
 .note p { margin: 0; }
 .note .noteTitle { margin-bottom: var(--space-1); color: var(--ink); font-weight: 600; }
 
-/* 최근 본 노트의 줄. 제목은 두 줄까지 보이고 오른쪽에 지우기(×)가 늘 있다(MEG-416) */
+/* 즐겨찾기 안의 묶음 이름(노트, 용어) */
+.subheading { padding-left: 40px; }
+/* 최근 본 노트와 즐겨찾기의 줄. 노트 제목은 두 줄까지 보이고 오른쪽에 지우기(×)나 해제(별)가 늘 있다(MEG-416·MEG-421) */
 .removable { position: relative; }
 .removable .row { padding-right: 40px; }
 .clip { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }

@@ -46,6 +46,12 @@ const ACCOUNTS = {
 
 // E06 예시 2의 용어 7을 즐겨찾기했는지. 가짜 응답이 흉내 낸다.
 let favoriteTerm7 = false
+// 저장한 노트(최근에 저장한 순서)와 그때의 제목·과목
+let favoriteNotes: { id: number; title: string; subjects: { id: number; name: string }[] }[] = []
+// E05에 저장 여부를 더한다. 비공개 노트는 저장할 수 없고, is_favorite은 로그인했을 때만 준다.
+const withFavorite = <T extends { id: number }>(body: T, published = true) => ({
+  ...body, can_favorite: published, ...(getMockSession() === 'visitor' ? {} : { is_favorite: published && favoriteNotes.some((note) => note.id === body.id) }),
+})
 // E38로 기록한 최근 본 노트의 id. 앞이 가장 최근이다.
 let recentNoteIds: number[] = []
 // E10 가짜 응답이 같은 대상의 재신고(200)를 흉내 내려고 기억하는 신고 대상. 새로 고치면 비워진다.
@@ -188,12 +194,12 @@ const routes: Route[] = [
       // 운영자가 노트 화면에서 만들거나 고친 노트는 그 저장소의 내용을 준다. 비공개로 바꾸거나 삭제한 노트는 예시 노트라도 404다.
       const stored = readNoteForMock(Number(noteId))
       if (stored?.kind === 'hidden') return notFound()
-      if (stored?.kind === 'found') return { status: 200, body: stored.body }
-      if (noteId === '12') return { status: 200, body: RICH_NOTE }
+      if (stored?.kind === 'found') return { status: 200, body: withFavorite(stored.body, stored.published) }
+      if (noteId === '12') return { status: 200, body: withFavorite(RICH_NOTE) }
       if (noteId !== '11') return notFound()
       return {
         status: 200,
-        body: {
+        body: withFavorite({
           id: 11,
           revision: 3,
           title: 'Example Note',
@@ -207,7 +213,7 @@ const routes: Route[] = [
           },
           glossary_terms: [{ term_id: 7, key: 'exampleterm', label: 'ExampleTerm' }],
           glossary_spans: [{ term_id: 7, start: 6, end: 17 }],
-        },
+        }),
       }
     },
   },
@@ -320,6 +326,31 @@ const routes: Route[] = [
       if (termId !== '7') return notFound()
       favoriteTerm7 = Boolean((body as { favorited?: boolean } | undefined)?.favorited)
       return { status: 200, body: { term_id: 7, is_favorite: favoriteTerm7 } }
+    },
+  },
+  // E35 노트 즐겨찾기 목록, E36 저장·해제
+  {
+    method: 'GET',
+    pattern: /^\/api\/note-favorites$/,
+    handle: () => getMockSession() === 'visitor' ? loginRequired()
+      : { status: 200, body: { notes: favoriteNotes.map((note) => ({ note, favorited_at: '2026-12-31T03:00:00Z' })) } },
+  },
+  {
+    method: 'PUT',
+    pattern: /^\/api\/note-favorites\/(\d+)$/,
+    handle: ({ body }, [noteId]) => {
+      if (getMockSession() === 'visitor') return loginRequired()
+      const id = Number(noteId)
+      const favorited = Boolean((body as { favorited?: boolean } | undefined)?.favorited)
+      if (!favorited) favoriteNotes = favoriteNotes.filter((note) => note.id !== id)
+      else if (!favoriteNotes.some((note) => note.id === id)) {
+        const stored = readNoteForMock(id)
+        const found = stored?.kind === 'found' ? (stored.published ? stored.body : null) : stored?.kind === 'hidden' ? null
+          : id === 12 ? RICH_NOTE : id === 11 ? { id: 11, title: 'Example Note', subjects: [{ id: 1, name: '네트워크' }] } : null
+        if (!found) return notFound()
+        favoriteNotes = [{ id, title: found.title, subjects: found.subjects }, ...favoriteNotes]
+      }
+      return { status: 200, body: { note_id: id, is_favorite: favorited } }
     },
   },
   // E37 최근 본 노트 목록, E38 기록, E39 지우기. 비공개 노트는 기록하지 않고 목록에도 없다.

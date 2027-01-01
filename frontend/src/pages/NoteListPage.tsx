@@ -58,7 +58,11 @@ function NoteList() {
   const foldRef = useRef<HTMLButtonElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const favorites = useFavorites({
-    onLoginRequired: openLoginPrompt,
+    onLoginRequired: (inList) => {
+      // 포커스가 있던 즐겨찾기 줄이 사라지기 전에, 안내를 닫으면 돌아갈 접기 버튼으로 옮긴다.
+      if (inList) toggleRef.current?.focus({ preventScroll: true })
+      openLoginPrompt()
+    },
     focusFallback: () => [foldRef.current, toggleRef.current, titleRef.current],
   })
   // 1200px보다 좁으면 설명을 연 동안 사이드바를 잠시 접는다(MEG-398).
@@ -143,7 +147,7 @@ function NoteList() {
     <div className={cx(styles.layout, side.collapsed && styles.sidebarClosed, side.moving && styles.moving, favorites.sheet.open && styles.panelOpen)}>
       {sidebar ? <NoteListSidebar {...side.sidebarProps} id={sidebarId} subjects={subjects} selected={subject}
         subjectSearch={(id) => withSubject(params, id).toString()} quiz={quizEntry(sidebarStyles.row, sidebarStyles.row, sideQuiz)}
-        favorites={favoritesShown ? <SidebarFavorites favorites={favorites} panelId={panelId} foldRef={foldRef} /> : null}
+        favorites={favoritesShown ? <SidebarFavorites favorites={favorites} panelId={panelId} foldRef={foldRef} currentNoteId={null} /> : null}
         recentNotes={recentShown ? <SidebarRecentNotes currentNoteId={null} onLoginRequired={askLogin} toggleRef={toggleRef} /> : null} /> : null}
       <main className={styles.main}>
         {/* 단계별 지도 가이드 영역(MEG-318, PRD v0.6). 과목 칩과 관계없이 목록 맨 위에 둔다. 플래그가 꺼지거나 공개한 가이드가 없으면 그리지 않는다. */}
