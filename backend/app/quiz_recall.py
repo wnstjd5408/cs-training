@@ -102,6 +102,10 @@ def reveal_item(
     # 읽은 뒤 문항이 지워졌으면 함수가 False를 준다.
     if item is None or not supabase.reveal_quiz_item(user.user_id, target, quiz.review_date(item, now)):
         raise ApiError("not_found", stage="db")
+    # 그 사이 저장한 답이나 고른 값을 빠뜨리지 않게 기록한 뒤에 다시 읽는다.
+    item = supabase.get_quiz_item_for_answer(user.user_id, target)
+    if item is None:
+        raise ApiError("not_found", stage="db")
 
     progress = quiz._one(item.get("quiz_item_progress")) or {}
     shown_on = max((row["quiz_date"] for row in item.get("quiz_day_reviews") or []), default=None)

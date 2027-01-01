@@ -402,6 +402,18 @@ def test_rating_just_before_midnight_counts_from_that_day(client, fake, monkeypa
     assert rate(client, item_id).json()["next_review_on"] == "2026-11-06"
 
 
+def test_an_answer_saved_while_revealing_is_in_the_response(client, fake, monkeypatch):  # noqa: F811
+    item_id = today(client).json()["items"][0]["id"]
+    save = fake.reveal_quiz_item
+
+    def answer_lands_first(user_id, target, quiz_date):
+        fake.save_quiz_answer(user_id, target, "방금 쓴 답")
+        return save(user_id, target, quiz_date)
+
+    monkeypatch.setattr(fake, "reveal_quiz_item", answer_lands_first)
+    assert reveal(client, item_id).json()["your_answer"] == "방금 쓴 답"
+
+
 # --- E41·E42 다시 볼 문제 ---
 
 
