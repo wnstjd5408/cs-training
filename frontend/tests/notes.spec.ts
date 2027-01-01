@@ -702,6 +702,7 @@ for (const [theme, waiting, saved] of [
     await expect(star).toHaveCSS('fill', saved)
     await favoriteOn(page).click()
     await expect(favoriteOn(page)).toHaveAttribute('aria-disabled', 'true')
+    await expect(favoriteOn(page)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await expect(star).toHaveCSS('fill', waiting)
     await expect(star).toHaveCSS('stroke', waiting)
     held.release() // 해제에 실패하면 저장된 모습으로 돌아온다
