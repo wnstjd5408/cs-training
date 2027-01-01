@@ -53,7 +53,7 @@ async function login(page: Page, viewport = PC, path = '/notes/11') {
   await page.getByLabel('이메일').fill('member@example.test')
   await page.getByLabel('비밀번호').fill('example-password')
   await page.getByRole('button', { name: '로그인' }).click()
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
   await page.evaluate(async () => {
     const m = await import(/* @vite-ignore */ '/src/api/mocks/agent.ts')
     m.resetAgentMock()

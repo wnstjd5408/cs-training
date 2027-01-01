@@ -1,10 +1,10 @@
 // F4-1 로그인 화면(MEG-64). 목업 v0.2의 F4-1을 디자인 시스템 컴포넌트로 만든다.
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { AppHeader, Button, StateMessage, TextField } from '../components/index.ts'
 import { useAuth } from '../auth/useAuth.ts'
-import { classifyLoginFailure, confirmLogin, landingPath, login } from '../auth/login.ts'
+import { afterLoginPath, classifyLoginFailure, confirmLogin, login } from '../auth/login.ts'
 import type { LoginFailure } from '../auth/login.ts'
 import { useMaintenance } from '../maintenance/useMaintenance.ts'
 import { userPaths } from '../routes/paths.ts'
@@ -28,6 +28,7 @@ const MESSAGES = {
 
 export default function LoginPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const { refresh } = useAuth()
   const { startMaintenance, handleMaintenance } = useMaintenance()
   const passwordRef = useRef<HTMLInputElement>(null)
@@ -43,12 +44,12 @@ export default function LoginPage() {
     setSubmitting(true)
     setFailure(null)
     try {
-      const { user } = await login(email, password)
+      await login(email, password)
       // E03으로 로그인 상태를 갱신하고, 상태가 확인됐을 때만 이동한다. 이동한 화면이 처음부터 로그인 상태를 읽는다.
       const confirmed = await confirmLogin(refresh)
       if (!confirmed.ok && confirmed.maintenance) {
-        // 로그인은 끝났고 그 직후 점검이 시작됐다. 점검이 끝나면 로그인 폼이 아니라 첫 화면이 열리게 주소를 먼저 옮긴다.
-        navigate(landingPath(user.role), { replace: true })
+        // 로그인은 끝났고 그 직후 점검이 시작됐다. 점검이 끝나면 로그인 폼이 아니라 돌아갈 화면이 열리게 주소를 먼저 옮긴다.
+        navigate(afterLoginPath(location.state), { replace: true })
         startMaintenance()
         return
       }
@@ -58,7 +59,7 @@ export default function LoginPage() {
         setSubmitting(false)
         return
       }
-      navigate(landingPath(confirmed.role), { replace: true })
+      navigate(afterLoginPath(location.state), { replace: true })
     } catch (error) {
       if (handleMaintenance(error)) return
       const next = classifyLoginFailure(error)

@@ -8,13 +8,13 @@ import { useAuth } from '../auth/useAuth.ts'
 import { SignedInAccountMenu } from '../account/AccountMenu.tsx'
 import { ROLE_LABEL } from '../account/roleLabel.ts'
 import { isPlainClick } from '../components/isPlainClick.ts'
+import { readFromPath } from '../routes/fromPath.ts'
 import { userPaths } from '../routes/paths.ts'
 import styles from './MyInfoPage.module.css'
 
 // 계정 메뉴가 넘겨 준 "어디서 열었는지". 없거나 앱 안 경로가 아니면 과목·노트 목록으로 돌아간다.
 function backPath(state: unknown): string {
-  const from = (state as { from?: unknown } | null)?.from
-  return typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') ? from : userPaths.noteList
+  return readFromPath(state) ?? userPaths.noteList
 }
 
 export default function MyInfoPage() {
@@ -74,8 +74,13 @@ export default function MyInfoPage() {
       </div>
     )
   }
-  // 로그인하지 않았으면 내 정보가 없다. 로그인 화면으로 보낸다. 이 화면에서 직접 로그아웃했으면 다른 화면처럼 노트 목록으로 보낸다.
-  if (role === 'visitor') return <Navigate to={wasSignedIn && isExplicitLogout() ? userPaths.noteList : userPaths.login} replace />
+  // 로그인하지 않았으면 내 정보가 없다. 이 화면에서 직접 로그아웃했으면 다른 화면처럼 노트 목록으로 보낸다.
+  // 아니면 로그인 화면으로 보내고, 로그인하면 내 정보로 돌아온다.
+  if (role === 'visitor') {
+    return wasSignedIn && isExplicitLogout()
+      ? <Navigate to={userPaths.noteList} replace />
+      : <Navigate to={userPaths.login} replace state={{ from: location.pathname }} />
+  }
 
   return (
     <div className={styles.page}>

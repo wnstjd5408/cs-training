@@ -4,8 +4,9 @@ import { Link, useSearchParams } from 'react-router'
 import { apiFetch, isApiError } from '../api/client.ts'
 import type { NoteListResponse } from '../api/types.ts'
 import { currentSession } from '../auth/sessionGeneration.ts'
+import { LoginLink } from '../auth/LoginLink.tsx'
 import { useAuth } from '../auth/useAuth.ts'
-import { AppHeader, Button, LinkButton, NoteListItem, StateMessage } from '../components/index.ts'
+import { AppHeader, Button, NoteListItem, StateMessage } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
 import { Chip } from '../components/Chip.tsx'
 import { useRoomyListLayout, useWideLayout } from '../components/useWideLayout.ts'
@@ -19,7 +20,9 @@ import { noteReadPath, userPaths } from '../routes/paths.ts'
 import { GuideList } from '../guides/GuideList.tsx'
 import { GUIDES_ENABLED, listGuides } from '../guides/catalog.ts'
 import { NoteListSidebar, SidebarToggle } from './NoteListSidebar.tsx'
+import { useRecentNotesShown } from '../recentNotes/useRecentNotesShown.ts'
 import { SidebarFavorites } from './SidebarFavorites.tsx'
+import { SidebarRecentNotes } from './SidebarRecentNotes.tsx'
 import { SidebarIcon } from './SidebarIcon.tsx'
 import sidebarStyles from './NoteListSidebar.module.css'
 import { useSidebar } from './useSidebar.ts'
@@ -55,12 +58,17 @@ function NoteList() {
   const foldRef = useRef<HTMLButtonElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const favorites = useFavorites({
-    onLoginRequired: openLoginPrompt,
+    onLoginRequired: (inList) => {
+      // 포커스가 있던 즐겨찾기 줄이 사라지기 전에, 안내를 닫으면 돌아갈 접기 버튼으로 옮긴다.
+      if (inList) toggleRef.current?.focus({ preventScroll: true })
+      openLoginPrompt()
+    },
     focusFallback: () => [foldRef.current, toggleRef.current, titleRef.current],
   })
   // 1200px보다 좁으면 설명을 연 동안 사이드바를 잠시 접는다(MEG-398).
   const side = useSidebar({ toggleRef, shown: sidebar, compact: !roomy, rightOpen: favorites.sheet.open, closeRight: favorites.sheet.onClose, closed, toggleClosed })
   const favoritesShown = auth.role !== 'visitor' && !favorites.loginRequired
+  const recentShown = useRecentNotesShown()
   const query = `${subject}:${attempt}:${auth.status}`
   const current = result?.query === query ? result : null
 
@@ -96,9 +104,14 @@ function NoteList() {
     setParams((previous) => withSubject(previous, id))
   }
 
+  function askLogin() {
+    side.leavePeek()
+    openLoginPrompt()
+  }
+
   function askQuizLogin() {
     side.leavePeek()
-    openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })
+    openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody, from: userPaths.quiz })
   }
 
   function quizEntry(className: string, visitorClassName: string, label: ReactNode = '오늘의 퀴즈') {
@@ -128,13 +141,14 @@ function NoteList() {
     <AppHeader title="CS 학습 노트" wide stickyOnWide={sidebar || favorites.sheet.open}
       leadAction={sidebar ? <SidebarToggle {...side.toggleProps} controls={sidebarId} /> : null} actions={<>
       {auth.role === 'visitor'
-        ? <LinkButton to={userPaths.login}>로그인</LinkButton>
+        ? <LoginLink>로그인</LoginLink>
         : <AccountMenu />}
     </>} />
     <div className={cx(styles.layout, side.collapsed && styles.sidebarClosed, side.moving && styles.moving, favorites.sheet.open && styles.panelOpen)}>
       {sidebar ? <NoteListSidebar {...side.sidebarProps} id={sidebarId} subjects={subjects} selected={subject}
         subjectSearch={(id) => withSubject(params, id).toString()} quiz={quizEntry(sidebarStyles.row, sidebarStyles.row, sideQuiz)}
-        favorites={favoritesShown ? <SidebarFavorites favorites={favorites} panelId={panelId} foldRef={foldRef} /> : null} /> : null}
+        favorites={favoritesShown ? <SidebarFavorites favorites={favorites} panelId={panelId} foldRef={foldRef} currentNoteId={null} /> : null}
+        recentNotes={recentShown ? <SidebarRecentNotes currentNoteId={null} onLoginRequired={askLogin} toggleRef={toggleRef} /> : null} /> : null}
       <main className={styles.main}>
         {/* 단계별 지도 가이드 영역(MEG-318, PRD v0.6). 과목 칩과 관계없이 목록 맨 위에 둔다. 플래그가 꺼지거나 공개한 가이드가 없으면 그리지 않는다. */}
         {GUIDES_ENABLED ? <GuideList contentReady={current !== null} headingAction={closedLinks} /> : null}
