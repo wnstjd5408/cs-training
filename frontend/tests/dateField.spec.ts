@@ -292,7 +292,7 @@ test('새 노트: 날짜를 지우면 저장되지 않고, 날짜를 치면 저�
 const NEW_DRAFT_KEY = 'cs-training:note-draft:new'
 const saveStatus = (page: Page) => page.getByRole('region', { name: '저장 막대' }).getByRole('status')
 
-// 모두 UTC로는 아직 전날이거나 막 같은 날이 된 때다.
+// 00:00과 08:59는 UTC로 아직 전날이다. 23:59는 한국 날짜가 끝나기 직전이다.
 for (const [name, utc] of [['00:00', '2026-12-31T15:00:00Z'], ['08:59', '2026-12-31T23:59:00Z'], ['23:59', '2027-01-01T14:59:00Z']]) {
   test(`MEG-399 AC-1 한국 시간 ${name}: 새 노트에 오늘이 들어 있고 그대로 저장된다`, async ({ page }) => {
     const server = await setup(page)
@@ -381,6 +381,21 @@ test('MEG-399 AC-6 달력을 연 채 자정을 넘기면 오늘 표시가 옮겨
   await expect(calendar(page).getByRole('gridcell', { selected: true })).toHaveText('1')
   await expect(first).toBeFocused()
   await expect(input(page)).toHaveValue('2027-01-01')
+  await calendar(page).getByRole('button', { name: '오늘로 고르기' }).click()
+  await expect(input(page)).toHaveValue('2027-01-02')
+})
+
+test('MEG-399 AC-6 오늘 표시가 아직 옮겨 가지 않았어도 「오늘로 고르기」는 누른 순간의 날짜를 넣는다', async ({ page }) => {
+  await setup(page)
+  await page.clock.setFixedTime(new Date('2027-01-01T14:59:59Z'))
+  await open(page, '/admin/notes/new')
+  // 달력의 1초 타이머가 돌기 전에 누른 것과 같게 만든다.
+  await page.evaluate(() => {
+    window.setInterval = (() => 0) as unknown as typeof window.setInterval
+  })
+  await openButton(page).click()
+  await page.clock.setFixedTime(new Date('2027-01-01T15:00:00Z'))
+  await expect(day(page, '2027년 1월 1일 금요일')).toHaveAttribute('aria-current', 'date')
   await calendar(page).getByRole('button', { name: '오늘로 고르기' }).click()
   await expect(input(page)).toHaveValue('2027-01-02')
 })
