@@ -241,21 +241,22 @@ test.describe('상단의 별', () => {
 
   test('저장보다 먼저 보낸 노트 읽기(E05) 응답이 늦게 와도 별을 되돌리지 않는다', async ({ page }) => {
     const held = gate()
-    await page.route('https://storage.example.test/**', (route) => route.abort())
-    let reads = 0
-    const server = await start(page, '/notes/11', (each) => {
+    let imageFailed = false
+    let refreshes = 0
+    await page.route('https://storage.example.test/**', (route) => { imageFailed = true; return route.abort() })
+    await start(page, '/notes/11', (each) => {
       // 그림을 열지 못하면 화면이 새 주소를 받으려고 E05를 다시 부른다. 그 응답을 붙잡는다.
-      // 개발 서버의 StrictMode는 처음에 두 번 부르므로 세 번째가 그 요청이다.
+      // 처음 부르는 횟수는 StrictMode와 취소 시점에 따라 달라지므로, 그림이 실패한 뒤의 요청인지로 가린다.
       each.readNote = async (route) => {
-        reads += 1
-        const again = reads > 2
+        const again = imageFailed
+        if (again) refreshes += 1
         const json = { id: 11, revision: 1, title: title(11), studied_on: null, subjects: [subject], sources: [], body_markdown: '![그림](note-image:blk-1)',
-          images: { 'blk-1': { url: `https://storage.example.test/${reads}.png`, alt: '그림', expires_at: '2027-01-02T00:00:00Z' } }, glossary_terms: [], glossary_spans: [], can_favorite: true, is_favorite: false }
+          images: { 'blk-1': { url: `https://storage.example.test/${again ? 'new' : 'old'}.png`, alt: '그림', expires_at: '2027-01-02T00:00:00Z' } }, glossary_terms: [], glossary_spans: [], can_favorite: true, is_favorite: false }
         if (again) await held.opened
         return route.fulfill({ json })
       }
     })
-    await expect.poll(() => server.count('GET /api/notes/11')).toBe(3)
+    await expect.poll(() => refreshes).toBe(1)
     await star(page).click()
     await pressed(page, true)
     const late = page.waitForResponse('**/api/notes/11')
