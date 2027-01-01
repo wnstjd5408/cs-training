@@ -10,7 +10,10 @@ import { isRoomyReadWidth, useRoomyReadLayout, useWideLayout } from '../componen
 import { toCodePointRange } from '../ai/explain.ts'
 import { AppHeader, Button, LinkButton, SelectionAction, StateMessage } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
+import { beginNoteRead, clearNoteFavorites, readNoteFavorite } from '../favorites/noteFavorites.ts'
+import { NoteStar } from '../favorites/NoteStar.tsx'
 import { useFavorites } from '../favorites/useFavorites.ts'
+import { useStarForSession } from '../favorites/useStarForSession.ts'
 import { TermSheet } from '../glossary/TermSheet.tsx'
 import { isLoginRequired } from '../loginPrompt/isLoginRequired.ts'
 import { LOGIN_PROMPT_MESSAGES } from '../loginPrompt/messages.ts'
@@ -65,7 +68,8 @@ const MESSAGES = {
 
 const subjectSearch = (id?: number) => id === undefined ? '' : new URLSearchParams({ subject_id: String(id) }).toString()
 
-type Result = { key: string; data: NoteReadResponse } | { key: string; error: 'not_found' | 'failed' | 'rate_limited' }
+// readIn은 이 응답을 부른 때의 세션 번호다.
+type Result = { key: string; data: NoteReadResponse; readIn: number } | { key: string; error: 'not_found' | 'failed' | 'rate_limited' }
 
 export default function NoteReadPage() {
   const { noteId = '' } = useParams()
@@ -150,11 +154,13 @@ function NoteRead({ noteId }: { noteId: string }) {
   useEffect(() => {
     if (!valid) return
     const controller = new AbortController()
+    const read = beginNoteRead()
     apiFetch<NoteReadResponse>(`/api/notes/${noteId}`, { signal: controller.signal })
       .then((data) => {
         if (controller.signal.aborted) return
         openedNote.current = noteId
-        setResult({ key, data })
+        readNoteFavorite(read, data.id, data.is_favorite ?? false)
+        setResult({ key, data, readIn: read.session })
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
@@ -171,9 +177,11 @@ function NoteRead({ noteId }: { noteId: string }) {
     const fail = () => setBrokenImages((previous) => new Set(previous).add(token))
     if (refreshedTokens.current.has(token)) return fail()
     refreshedTokens.current.add(token)
+    const read = beginNoteRead()
     refreshing.current ??= apiFetch<NoteReadResponse>(`/api/notes/${noteId}`)
       .then((data) => {
-        setResult({ key, data })
+        readNoteFavorite(read, data.id, data.is_favorite ?? false)
+        setResult({ key, data, readIn: read.session })
         return data
       })
       .finally(() => { refreshing.current = null })
@@ -185,6 +193,8 @@ function NoteRead({ noteId }: { noteId: string }) {
 
   const note = current && 'data' in current ? current.data : null
 
+  // 계정이 바뀌면 별을 새 계정의 저장 여부에 맞춘다.
+  useStarForSession(note?.can_favorite ? note.id : null, current && 'data' in current ? current.readIn : null)
   // 본문이 뜬 노트를 기록한다(MEG-416). 사이드바가 없는 폭에서도 기록한다.
   useRecordRecentNote(note?.id ?? null)
   // 비공개가 됐거나 삭제된 노트면 펼쳐 둔 최근 본 노트에서도 그 줄을 없앤다.
@@ -468,8 +478,17 @@ function NoteRead({ noteId }: { noteId: string }) {
     openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })
   }
 
+  // 비로그인이 상단의 별을 누르거나, 저장하다가 로그인이 풀린 것을 알았을 때. 용어 즐겨찾기와 같은 자리에 안내를 연다.
+  const askStarLogin = (button: HTMLElement) => {
+    lastTermLink.current = button
+    closeOthers()
+    side.leavePeek()
+    openLoginPrompt({ panel: true, returnFocus: () => button })
+  }
+
   // 최근 본 노트를 불러오거나 지우다가 로그인이 풀린 것을 알았을 때
   const askRecentLogin = () => {
+    clearNoteFavorites()
     closeOthers()
     side.leavePeek()
     openLoginPrompt()
@@ -478,8 +497,10 @@ function NoteRead({ noteId }: { noteId: string }) {
   return <div className={pageClass} style={pageStyle}>
     <AppHeader title="CS 학습 노트" backTo={userPaths.noteList} backLabel="목록" wide stickyOnWide
       leadAction={wide ? <SidebarToggle {...side.toggleProps} controls={sidebarId} concealed={agentFullscreen} /> : null} actions={
-      auth.status === 'loading' ? null
-        : auth.role === 'visitor' ? <LinkButton to={userPaths.login} className={styles.login}>로그인</LinkButton> : <AccountMenu />
+      auth.status === 'loading' ? null : <>
+        {note?.can_favorite && !agentLost ? <NoteStar noteId={note.id} visitor={auth.role === 'visitor'} onLoginRequired={askStarLogin} /> : null}
+        {auth.role === 'visitor' ? <LinkButton to={userPaths.login} className={styles.login}>로그인</LinkButton> : <AccountMenu />}
+      </>
     } />
     <KeepReadingPlace articleRef={articleRef} pressedRef={lastTermLink} layout={`${side.collapsed} ${panelReserved} ${agentShown === 'floating'}`} />
     <div className={cx(styles.layout, side.collapsed && styles.sidebarClosed, side.moving && styles.moving)}>
@@ -487,7 +508,7 @@ function NoteRead({ noteId }: { noteId: string }) {
       quiz={auth.role === 'visitor'
         ? <button type="button" className={sidebarStyles.row} onClick={(event) => askQuizLogin(event.currentTarget)}>{quizRow}</button>
         : <Link className={sidebarStyles.row} to={userPaths.quiz}>{quizRow}</Link>}
-      favorites={favoritesShown ? <SidebarFavorites favorites={sidebarFavorites} panelId={termOpen ? panelId : favoritePanelId} foldRef={foldRef} /> : null}
+      favorites={favoritesShown ? <SidebarFavorites favorites={sidebarFavorites} panelId={termOpen ? panelId : favoritePanelId} foldRef={foldRef} currentNoteId={valid ? Number(noteId) : null} /> : null}
       recentNotes={recentShown ? <SidebarRecentNotes currentNoteId={valid ? Number(noteId) : null} onLoginRequired={askRecentLogin} toggleRef={toggleRef} /> : null} /> : null}
     <main ref={mainRef} className={styles.main} aria-busy={valid && !current} inert={agentFullscreen}>
       {!valid || (current && 'error' in current && current.error === 'not_found')

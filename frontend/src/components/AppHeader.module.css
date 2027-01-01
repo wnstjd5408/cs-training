@@ -1,4 +1,6 @@
 .header {
+  /* 노트 읽기의 저장 실패 안내가 이 띠를 기준으로 아래에 뜬다(NoteStar.module.css) */
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;

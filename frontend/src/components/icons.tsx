@@ -32,10 +32,10 @@ export function OperatorAccountIcon() {
 
 // 즐겨찾기(별). filled가 true면 별 전체가 노란색이고, 아니면 글자색 선으로만 그린다.
 // 선도 같은 노란색으로 그어 테두리는 보이지 않고 크기는 빈 별과 같다. 먹색으로 채운 바탕에 놓으면 onInk를 준다.
-export function StarIcon({ filled = false, onInk = false }: { filled?: boolean; onInk?: boolean }) {
+export function StarIcon({ filled = false, onInk = false, size = 22 }: { filled?: boolean; onInk?: boolean; size?: number }) {
   const yellow = onInk ? 'var(--favorite-on-ink)' : 'var(--favorite)'
   return (
-    <svg {...common} {...(filled ? { fill: yellow, stroke: yellow } : { fill: 'none' })} strokeLinejoin="round">
+    <svg {...common} width={size} height={size} {...(filled ? { fill: yellow, stroke: yellow } : { fill: 'none' })} strokeLinejoin="round">
       <path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.15 1 5.85L12 16.9l-5.25 2.8 1-5.85L3.5 9.7l5.9-.9L12 3.5z" />
     </svg>
   )

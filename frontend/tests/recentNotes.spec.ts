@@ -43,6 +43,7 @@ class Server {
       if (path === '/api/auth/logout') { this.role = 'visitor'; return route.fulfill({ status: 204 }) }
       if (path === '/api/auth/login') { this.role = 'member'; return route.fulfill({ json: { user: { role: 'member', display_name: '합성 사용자' } } }) }
       if (path === '/api/ai/explanations') return route.fulfill({ status: 409, json: { error: { ...error('conflict').error, detail: 'stale_revision' } } })
+      if (path === '/api/note-favorites') return route.fulfill({ json: { notes: [] } })
       if (path === '/api/favorites') return route.fulfill({ json: { favorites: [{ term: { id: 2, label: 'DNS' }, favorited_at: '2026-12-29T10:00:00Z' }] } })
       if (path === '/api/notes') return route.fulfill({ json: { subjects: [subject], notes: [11, 12, 13].map((id) => ({ id, title: title(id), studied_on: null, subjects: [subject] })) } })
       if (path.startsWith('/api/notes/')) {

@@ -36,6 +36,7 @@ class Server {
       if (path === '/api/notes') return route.fulfill({ json: { subjects: [{ id: 1, name: '네트워크', note_count: 1 }], notes: [{ id: 11, title: '합성 노트', studied_on: '2026-10-14', subjects: [{ id: 1, name: '네트워크' }] }] } })
       if (path === '/api/auth/logout') { this.role = 'visitor'; return route.fulfill({ status: 204 }) }
       if (path === '/api/term-views') return route.fulfill({ json: { recorded: true } })
+      if (path === '/api/note-favorites') return this.role === 'visitor' ? route.fulfill({ status: 401, json: error('login_required') }) : route.fulfill({ json: { notes: [] } })
       if (path === '/api/favorites') {
         if (this.list) return this.list(route, this.count(call))
         return this.role === 'visitor' ? route.fulfill({ status: 401, json: error('login_required') }) : route.fulfill({ json: this.body() })
@@ -371,7 +372,7 @@ test.describe('PC 사이드바', () => {
       item.list = async (route) => { await held.opened; await route.fulfill({ status: 500, json: error('internal') }) }
     })
     await fold(page).click()
-    await expect(sidebar(page).getByRole('status')).toHaveText('즐겨찾기를 불러오는 중이에요')
+    await expect(sidebar(page).getByRole('status').filter({ hasText: '즐겨찾기를 불러오는 중이에요' })).toBeVisible()
     held.open()
     await expect(sidebar(page).getByRole('alert')).toContainText('즐겨찾기를 불러오지 못했어요')
     server.list = null

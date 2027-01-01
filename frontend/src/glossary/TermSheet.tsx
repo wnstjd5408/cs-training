@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiFetch, isApiError } from '../api/client.ts'
-import type { FavoriteResponse, GlossaryResponse, TermViewResponse } from '../api/types.ts'
+import type { GlossaryResponse, TermViewResponse } from '../api/types.ts'
 import { currentSession } from '../auth/sessionGeneration.ts'
 import { useAuth } from '../auth/useAuth.ts'
 import { Badge } from '../components/Badge.tsx'
@@ -10,8 +10,8 @@ import { ResponsiveSheet } from '../components/ResponsiveSheet.tsx'
 import { StateMessage } from '../components/StateMessage.tsx'
 import { TermLink } from '../components/TermLink.tsx'
 import { useWideLayout } from '../components/useWideLayout.ts'
-import { notifyFavorite } from '../favorites/favoriteEvents.ts'
-import { isLoginRequired } from '../loginPrompt/isLoginRequired.ts'
+import { subscribeFavorite } from '../favorites/favoriteEvents.ts'
+import { pendingTermFavorite, requestTermFavorite } from '../favorites/termFavorites.ts'
 import { NoteBody } from '../notes/NoteBody.tsx'
 import styles from './TermSheet.module.css'
 
@@ -83,32 +83,6 @@ function mergeSeen(previous: SeenImage[], images: { id: number; alt: string }[])
   return added.length === 0 ? previous : [...previous, ...added]
 }
 
-// 진행 중인 즐겨찾기 요청(로그인 세션·용어별). 시트를 닫았다 다시 열어도 같은 세션이면 같은 요청을 이어서 보게 한다.
-// 서버는 요청을 이미 받았을 수 있어(닫는다고 저장이 취소되지 않는다), 다시 연 시트는 그 결과로 버튼을 맞춰야 한다.
-// 세션 번호(auth/sessionGeneration)가 키에 들어가므로 로그아웃·다른 계정 로그인 뒤에 연 시트는 이전 세션의 요청을 이어받지 않는다(MEG-166).
-const favoriteRequests = new Map<string, Promise<FavoriteResponse>>()
-
-const requestKey = (session: number, termId: number) => `${session}:${termId}`
-
-function requestFavorite(session: number, termId: number, favorited: boolean): Promise<FavoriteResponse> {
-  const key = requestKey(session, termId)
-  const request = apiFetch<FavoriteResponse>(`/api/favorites/${termId}`, { method: 'PUT', body: { favorited } })
-  favoriteRequests.set(key, request)
-  const clear = () => {
-    if (favoriteRequests.get(key) === request) favoriteRequests.delete(key)
-  }
-  request.then(clear, clear)
-  // 시트가 이미 닫혔어도 같은 세션이면 즐겨찾기 목록에 결과를 알린다(MEG-380).
-  request.then((response) => {
-    if (currentSession() === session) notifyFavorite({ kind: 'saved', termId, favorited: response.is_favorite })
-  }, (error: unknown) => {
-    if (currentSession() !== session) return
-    if (isLoginRequired(error)) notifyFavorite({ kind: 'login_required' })
-    else if (!isApiError(error) || error.status < 400 || error.status >= 500 || error.status === 404) notifyFavorite({ kind: 'uncertain' })
-  })
-  return request
-}
-
 // 설명 본문은 용어 표시·노트 이미지 없이 마크다운만 그린다.
 const NO_SPANS: never[] = []
 const NO_IMAGES = {}
@@ -144,14 +118,14 @@ function TermSheetContent({ termId, onLoginRequired, onMissing, ask }: Pick<Term
   // 즐겨찾기: 응답을 받은 뒤에만 상태를 바꾼다(null이면 E06의 is_favorite를 쓴다). 요청 중에는 중복 요청을 막는다.
   const [favoriteSaved, setFavoriteSaved] = useState<boolean | null>(null)
   // 같은 용어의 요청이 이미 진행 중이면(시트를 닫았다 다시 연 경우) 처음부터 막힌 상태로 시작한다.
-  const [favoritePending, setFavoritePending] = useState(() => favoriteRequests.has(requestKey(session, termId)))
+  const [favoritePending, setFavoritePending] = useState(() => pendingTermFavorite(session, termId) !== undefined)
   const [favoriteFailed, setFavoriteFailed] = useState(false)
   // 스크린 리더에 알릴 저장 결과. 이 시트에서 누른 요청의 결과만 알린다(다른 시트의 요청 결과는 상태만 맞춘다).
   const [favoriteMessage, setFavoriteMessage] = useState('')
   // 시트를 다시 열었을 때 같은 용어의 요청이 진행 중이면 그 요청을 이어서 보고, 끝나면 서버가 저장한 값으로 버튼을 맞춘다.
   // 실패하면(로그인 필요 포함) 이 시트에서 누른 것이 아니므로 안내를 열거나 오류를 띄우지 않고 막힌 것만 푼다.
   useEffect(() => {
-    const inFlight = favoriteRequests.get(requestKey(session, termId))
+    const inFlight = pendingTermFavorite(session, termId)
     if (!inFlight) return
     inFlight
       .then((response) => {
@@ -162,6 +136,10 @@ function TermSheetContent({ termId, onLoginRequired, onMissing, ask }: Pick<Term
       })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stillHere는 매 렌더 새로 만들어지지만 ref와 모듈 값만 읽는다
   }, [termId, session])
+  // 시트를 연 채 목록의 별로 이 용어를 해제하면 버튼도 맞춘다.
+  useEffect(() => subscribeFavorite((event) => {
+    if (event.kind === 'saved' && event.termId === termId && currentSession() === session) setFavoriteSaved(event.favorited)
+  }), [termId, session])
   // 이미지마다 E06을 다시 부르는 것은 한 번뿐이다. 새 URL도 실패하거나 URL이 그대로면 대체 글로 둔다.
   const refreshedImages = useRef(new Set<number>())
   const refreshing = useRef<Promise<GlossaryResponse> | null>(null)
@@ -220,12 +198,13 @@ function TermSheetContent({ termId, onLoginRequired, onMissing, ask }: Pick<Term
   }, [termId, attempt])
 
   async function changeFavorite(next: boolean) {
-    if (favoritePending) return
+    // 목록의 별로 같은 용어를 해제하는 중일 수도 있다.
+    if (favoritePending || pendingTermFavorite(session, termId)) return
     setFavoritePending(true)
     setFavoriteFailed(false)
     setFavoriteMessage('')
     try {
-      const response = await requestFavorite(session, termId, next)
+      const response = await requestTermFavorite(session, termId, next)
       // 그 사이 시트가 닫혔거나 화면이 바뀌었거나 로그인 세션이 바뀌었으면 결과를 쓰지 않는다. 같은 세션에서 다시 연 시트는 진행 중 요청을 따로 이어서 본다.
       if (stillHere()) {
         setFavoriteSaved(response.is_favorite)

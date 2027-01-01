@@ -142,7 +142,7 @@ function NoteList() {
     <div className={cx(styles.layout, side.collapsed && styles.sidebarClosed, side.moving && styles.moving, favorites.sheet.open && styles.panelOpen)}>
       {sidebar ? <NoteListSidebar {...side.sidebarProps} id={sidebarId} subjects={subjects} selected={subject}
         subjectSearch={(id) => withSubject(params, id).toString()} quiz={quizEntry(sidebarStyles.row, sidebarStyles.row, sideQuiz)}
-        favorites={favoritesShown ? <SidebarFavorites favorites={favorites} panelId={panelId} foldRef={foldRef} /> : null}
+        favorites={favoritesShown ? <SidebarFavorites favorites={favorites} panelId={panelId} foldRef={foldRef} currentNoteId={null} /> : null}
         recentNotes={recentShown ? <SidebarRecentNotes currentNoteId={null} onLoginRequired={askLogin} toggleRef={toggleRef} /> : null} /> : null}
       <main className={styles.main}>
         {/* 단계별 지도 가이드 영역(MEG-318, PRD v0.6). 과목 칩과 관계없이 목록 맨 위에 둔다. 플래그가 꺼지거나 공개한 가이드가 없으면 그리지 않는다. */}
