@@ -4,7 +4,10 @@ import { goInApp } from './inApp.ts'
 // MEG-411 즐겨찾기한 용어의 노란 별. 저장과 해제 동작은 favorite.spec.ts가 시험하고, 여기서는 별의 색만 본다.
 const YELLOW = 'rgb(255, 194, 26)' // tokens.css의 --favorite(#ffc21a)
 
-for (const theme of ['light', 'dark']) {
+// 켜진 버튼의 글자색(--surface-100). 테마가 실제로 바뀌었는지도 이 값으로 확인한다.
+const BUTTON_TEXT = { light: 'rgb(245, 246, 248)', dark: 'rgb(18, 22, 29)' } as const
+
+for (const theme of ['light', 'dark'] as const) {
   test(`AC-1·AC-2 저장하면 별 안이 노란색이 되고 해제하면 다시 빈다(${theme})`, async ({ page }, testInfo) => {
     await page.goto('/login')
     await page.getByLabel('이메일').fill('member@example.test')
@@ -25,7 +28,7 @@ for (const theme of ['light', 'dark']) {
     await expect(on).toHaveAttribute('aria-pressed', 'true')
     await expect(on.locator('svg')).toHaveCSS('fill', YELLOW)
     // 노란색만으로는 밝은 바탕에서 별이 잘 보이지 않는다. 테두리가 버튼의 글자색인지 함께 본다.
-    await expect(on.locator('svg')).toHaveCSS('stroke', await on.evaluate((button) => getComputedStyle(button).color))
+    await expect(on.locator('svg')).toHaveCSS('stroke', BUTTON_TEXT[theme])
     await testInfo.attach(`star-${theme}`, { body: await sheet.screenshot({ path: testInfo.outputPath(`star-${theme}.png`) }), contentType: 'image/png' })
 
     await on.click()

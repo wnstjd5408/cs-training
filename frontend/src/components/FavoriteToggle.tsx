@@ -3,7 +3,7 @@ import { Button } from './Button.tsx'
 import { StarIcon } from './icons.tsx'
 
 type FavoriteToggleProps = {
-  // 즐겨찾기한 상태인지. 켜지면 먹색으로 채우고 aria-pressed가 true가 된다.
+  // 즐겨찾기한 상태인지. 켜지면 버튼 바탕이 먹색, 별 안이 노란색이 되고 aria-pressed가 true가 된다.
   pressed: boolean
   onPressedChange: (pressed: boolean) => void
 } & Omit<ComponentPropsWithRef<'button'>, 'children' | 'onClick' | 'type'>
