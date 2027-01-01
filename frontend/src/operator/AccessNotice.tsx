@@ -1,7 +1,7 @@
 // 운영자 경로에서 쫓겨난 사람에게 이유를 알리는 팝업. 목업에 화면이 없어 모양은 F1-1c(로그인 안내 시트)를 따르고 문구는 모두 임시다(문구 미정, 확정되면 이 한 곳만 고친다).
 import { useLocation, useNavigate } from 'react-router'
-import { BottomSheet, LinkButton } from '../components/index.ts'
-import { userPaths } from '../routes/paths.ts'
+import { LoginLink } from '../auth/LoginLink.tsx'
+import { BottomSheet } from '../components/index.ts'
 import { readAccessNotice } from './accessNotice.ts'
 import type { AccessNoticeKind } from './accessNotice.ts'
 
@@ -22,9 +22,9 @@ export default function AccessNotice() {
     <BottomSheet open onClose={close} title={message.title}>
       <p>{message.body}</p>
       {kind === 'login_required' ? (
-        <LinkButton variant="primary" to={userPaths.login}>
+        <LoginLink variant="primary">
           로그인
-        </LinkButton>
+        </LoginLink>
       ) : null}
     </BottomSheet>
   )

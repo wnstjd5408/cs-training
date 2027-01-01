@@ -208,7 +208,7 @@ test.describe('상단의 별', () => {
     await star(page).click()
     await loginDialog(page).getByRole('link', { name: '로그인', exact: true }).click()
     await submitLogin(page)
-    await goInApp(page, '/notes/11')
+    await expect(page).toHaveURL(/\/notes\/11$/) // 보던 노트로 돌아온다(MEG-407)
     await pressed(page, false)
     expect(server.calls.filter((call) => call.startsWith('PUT /api/note-favorites'))).toEqual([])
   })

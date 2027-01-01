@@ -4,8 +4,9 @@ import { Link, useSearchParams } from 'react-router'
 import { apiFetch, isApiError } from '../api/client.ts'
 import type { NoteListResponse } from '../api/types.ts'
 import { currentSession } from '../auth/sessionGeneration.ts'
+import { LoginLink } from '../auth/LoginLink.tsx'
 import { useAuth } from '../auth/useAuth.ts'
-import { AppHeader, Button, LinkButton, NoteListItem, StateMessage } from '../components/index.ts'
+import { AppHeader, Button, NoteListItem, StateMessage } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
 import { Chip } from '../components/Chip.tsx'
 import { useRoomyListLayout, useWideLayout } from '../components/useWideLayout.ts'
@@ -110,7 +111,7 @@ function NoteList() {
 
   function askQuizLogin() {
     side.leavePeek()
-    openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })
+    openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody, from: userPaths.quiz })
   }
 
   function quizEntry(className: string, visitorClassName: string, label: ReactNode = '오늘의 퀴즈') {
@@ -140,7 +141,7 @@ function NoteList() {
     <AppHeader title="CS 학습 노트" wide stickyOnWide={sidebar || favorites.sheet.open}
       leadAction={sidebar ? <SidebarToggle {...side.toggleProps} controls={sidebarId} /> : null} actions={<>
       {auth.role === 'visitor'
-        ? <LinkButton to={userPaths.login}>로그인</LinkButton>
+        ? <LoginLink>로그인</LoginLink>
         : <AccountMenu />}
     </>} />
     <div className={cx(styles.layout, side.collapsed && styles.sidebarClosed, side.moving && styles.moving, favorites.sheet.open && styles.panelOpen)}>

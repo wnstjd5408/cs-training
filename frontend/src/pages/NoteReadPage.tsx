@@ -4,11 +4,12 @@ import { Link, useParams } from 'react-router'
 import { apiFetch, isApiError } from '../api/client.ts'
 import type { NoteReadResponse } from '../api/types.ts'
 import { AccountMenu } from '../account/AccountMenu.tsx'
+import { LoginLink } from '../auth/LoginLink.tsx'
 import { useAuth } from '../auth/useAuth.ts'
 import { AiExplainSheet } from '../ai/AiExplainSheet.tsx'
 import { isRoomyReadWidth, useRoomyReadLayout, useWideLayout } from '../components/useWideLayout.ts'
 import { toCodePointRange } from '../ai/explain.ts'
-import { AppHeader, Button, LinkButton, SelectionAction, StateMessage } from '../components/index.ts'
+import { AppHeader, Button, SelectionAction, StateMessage } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
 import { beginNoteRead, clearNoteFavorites, readNoteFavorite } from '../favorites/noteFavorites.ts'
 import { NoteStar } from '../favorites/NoteStar.tsx'
@@ -473,7 +474,7 @@ function NoteRead({ noteId }: { noteId: string }) {
     lastTermLink.current = button
     closeOthers()
     side.leavePeek()
-    openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })
+    openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody, from: userPaths.quiz })
   }
 
   // 비로그인이 상단의 별을 누르거나, 저장하다가 로그인이 풀린 것을 알았을 때. 용어 즐겨찾기와 같은 자리에 안내를 연다.
@@ -497,7 +498,7 @@ function NoteRead({ noteId }: { noteId: string }) {
       leadAction={wide ? <SidebarToggle {...side.toggleProps} controls={sidebarId} concealed={agentFullscreen} /> : null} actions={
       auth.status === 'loading' ? null : <>
         {note?.can_favorite && !agentLost ? <NoteStar noteId={note.id} visitor={auth.role === 'visitor'} onLoginRequired={askStarLogin} /> : null}
-        {auth.role === 'visitor' ? <LinkButton to={userPaths.login} className={styles.login}>로그인</LinkButton> : <AccountMenu />}
+        {auth.role === 'visitor' ? <LoginLink className={styles.login}>로그인</LoginLink> : <AccountMenu />}
       </>
     } />
     <KeepReadingPlace articleRef={articleRef} pressedRef={lastTermLink} layout={`${side.collapsed} ${panelReserved} ${agentShown === 'floating'}`} />

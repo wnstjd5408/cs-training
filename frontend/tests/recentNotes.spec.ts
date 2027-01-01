@@ -186,6 +186,20 @@ test.describe('기록', () => {
     expect(server.count('PUT /api/recent-notes/11')).toBe(1)
   })
 
+  test('MEG-407 노트의 로그인 버튼으로 로그인하면 그 노트로 돌아와 한 번 기록한다', async ({ page }) => {
+    const server = await start(page, '/notes/11', (each) => { each.role = 'visitor' })
+    await expect(heading(page)).toHaveText(title(11))
+    await page.getByRole('banner').getByRole('link', { name: '로그인', exact: true }).click()
+    await page.getByLabel('이메일').fill('member@example.test')
+    await page.getByLabel('비밀번호').fill('example-password')
+    await page.getByRole('main').getByRole('button', { name: '로그인' }).click()
+    await expect(page).toHaveURL(/\/notes\/11$/)
+    await expect(heading(page)).toHaveText(title(11))
+    await recorded(server, 11).toBe(1)
+    await page.waitForTimeout(200)
+    expect(server.count('PUT /api/recent-notes/11')).toBe(1)
+  })
+
   for (const [status, code] of [[401, 'login_required'], [429, 'rate_limited'], [503, 'maintenance'], [500, 'internal_error']] as const) {
     test(`AC-7 기록이 ${status} ${code}로 실패해도 본문은 그대로이고 알리지 않는다`, async ({ page }) => {
       const server = await start(page, '/notes/11', (each) => { each.record = (route) => route.fulfill({ status, json: error(code) }) })

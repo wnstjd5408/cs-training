@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { AccountMenu } from '../account/AccountMenu.tsx'
+import { LoginLink } from '../auth/LoginLink.tsx'
 import { useAuth } from '../auth/useAuth.ts'
 import { AppHeader, Button, LinkButton, TermLink } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
@@ -56,12 +57,12 @@ export default function FavoritesPage() {
   return (
     <div className={cx(styles.page, favorites.sheet.open && styles.panelOpen)}>
       <AppHeader title="CS 학습 노트" backTo={userPaths.noteList} backLabel="목록" wide stickyOnWide actions={
-        auth.status === 'loading' ? null : visitor ? <LinkButton to={userPaths.login}>{M.login}</LinkButton> : <AccountMenu />
+        auth.status === 'loading' ? null : visitor ? <LoginLink>{M.login}</LoginLink> : <AccountMenu />
       } />
       <main className={styles.main}>
         <h1 ref={titleRef} tabIndex={-1} className={styles.title}>{M.title}</h1>
         {loggedOut
-          ? <Message title={M.loginTitle} body={M.loginBody} action={<LinkButton variant="primary" to={userPaths.login}>{M.login}</LinkButton>} />
+          ? <Message title={M.loginTitle} body={M.loginBody} action={<LoginLink variant="primary">{M.login}</LoginLink>} />
           : <>
             {failure || unknown ? <Message alert title={M.errors[failure ?? 'failed']} action={<Button onClick={retry}>{M.retry}</Button>} />
               : items === null ? <p className={styles.loading} role="status">{M.loading}</p> : null}

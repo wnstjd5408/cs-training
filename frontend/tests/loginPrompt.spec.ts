@@ -45,7 +45,7 @@ test('로그인한 사용자가 즐겨찾기를 하면 시트 없이 저장된�
   await page.getByLabel('이메일').fill('member@example.test')
   await page.getByLabel('비밀번호').fill('example-password')
   await page.getByRole('button', { name: '로그인' }).click()
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
   // 가짜 로그인 상태는 메모리에만 있어 새로 고치지 않고 앱 안에서 경로를 옮긴다
   await goInApp(page, '/dev/components')
   const toggle = demo(page).getByRole('button', { name: '즐겨찾기', exact: true })
@@ -137,7 +137,7 @@ test.describe('F1-1c 노트 목록의 방문자 "오늘의 퀴즈"', () => {
     await page.getByLabel('이메일').fill('member@example.test')
     await page.getByLabel('비밀번호').fill('example-password')
     await page.getByRole('button', { name: '로그인' }).click()
-    await expect(page).toHaveURL(/\/quiz$/)
+    await expect(page).toHaveURL(/\/$/)
     await goInApp(page, '/')
     await expect(page.getByRole('link', { name: '오늘의 퀴즈' })).toHaveAttribute('href', '/quiz')
     await expect(page.getByRole('button', { name: '오늘의 퀴즈' })).toHaveCount(0)

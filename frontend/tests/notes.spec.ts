@@ -1668,7 +1668,8 @@ async function switchToSameNameAccount(page: Page) {
   await page.getByLabel('이메일').fill('b@example.test')
   await page.getByLabel('비밀번호').fill('example-password')
   await page.getByRole('button', { name: '로그인' }).click()
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
+  await goInAppQuiz(page, '/quiz')
 }
 
 const quizReady = (title: string): QuizReply => ok({ status: 'ready', quiz_date: '2026-10-23', items: [{ ...quizItems[0], question: title }] })
@@ -2036,7 +2037,7 @@ async function switchToAccountB(page: Page) {
   await page.getByLabel('이메일').fill('b@example.test')
   await page.getByLabel('비밀번호').fill('example-password')
   await page.getByRole('button', { name: '로그인' }).click()
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
   await goInAppQuiz(page, '/notes/31')
   await page.locator('[data-note-body]').waitFor()
 }
@@ -2742,7 +2743,7 @@ async function leaveAccountA(page: Page, email?: string) {
     await page.getByLabel('이메일').fill(email)
     await page.getByLabel('비밀번호').fill('example-password')
     await page.getByRole('button', { name: '로그인' }).click()
-    await expect(page).toHaveURL(/\/quiz$/)
+    await expect(page).toHaveURL(/\/$/)
   }
   await goInAppQuiz(page, '/notes/11')
   await page.locator('[data-note-body]').waitFor()

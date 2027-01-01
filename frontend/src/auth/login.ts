@@ -1,5 +1,7 @@
+import { matchPath } from 'react-router'
 import { apiFetch, isApiError } from '../api/client.ts'
 import type { LoginResponse, Role } from '../api/types.ts'
+import { readFromPath } from '../routes/fromPath.ts'
 import { userPaths } from '../routes/paths.ts'
 import type { AuthState } from './authContext.ts'
 import { startNewSession } from './sessionGeneration.ts'
@@ -15,11 +17,11 @@ export function login(email: string, password: string): Promise<LoginResponse> {
   })
 }
 
-// 로그인 뒤 이동할 곳. 로그인 안내 시트(F1-1c·F2-2b) 어디서 왔든 같고, 역할로만 정한다.
-//  - member(사용자): 오늘의 퀴즈 첫 화면(F3-3a)
-//  - operator(운영자): 과목·노트 목록(F1-1b). 같은 경로에서 운영자 상태로 보인다
-export function landingPath(role: Role): string {
-  return role === 'operator' ? userPaths.noteList : userPaths.quiz
+// 로그인 뒤 이동할 곳(MEG-407). 역할과 관계없이 로그인하기 전에 보던 화면이고, 그 주소는 LoginLink가 location.state로 넘긴다.
+// 로그인 주소를 직접 열어 돌아갈 화면이 없거나, 돌아갈 곳이 앱 밖·로그인 화면이면 과목·노트 목록(F1-1)으로 간다.
+export function afterLoginPath(state: unknown): string {
+  const from = readFromPath(state)
+  return from === null || matchPath(userPaths.login, from.split(/[?#]/)[0]) ? userPaths.noteList : from
 }
 
 // 화면이 고르는 실패 종류. 문구는 서버 message가 아니라 code로 고른다(API spec 1.4.6).
