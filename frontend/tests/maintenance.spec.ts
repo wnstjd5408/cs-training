@@ -213,6 +213,8 @@ test('점검이 시작된 뒤 퀴즈를 열면 안내가 나온다', async ({ pa
 test('점검이 시작된 뒤 사용자 화면에서 운영자 화면을 열면 안내가 나온다', async ({ page }) => {
   const api = await server(page, { role: 'operator' })
   await page.goto('/')
+  // 노트 목록 요청이 점검 모드를 켠 뒤에 처리되면 메뉴를 누르기 전에 안내로 바뀐다. 목록이 온 것을 보고 켠다.
+  await expect(page.getByRole('link', { name: /합성 노트/ })).toBeVisible()
   await page.getByRole('button', { name: '내 계정(운영자)' }).click()
   api.mode = 'maintenance'
   await page.getByRole('menuitem', { name: '운영자 메뉴' }).click()
