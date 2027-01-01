@@ -4,8 +4,9 @@ import { AccountMenu } from '../account/AccountMenu.tsx'
 import { isApiError } from '../api/client.ts'
 import type { QuizItem } from '../api/types.ts'
 import { currentSession } from '../auth/sessionGeneration.ts'
+import { LoginLink } from '../auth/LoginLink.tsx'
 import { useAuth } from '../auth/useAuth.ts'
-import { AiBadge, AppHeader, Button, DifficultyChip, LinkButton, QuizCard, StateMessage } from '../components/index.ts'
+import { AiBadge, AppHeader, Button, DifficultyChip, QuizCard, StateMessage } from '../components/index.ts'
 import type { Difficulty } from '../components/index.ts'
 import { LOGIN_PROMPT_MESSAGES } from '../loginPrompt/messages.ts'
 import { useLoginPrompt } from '../loginPrompt/useLoginPrompt.ts'
@@ -171,7 +172,7 @@ export default function QuizPage() {
   } else if (visitor || current?.kind === 'login') {
     // 세션이 만료된 로그인 사용자가 안내를 닫아도 로그인으로 갈 길이 있게 한다(방문자는 헤더에 로그인 버튼이 있다).
     body = <StateMessage kind="empty" title={MESSAGES.loginTitle} headingLevel={2}
-      action={<div className={styles.actions}>{current?.kind === 'login' ? <LinkButton to={userPaths.login}>로그인</LinkButton> : null}{toNotes}</div>} />
+      action={<div className={styles.actions}>{current?.kind === 'login' ? <LoginLink>로그인</LoginLink> : null}{toNotes}</div>} />
   } else if (current === null) {
     body = null
   } else if (current.kind === 'ready') {
@@ -197,7 +198,7 @@ export default function QuizPage() {
 
   return <div className={styles.page}>
     <AppHeader title="CS 학습 노트" actions={
-      auth.status === 'loading' ? null : visitor ? <LinkButton to={userPaths.login}>로그인</LinkButton> : <AccountMenu />
+      auth.status === 'loading' ? null : visitor ? <LoginLink>로그인</LoginLink> : <AccountMenu />
     } />
     <main className={styles.main} aria-busy={body !== null && (auth.status === 'loading' || (canRequest && current === null))}>
       <h1 className={styles.title}>{MESSAGES.title}</h1>

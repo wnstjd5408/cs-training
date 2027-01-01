@@ -521,6 +521,52 @@ def test_note_favorites(stack, client):
                        "+ (select count(*) from public.term_views);") == "0"
 
 
+def test_recent_notes(stack, client):
+    user, other = new_user(stack), new_user(stack)
+    old, tie, new = (new_note(stack, title) for title in ("오래된 노트", "같은 시각", "새 노트"))
+    hidden = new_note(stack, "비공개 노트", published=False)
+    for note in (old, tie, new):
+        assert client.record_note_view(user, note, 20) is True
+    assert client.record_note_view(other, old, 20) is True
+    # 비공개이거나 없는 노트는 기록하지 않는다.
+    assert client.record_note_view(user, hidden, 20) is False
+    assert client.record_note_view(user, new + 100, 20) is False
+    stack.sql(f"update public.note_views set viewed_at = '2026-12-01T00:00:00Z' where user_id = '{user}' and note_id = {old};"
+              f"update public.note_views set viewed_at = '2026-12-02T00:00:00Z' where user_id = '{user}' and note_id <> {old};")
+
+    def ids(who):
+        return [row["notes"]["id"] for row in client.list_recent_notes(who)]
+
+    # 최근 순, 같은 시각이면 id가 큰 순. 다른 사용자의 기록은 없다.
+    assert client.list_recent_notes(user)[0] == {"notes": {"id": new, "title": "새 노트"}}
+    assert ids(user) == [new, tie, old]
+    assert (ids(other), ids(new_user(stack))) == ([old], [])
+
+    # 비공개가 되면 빠지고 다시 공개하면 돌아온다.
+    stack.sql(f"update public.notes set is_published = false where id = {tie};")
+    assert ids(user) == [new, old]
+    stack.sql(f"update public.notes set is_published = true where id = {tie};")
+    assert ids(user) == [new, tie, old]
+
+    # 다시 보면 맨 위로 온다. 보관 개수를 넘은 오래된 기록은 없어진다.
+    assert client.record_note_view(user, old, 2) is True
+    assert ids(user) == [old, new]
+
+    # 기록과 노트 즐겨찾기는 서로 따로다. 기록을 지워도 즐겨찾기가 남고, 즐겨찾기를 해제해도 기록이 남는다.
+    assert client.favorite_note(user, old) is True and client.favorite_note(user, new) is True
+    for _ in range(2):  # 다시 지워도 같다
+        assert client.delete_note_view(user, old) is None
+    assert (ids(user), ids(other)) == ([new], [old])
+    client.unfavorite_note(user, new)
+    assert ids(user) == [new]
+    assert [row["notes"]["id"] for row in client.list_note_favorites(user)] == [old]
+    assert client.get_note(old, False, user)["note_favorites"] == [{"note_id": old}]
+
+    # 퀴즈 후보를 고르는 표에는 쓰지 않는다.
+    assert stack.value("select (select count(*) from public.term_views) || ':' || (select count(*) from public.favorites) "
+                       "|| ':' || (select count(*) from public.favorite_events);") == "0:0:0"
+
+
 def store_explanation(client, note, key="arp"):
     return client.store_ai_explanation(note_id=note, note_revision=1, term_key=key, term_label=key.upper(), sentence_hash="h",
                                        body="AI 설명", model="m", prompt_version="p")

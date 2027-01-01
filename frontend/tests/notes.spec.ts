@@ -688,6 +688,28 @@ const favoriteOn = (page: Page) => termSheet(page).getByRole('button', { name: '
 const favoriteAlert = (page: Page) => termSheet(page).getByRole('alert')
 const loginPromptSheet = (page: Page) => page.getByRole('dialog', { name: '로그인이 필요해요' })
 
+for (const [theme, waiting, saved] of [
+  ['light', 'rgb(184, 129, 0)', 'rgb(255, 194, 26)'],
+  ['dark', 'rgb(255, 194, 26)', 'rgb(184, 129, 0)'],
+] as const) {
+  test(`해제를 기다리는 동안 버튼 바탕이 투명해지면 노란 별도 페이지 바탕에 맞춘 색이 된다(${theme})`, async ({ page }) => {
+    const held = gate()
+    await setupFavorite(page, { member: true, initialFavorite: true, gate: held.promise, favoriteResponse: () => ({ status: 500 }) })
+    await page.goto('/notes/11')
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value }, theme)
+    await termLink(page).click()
+    const star = favoriteOn(page).locator('svg')
+    await expect(star).toHaveCSS('fill', saved)
+    await favoriteOn(page).click()
+    await expect(favoriteOn(page)).toHaveAttribute('aria-disabled', 'true')
+    await expect(favoriteOn(page)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(star).toHaveCSS('fill', waiting)
+    await expect(star).toHaveCSS('stroke', waiting)
+    held.release() // 해제에 실패하면 저장된 모습으로 돌아온다
+    await expect(star).toHaveCSS('fill', saved)
+  })
+}
+
 test('즐겨찾기는 응답을 받은 뒤에만 눌림으로 바뀌고, 요청 중 중복 클릭은 한 번만 보낸다', async ({ page }) => {
   const calls = await setupFavorite(page, { member: true, delayMs: 500 })
   await page.goto('/notes/11')
@@ -1646,7 +1668,8 @@ async function switchToSameNameAccount(page: Page) {
   await page.getByLabel('이메일').fill('b@example.test')
   await page.getByLabel('비밀번호').fill('example-password')
   await page.getByRole('button', { name: '로그인' }).click()
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
+  await goInAppQuiz(page, '/quiz')
 }
 
 const quizReady = (title: string): QuizReply => ok({ status: 'ready', quiz_date: '2026-10-23', items: [{ ...quizItems[0], question: title }] })
@@ -2014,7 +2037,7 @@ async function switchToAccountB(page: Page) {
   await page.getByLabel('이메일').fill('b@example.test')
   await page.getByLabel('비밀번호').fill('example-password')
   await page.getByRole('button', { name: '로그인' }).click()
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
   await goInAppQuiz(page, '/notes/31')
   await page.locator('[data-note-body]').waitFor()
 }
@@ -2720,7 +2743,7 @@ async function leaveAccountA(page: Page, email?: string) {
     await page.getByLabel('이메일').fill(email)
     await page.getByLabel('비밀번호').fill('example-password')
     await page.getByRole('button', { name: '로그인' }).click()
-    await expect(page).toHaveURL(/\/quiz$/)
+    await expect(page).toHaveURL(/\/$/)
   }
   await goInAppQuiz(page, '/notes/11')
   await page.locator('[data-note-body]').waitFor()

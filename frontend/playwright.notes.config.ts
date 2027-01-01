@@ -5,7 +5,7 @@ import { defineConfig } from '@playwright/test'
 // 위치를 재는 시험이 움직임 도중에 재지 않게 「동작 줄이기」로 돈다(MEG-398). 움직임을 보는 시험만 emulateMedia로 켠다.
 export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
-  testDir: './tests', testMatch: ['notes.spec.ts', 'notionImport.spec.ts', 'quizFlow.spec.ts', 'agentTransport.spec.ts', 'markdownEditorPreview.spec.ts', 'codeHighlightNote.spec.ts', 'noteDraft.spec.ts', 'dateField.spec.ts', 'glossaryImage.spec.ts', 'maintenance.spec.ts', 'noteListSidebar.spec.ts', 'favoritesList.spec.ts', 'noteReadSidebar.spec.ts'], fullyParallel: true, workers: 2, retries: 0,
+  testDir: './tests', testMatch: ['notes.spec.ts', 'notionImport.spec.ts', 'quizFlow.spec.ts', 'agentTransport.spec.ts', 'markdownEditorPreview.spec.ts', 'codeHighlightNote.spec.ts', 'noteDraft.spec.ts', 'dateField.spec.ts', 'glossaryImage.spec.ts', 'maintenance.spec.ts', 'noteListSidebar.spec.ts', 'favoritesList.spec.ts', 'noteReadSidebar.spec.ts', 'recentNotes.spec.ts', 'noteFavorites.spec.ts'], fullyParallel: true, workers: 2, retries: 0,
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report-notes' }]],
   use: { baseURL: 'http://127.0.0.1:4184', browserName: 'chromium', contextOptions: { reducedMotion: 'reduce' }, viewport: { width: 390, height: 844 }, trace: 'retain-on-failure', screenshot: 'only-on-failure' },
   webServer: {

@@ -50,10 +50,12 @@ class Server {
         if (!note) return route.fulfill({ status: 404, json: error('not_found') })
         return route.fulfill({ json: {
           id, revision: 1, title: note.title, studied_on: null, subjects: [subjects[0]], sources: [], body_markdown: note.body, images: {},
+          can_favorite: true, ...(this.role === 'visitor' ? {} : { is_favorite: false }),
           glossary_terms: note.term ? [{ term_id: 2, label: 'DNS' }] : [], glossary_spans: note.term ? [{ term_id: 2, start: note.body.indexOf('DNS'), end: note.body.indexOf('DNS') + 3 }] : [],
         } })
       }
       if (path === '/api/term-views') return route.fulfill({ json: { recorded: true } })
+      if (path === '/api/note-favorites') return route.fulfill({ json: { notes: [] } })
       if (path === '/api/favorites') {
         if (this.favorites) return this.favorites(route)
         return route.fulfill({ json: { favorites: LABELS.map((label, index) => ({ term: { id: index + 1, label }, favorited_at: `2026-12-2${9 - index}T10:00:00Z` })) } })
