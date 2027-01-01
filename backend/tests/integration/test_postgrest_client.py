@@ -615,7 +615,7 @@ def test_quiz(stack, client, ledger):
 
 
 def test_quiz_recall(stack, client, ledger, monkeypatch):
-    """떠올려 보기(MEG-424). 래퍼의 조회·함수 호출을 실제 DB로 확인하고, E11·E37~E42의 응답까지 이어서 본다."""
+    """떠올려 보기(MEG-424). 래퍼의 조회·함수 호출을 실제 DB로 확인하고, E11·E40~E45의 응답까지 이어서 본다."""
     user, other = new_user(stack), new_user(stack)
     terms = [new_term(stack, name) for name in ("arp", "nat", "vpn")]
     claim = claim_quiz(ledger, user)

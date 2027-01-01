@@ -1,4 +1,4 @@
-"""떠올려 보기 E11·E12·E37~E42 (MEG-424). 가짜 Supabase·원장·Bedrock으로 네트워크 없이 돈다. 데이터는 모두 합성이다.
+"""떠올려 보기 E11·E12·E40~E45 (MEG-424). 가짜 Supabase·원장·Bedrock으로 네트워크 없이 돈다. 데이터는 모두 합성이다.
 
 SQL 함수의 규칙과 동시성은 tests/integration/test_quiz_recall_sql.py가, 실제 PostgREST를 거친 호출은
 test_postgrest_client.py가 확인한다.
@@ -247,7 +247,7 @@ def test_a_rated_item_returns_after_two_or_five_days_without_ai(client, fake, be
     assert bedrock.calls == calls
 
 
-# --- E37·E38 모달 ---
+# --- E40·E41 모달 ---
 
 
 def test_the_prompt_is_shown_from_0830_until_the_user_chooses(client, fake, bedrock, monkeypatch):  # noqa: F811
@@ -299,7 +299,7 @@ def test_a_choice_after_midnight_still_belongs_to_the_quiz_day(client, monkeypat
     assert choose(client, quiz_date=TODAY).status_code == 200
 
 
-# --- E39·E12·E40 ---
+# --- E42·E12·E43 ---
 
 
 def test_revealing_without_an_answer_gives_the_explanation_and_blocks_a_late_answer(client, fake, bedrock):  # noqa: F811
@@ -414,7 +414,7 @@ def test_an_answer_saved_while_revealing_is_in_the_response(client, fake, monkey
     assert reveal(client, item_id).json()["your_answer"] == "방금 쓴 답"
 
 
-# --- E41·E42 다시 볼 문제 ---
+# --- E44·E45 다시 볼 문제 ---
 
 
 def test_the_list_is_ordered_by_the_day_an_item_can_really_return(client, fake, bedrock):  # noqa: F811

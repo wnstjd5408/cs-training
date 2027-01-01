@@ -86,7 +86,7 @@ def quiz_day(now: datetime) -> date:
 
 
 def next_review_date(due: str | None, now: datetime, *, opened: bool, pending: bool = False) -> str | None:
-    """실제로 다시 나올 수 있는 가장 빠른 날. 예정일이 지났어도 오늘 퀴즈를 이미 열었으면 내일이다(E41).
+    """실제로 다시 나올 수 있는 가장 빠른 날. 예정일이 지났어도 오늘 퀴즈를 이미 열었으면 내일이다(E44).
 
     opened는 오늘의 퀴즈를 열었는가, pending은 오늘 다시 나왔지만 아직 설명을 보지 않았는가다.
     """
@@ -211,7 +211,7 @@ def kst_date(timestamp: str) -> str:
 
 
 def explanation_view(row: dict) -> dict:
-    """설명을 본 문항에만 주는 것(E11·E12·E39). 쓰이는 곳과 헷갈리기 쉬운 점은 값이 있을 때만 넣는다."""
+    """설명을 본 문항에만 주는 것(E11·E12·E42). 쓰이는 곳과 헷갈리기 쉬운 점은 값이 있을 때만 넣는다."""
     notes = {name: row[name] for name in ("usage_note", "pitfall_note") if row.get(name)}
     return {"correct_answer": row["answer"], "explanation": row["explanation"], **notes}
 

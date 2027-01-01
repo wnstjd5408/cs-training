@@ -139,18 +139,18 @@ def test_role_matrix(endpoint, role, case):
         elif endpoint.id == "E26":
             assert body == {"id": REPORT, "status": "resolved"}
             assert case.sql(f"select invalidated_at is not null from ai_explanations where id={EXPLANATION};") == "t"
-        elif endpoint.id == "E37":
+        elif endpoint.id == "E40":
             # 합성 세트가 이미 있으므로 오늘 퀴즈를 연 것으로 본다.
             assert body == {"show": False, "quiz_date": "2026-11-03", "kind": None}
-        elif endpoint.id == "E38":
-            assert body == {"quiz_date": "2026-11-03"}
-        elif endpoint.id == "E39":
-            assert body["correct_answer"] == "Synthetic answer" and body["your_answer"] is None
-        elif endpoint.id == "E40":
-            assert body["rating"] == "confused" and body["next_review_on"] == "2026-11-08"
         elif endpoint.id == "E41":
-            assert body == {"items": []}
+            assert body == {"quiz_date": "2026-11-03"}
         elif endpoint.id == "E42":
+            assert body["correct_answer"] == "Synthetic answer" and body["your_answer"] is None
+        elif endpoint.id == "E43":
+            assert body["rating"] == "confused" and body["next_review_on"] == "2026-11-08"
+        elif endpoint.id == "E44":
+            assert body == {"items": []}
+        elif endpoint.id == "E45":
             assert body == {"item_id": case.users[role]["item"]}
 
 
@@ -188,7 +188,7 @@ def test_private_note(endpoint, role, case):
         assert response.json()["images"], "operator must get the private image URL"
 
 
-@pytest.mark.parametrize("endpoint", [BY_ID[e] for e in ("E10", "E12", "E13", "E14", "E39", "E40", "E42")], ids=lambda e: e.id)
+@pytest.mark.parametrize("endpoint", [BY_ID[e] for e in ("E10", "E12", "E13", "E14", "E42", "E43", "E45")], ids=lambda e: e.id)
 @pytest.mark.parametrize("role", ("member", "operator"))
 def test_foreign_quiz(endpoint, role, case):
     path, kwargs = case.prepare_request(endpoint, role, foreign=True)
