@@ -5,6 +5,7 @@
 """
 
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -15,6 +16,7 @@ from test_quiz_sql import claimed_set, item, new_terms, new_user, sql, sql_error
 CONTAINER = os.environ.get("AI_LEDGER_TEST_CONTAINER")
 pytestmark = pytest.mark.skipif(not CONTAINER, reason="dedicated local PostgreSQL container not selected")
 
+HELD = 423423
 D1, D2, D3, D4, D5 = (f"2027-01-0{n}" for n in range(1, 6))
 
 
@@ -66,6 +68,29 @@ def remove(database, user, item_id, day=D1):
     return app(database, f"select public.quiz_remove_review('{user}', {item_id}, '{day}');")
 
 
+def while_held(database, held, *others):
+    """held를 실행하고 커밋하지 않은 채 others를 동시에 보낸다. others가 모두 held를 기다리는 것을 확인하고 커밋한다."""
+    hold = f"""begin; {held} select pg_advisory_xact_lock({HELD});
+      do $$ begin
+        for i in 1..600 loop
+          if (select count(*) from pg_stat_activity a where pg_backend_pid() = any(pg_blocking_pids(a.pid))
+                or exists (select from unnest(pg_blocking_pids(a.pid)) b where pg_backend_pid() = any(pg_blocking_pids(b)))) >= {len(others)}
+            then return; end if;
+          perform pg_sleep(0.05);
+        end loop;
+        raise exception 'the other request did not wait';
+      end $$; commit;"""
+    with ThreadPoolExecutor(1 + len(others)) as pool:
+        first = pool.submit(sql, database, hold)
+        while not first.done() and sql(database, "select count(*) from pg_locks where locktype = 'advisory' and granted "
+                                                 f"and classid = 0 and objid = {HELD} and database = (select oid from pg_database "
+                                                 "where datname = current_database());") == "0":
+            time.sleep(0.05)
+        results = [other.result() for other in [pool.submit(other) for other in others]]
+        first.result()
+    return results
+
+
 def progress(database, item_id, columns):
     return sql(database, f"select {columns} from public.quiz_item_progress where item_id = {item_id};")
 
@@ -95,16 +120,26 @@ def test_an_answer_after_the_reveal_is_not_stored(database, user):
     assert sql(database, f"select count(*) from public.quiz_answers where item_id = {target};") == "0"
 
 
-def test_answer_and_reveal_at_the_same_time_agree_on_one_outcome(database, user):
-    items = new_items(database, user, 8)
-    with ThreadPoolExecutor(8) as pool:
-        answers = {i: pool.submit(answer, database, user, i) for i in items}
-        reveals = [pool.submit(reveal, database, user, i) for i in items]
-        assert {r.result() for r in reveals} == {"revealed"}
-    for target, outcome in answers.items():
-        stored = sql(database, f"select count(*) from public.quiz_answers where item_id = {target};")
-        assert (outcome.result(), stored) in {("stored", "1"), ("already_revealed", "0")}
-        assert progress(database, target, "count(*)") == "1"
+def test_an_answer_waiting_for_a_reveal_is_not_stored(database, user):
+    target = new_items(database, user, 1)[0]
+    held = f"select public.quiz_reveal_item('{user}', {target}, '{D1}');"
+    assert while_held(database, held, lambda: answer(database, user, target)) == ["already_revealed"]
+    assert sql(database, f"select count(*) from public.quiz_answers where item_id = {target};") == "0"
+
+
+def test_a_reveal_or_another_answer_waits_for_the_first_answer(database, user):
+    target = new_items(database, user, 1)[0]
+    held = f"select public.quiz_answer_item('{user}', {target}, '내 답');"
+    results = while_held(database, held, lambda: reveal(database, user, target), lambda: answer(database, user, target, "다른 답"))
+    assert results == ["revealed", "already_answered"]
+    assert sql(database, f"select user_answer from public.quiz_answers where item_id = {target};") == "내 답"
+
+
+@pytest.mark.parametrize("blank", ["", "  ", "\n\t"])
+def test_a_blank_answer_is_rejected(database, user, blank):
+    target = new_items(database, user, 1)[0]
+    assert "invalid quiz answer" in sql_error(
+        database, f"set role service_role; select public.quiz_answer_item('{user}', {target}, '{blank}');")
 
 
 # --- 고르기 ---
@@ -129,8 +164,16 @@ def test_the_next_date_counts_from_the_calendar_day_after_midnight(database, use
 
 def test_an_item_answered_before_this_feature_can_be_rated(database, user):
     target = new_items(database, user, 1)[0]
-    sql(database, f"insert into public.quiz_answers (item_id, user_answer) values ({target}, '예전 답');")
+    sql(database, f"insert into public.quiz_answers (item_id, user_answer, answered_at) values ({target}, '예전 답', '2026-12-01T00:00:00Z');")
     assert rate(database, user, target, "confused") == "rated|2027-01-06"
+    assert progress(database, target, "revealed_at = '2026-12-01T00:00:00Z'") == "t"
+
+
+def test_revealing_an_item_answered_before_this_feature_keeps_the_answer_time(database, user):
+    target = new_items(database, user, 1)[0]
+    sql(database, f"insert into public.quiz_answers (item_id, user_answer, answered_at) values ({target}, '예전 답', '2026-12-01T00:00:00Z');")
+    assert reveal(database, user, target) == "revealed"
+    assert progress(database, target, "revealed_at = '2026-12-01T00:00:00Z'") == "t"
 
 
 @pytest.mark.parametrize("rating", ["good", ""])
@@ -143,26 +186,66 @@ def test_an_unknown_rating_is_rejected(database, user, rating):
 # --- 다시 볼 문제 ---
 
 
-def test_due_items_are_chosen_once_even_when_opened_at_the_same_time(database, user):
-    items = new_items(database, user, 4)
+def reviewed_items(database, user, count, rating="review_again"):
+    items = new_items(database, user, count)
     for target in items:
         reveal(database, user, target)
-        rate(database, user, target, "review_again")
+        rate(database, user, target, rating)
+    return items
+
+
+@pytest.mark.parametrize("prompted", [False, True])  # 모달에서 먼저 고르면 그날의 행이 이미 있다.
+def test_due_items_are_chosen_once_when_opened_twice_at_the_same_time(database, user, prompted):
+    items = reviewed_items(database, user, 4)
     open_day(database, user, D2)
     assert shown(database, user, D2) == []
-    with ThreadPoolExecutor(8) as pool:
-        list(pool.map(lambda _: open_day(database, user, D3), range(8)))
+    if prompted:
+        app(database, f"insert into public.quiz_days (user_id, quiz_date, prompt_choice, prompt_closed_at) values ('{user}', '{D3}', 'start', now());")
+    while_held(database, f"select public.quiz_open_day('{user}', '{D3}');", lambda: open_day(database, user, D3))
     assert shown(database, user, D3) == items[:3]
 
 
-def test_items_passed_without_a_rating_go_behind_the_ones_never_shown(database, user):
-    items = new_items(database, user, 4)
-    for target in items:
-        reveal(database, user, target)
-        rate(database, user, target, "review_again")
+def test_a_day_opened_once_does_not_change(database, user):
     open_day(database, user, D3)
-    open_day(database, user, D4)
-    assert shown(database, user, D4) == [items[3], items[0], items[1]]
+    reviewed_items(database, user, 1)
+    open_day(database, user, D3)
+    assert shown(database, user, D3) == []
+
+
+def test_items_never_shown_come_first_then_the_ones_shown_longest_ago(database, user):
+    items = reviewed_items(database, user, 6)
+    days = {D3: items[:3], D4: items[3:], D5: items[:3]}
+    for day, expected in days.items():
+        open_day(database, user, day)
+        assert shown(database, user, day) == expected
+
+
+@pytest.mark.parametrize("change", ["quiz_remove_review('{user}', {item}, '{day}')",
+                                    "quiz_rate_item('{user}', {item}, 'can_explain', '{day}', '{day}')",
+                                    "quiz_rate_item('{user}', {item}, 'confused', '{day}', '{day}')"])
+def test_opening_waits_for_a_change_and_uses_its_result(database, user, change):
+    items = reviewed_items(database, user, 4)
+    held = f"select * from public.{change.format(user=user, item=items[0], day=D3)};"
+    while_held(database, held, lambda: open_day(database, user, D3))
+    assert shown(database, user, D3) == items[1:]
+
+
+def test_earlier_days_keep_their_own_record(database, user):
+    first, second = reviewed_items(database, user, 2)
+    open_day(database, user, D3)
+    reveal(database, user, first, D3)
+    rate(database, user, first, "review_again", day=D3)
+    open_day(database, user, D4)  # second는 D3에 보지 않고 넘겼다.
+    reveal(database, user, second, D4)
+    assert rate(database, user, second, "can_explain", day=D4) == "rated|"
+    open_day(database, user, D5)
+    reveal(database, user, first, D5)
+    rate(database, user, first, "can_explain", day=D5)
+    remove(database, user, second, D5)
+    rows = sql(database, "select quiz_date || ':' || item_id || ':' || (revealed_at is not null) || ':' || coalesce(rating, '-') "
+                         f"from public.quiz_day_reviews where user_id = '{user}' order by quiz_date, item_id;")
+    assert rows.split() == [f"{D3}:{first}:true:review_again", f"{D3}:{second}:false:-", f"{D4}:{second}:true:can_explain",
+                            f"{D5}:{first}:true:can_explain"]
 
 
 def test_a_returned_item_needs_a_reveal_again_that_day(database, user):
@@ -239,7 +322,7 @@ def test_the_two_notes_are_optional_when_storing_items(database, user):
     set_id = claimed_set(database, user)
     items = [item(terms[0], 1),  # 지금 배포된 코드가 보내는 모양
              {**item(terms[1], 2), "usage_note": "쓰이는 곳", "pitfall_note": None},
-             {**item(terms[2], 3), "usage_note": "  ", "pitfall_note": "헷갈리기 쉬운 점"}]
+             {**item(terms[2], 3), "usage_note": " \n\t", "pitfall_note": "헷갈리기 쉬운 점"}]
     assert store(database, set_id, 1, items) == "stored"
     assert sql(database, "select string_agg(coalesce(usage_note, '-') || ':' || coalesce(pitfall_note, '-'), '|' order by id) "
                          f"from public.quiz_items where set_id = {set_id};") == "-:-|쓰이는 곳:-|-:헷갈리기 쉬운 점"

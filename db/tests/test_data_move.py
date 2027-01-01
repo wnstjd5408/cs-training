@@ -462,7 +462,7 @@ class MoveTest(base.JobCase):
                 before, numbers = rows("cs_stg"), sequences("cs_stg")
                 output = self.fails("move")
                 self.assertIn(message, output)
-                self.assertEqual(output.count("문제: "), 6 if "quiz_sets" in message else 1, output)  # 그 표를 참조하는 표도 나온다
+                self.assertEqual(output.count("문제: "), 8 if "quiz_sets" in message else 1, output)  # 그 표를 참조하는 표도 나온다
                 self.assertIn("모두 취소됐다", output)
                 self.assertEqual((rows("cs_stg"), sequences("cs_stg")), (before, numbers))
 

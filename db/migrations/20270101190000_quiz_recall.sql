@@ -54,8 +54,8 @@ begin
       v_item ->> 'question',
       v_item ->> 'answer',
       v_item ->> 'explanation',
-      nullif(btrim(v_item ->> 'usage_note'), ''),
-      nullif(btrim(v_item ->> 'pitfall_note'), ''),
+      nullif(btrim(v_item ->> 'usage_note', E' \t\r\n'), ''),
+      nullif(btrim(v_item ->> 'pitfall_note', E' \t\r\n'), ''),
       v_item ->> 'difficulty'
     );
   end loop;
@@ -129,6 +129,10 @@ begin
   select d.opened_at into v_opened from public.quiz_days d
    where d.user_id = p_user_id and d.quiz_date = p_quiz_date for update;
   if v_opened is not null then return; end if;
+  -- 고르기와 빼기는 quiz_items 행을 잠근다. 진행 중인 것이 끝나기를 기다린 뒤, 다음 문장이 바뀐 예정일로 고르게 한다.
+  perform 1 from public.quiz_items i join public.quiz_item_progress p on p.item_id = i.id
+   where p.user_id = p_user_id and p.next_review_on <= p_quiz_date
+   order by i.id for key share of i;
   insert into public.quiz_day_reviews (user_id, quiz_date, item_id, position)
   select p_user_id, p_quiz_date, c.item_id, c.n
     from (
@@ -171,7 +175,7 @@ set search_path = ''
 as $$
 declare v_answer text;
 begin
-  if p_answer is null or btrim(p_answer) = '' then raise exception 'invalid quiz answer'; end if;
+  if p_answer is null or btrim(p_answer, E' \t\r\n') = '' then raise exception 'invalid quiz answer'; end if;
   perform 1 from public.quiz_items i join public.quiz_sets s on s.id = i.set_id
    where i.id = p_item_id and s.user_id = p_user_id for update of i;
   if not found then return 'not_found'; end if;
