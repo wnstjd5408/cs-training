@@ -173,11 +173,12 @@ test('MEG-372 AC-5 강조를 함께 쓰는 다른 언어는 원래 언어 이름
 test('MEG-372 AC-2 용어가 접힌 다이어그램 원문에만 있으면 여백과 안내가 없고, 코드를 펴서 용어가 보이면 생긴다', async ({ page }) => {
   await openBody(page, '첫 문장입니다.\n\n```mermaid\ngraph LR; ExampleTerm-->B\n```', 'ExampleTerm')
   const hint = page.getByText('밑줄 친 용어를 누르면 여기에 설명이 나와요.')
-  const margin = () => page.locator('main').evaluate((element) => getComputedStyle(element).marginRight)
+  // 본문 오른쪽에 남은 폭. 용어 자리를 비우면 480px에 여백 40px를 더한 만큼 남는다.
+  const free = () => page.locator('main').evaluate((element) => Math.round(document.documentElement.clientWidth - element.getBoundingClientRect().right))
   await expect(page.getByRole('radio', { name: '다이어그램만' })).toHaveAttribute('aria-checked', 'true')
   await expect(hint).toBeHidden()
-  expect(await margin()).not.toBe('480px')
+  expect(await free()).toBeLessThan(519)
   await page.getByRole('radio', { name: '코드만' }).click()
   await expect(hint).toBeVisible()
-  expect(await margin()).toBe('480px')
+  expect(await free()).toBeGreaterThanOrEqual(519)
 })

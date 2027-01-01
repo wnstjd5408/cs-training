@@ -6,7 +6,7 @@ import type { NoteReadResponse } from '../api/types.ts'
 import { AccountMenu } from '../account/AccountMenu.tsx'
 import { useAuth } from '../auth/useAuth.ts'
 import { AiExplainSheet } from '../ai/AiExplainSheet.tsx'
-import { isReadSidebarWidth, useReadSidebarLayout, useWideLayout } from '../components/useWideLayout.ts'
+import { isRoomyReadWidth, useRoomyReadLayout, useWideLayout } from '../components/useWideLayout.ts'
 import { toCodePointRange } from '../ai/explain.ts'
 import { AppHeader, Button, LinkButton, SelectionAction, StateMessage } from '../components/index.ts'
 import { cx } from '../components/cx.ts'
@@ -37,6 +37,8 @@ import { SidebarFavorites } from './SidebarFavorites.tsx'
 import { SidebarIcon } from './SidebarIcon.tsx'
 import { useSidebarClosed } from './sidebarState.ts'
 import { useSidebarSubjects } from './sidebarSubjects.ts'
+import { KeepReadingPlace } from './KeepReadingPlace.ts'
+import { useSidebar } from './useSidebar.ts'
 import sidebarStyles from './NoteListSidebar.module.css'
 import styles from './NoteReadPage.module.css'
 
@@ -89,12 +91,12 @@ function NoteRead({ noteId }: { noteId: string }) {
   const lastTermLink = useRef<HTMLElement | null>(null)
   // 버튼을 누르는 동안 브라우저가 선택을 풀어도(터치) 버튼이 사라지지 않게 한다.
   const pressing = useRef(false)
-  // 1440px 이상에서만 노트 목록과 같은 왼쪽 사이드바를 둔다(MEG-393). 접은 상태는 노트 목록과 함께 쓴다.
-  const sidebar = useReadSidebarLayout()
+  // PC 폭이면 노트 목록과 같은 왼쪽 사이드바를 둔다(MEG-393·MEG-398). 접은 상태는 노트 목록과 함께 쓴다.
+  // 1360px보다 좁으면 오른쪽에 무엇을 연 동안 사이드바가 잠시 접히므로, 오른쪽 패널과 나란히 놓이는 폭은 1360px 이상에서만 뺀다.
+  const roomy = useRoomyReadLayout()
   const sidebarId = useId()
-  const [sidebarClosed, toggleSidebar] = useSidebarClosed()
-  const sidebarWidth = sidebar && !sidebarClosed ? READ_SIDEBAR_WIDTH : 0
-  const subjects = useSidebarSubjects(sidebarWidth > 0)
+  const [sidebarClosed, toggleClosed] = useSidebarClosed()
+  const sidebarWidth = roomy && !sidebarClosed ? READ_SIDEBAR_WIDTH : 0
   const mainRef = useRef<HTMLElement>(null)
   const foldRef = useRef<HTMLButtonElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
@@ -118,9 +120,9 @@ function NoteRead({ noteId }: { noteId: string }) {
   // PC 패널 보기의 폭(MEG-285). 기억하지 않고 패널을 닫으면 기본 폭으로 되돌린다(사람 결정). 화면을 줄여 최대를 넘으면 최대로 맞춘다.
   const [agentWidth, setAgentWidth] = useState(PANEL_WIDTH_DEFAULT)
   // 사이드바를 펼칠 때도 맞춘다. 브라우저가 resize를 미디어 쿼리 변경보다 먼저 알리므로, 사이드바가 있는지는 그린 값이 아니라 그때의 창 폭으로 정한다.
-  // 그러지 않으면 창을 1440px 아래로 줄일 때 곧 사라질 사이드바 폭까지 빼서 패널이 좁아진 채로 남는다.
+  // 그러지 않으면 창을 1360px 아래로 줄일 때 곧 사라질 사이드바 폭까지 빼서 패널이 좁아진 채로 남는다.
   useLayoutEffect(() => {
-    const fit = () => setAgentWidth((current) => clampPanelWidth(current, viewportWidth() - (isReadSidebarWidth() && !sidebarClosed ? READ_SIDEBAR_WIDTH : 0)))
+    const fit = () => setAgentWidth((current) => clampPanelWidth(current, viewportWidth() - (isRoomyReadWidth() && !sidebarClosed ? READ_SIDEBAR_WIDTH : 0)))
     if (sidebarWidth > 0) fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
@@ -400,6 +402,18 @@ function NoteRead({ noteId }: { noteId: string }) {
   // 패널이 열려 있으면 본문 오른쪽 480px를 비워 패널이 본문을 가리지 않게 한다(PC 폭에서만).
   // 떠 있는 창이면 창 폭만큼 비운다(F6-3f). 전체 화면은 패널과 같은 배치를 둔 채 노트를 가려서, 패널로 돌아오면 읽던 위치가 그대로다(결정 43).
   const panelReserved = wide && (termOpen || favorites.sheet.open || openAi !== null || loginPanelOpen || (agentOpen && agentShown !== 'floating'))
+  const side = useSidebar({
+    toggleRef, shown: wide, compact: !roomy, rightOpen: panelReserved || agentShown === 'floating', closeRight: () => closeOthers(),
+    closed: sidebarClosed, toggleClosed, disabled: agentShown === 'fullscreen',
+  })
+  // 과목은 사이드바가 보일 때만 부른다.
+  const subjects = useSidebarSubjects(wide && (!side.collapsed || side.peeking))
+  // 접고 펴면 본문 자리가 바뀌므로 고른 글 옆의 버튼을 지운다.
+  const [pickedWhile, setPickedWhile] = useState(side.collapsed)
+  if (pickedWhile !== side.collapsed) {
+    setPickedWhile(side.collapsed)
+    setPick(null)
+  }
   // 전체 화면 동안에는 가린 노트가 굴러가지 않게 문서 스크롤을 잠근다. 잠근 동안 위치는 그대로라 패널로 돌아오면 읽던 위치다(결정 43).
   // inert는 포커스와 보조기기만 막고 휠·키보드 스크롤은 막지 않는다. 스크롤 막대가 있던 화면은 막대 자리를 남겨 머리가 옆으로 밀리지 않게 한다.
   // 위치를 따로 되돌리지 않는다. 출처 보기를 닫을 때 noteScroll로 옮기는 스크롤(아래 효과)을 덮어쓰지 않기 위해서다.
@@ -437,22 +451,19 @@ function NoteRead({ noteId }: { noteId: string }) {
   const askQuizLogin = (button: HTMLElement) => {
     lastTermLink.current = button
     closeOthers()
+    side.leavePeek()
     openLoginPrompt({ body: LOGIN_PROMPT_MESSAGES.quizBody })
-  }
-  // 접고 펴면 본문 자리가 바뀌므로 고른 글 옆의 버튼을 지운다.
-  const onToggleSidebar = () => {
-    setPick(null)
-    toggleSidebar()
   }
 
   return <div className={pageClass} style={pageStyle}>
     <AppHeader title="CS 학습 노트" backTo={userPaths.noteList} backLabel="목록" wide stickyOnWide
-      leadAction={sidebar ? <SidebarToggle ref={toggleRef} controls={sidebarId} closed={sidebarClosed} onToggle={onToggleSidebar} concealed={agentFullscreen} /> : null} actions={
+      leadAction={wide ? <SidebarToggle {...side.toggleProps} controls={sidebarId} concealed={agentFullscreen} /> : null} actions={
       auth.status === 'loading' ? null
         : auth.role === 'visitor' ? <LinkButton to={userPaths.login} className={styles.login}>로그인</LinkButton> : <AccountMenu />
     } />
-    <div className={cx(styles.layout, sidebarClosed && styles.sidebarClosed)}>
-    {sidebar ? <NoteListSidebar id={sidebarId} closed={sidebarClosed} subjects={subjects} selected={null} pathname={userPaths.noteList} subjectSearch={subjectSearch} sticky inert={agentFullscreen}
+    <KeepReadingPlace articleRef={articleRef} pressedRef={lastTermLink} layout={`${side.collapsed} ${panelReserved} ${agentShown === 'floating'}`} />
+    <div className={cx(styles.layout, side.collapsed && styles.sidebarClosed, side.moving && styles.moving)}>
+    {wide ? <NoteListSidebar {...side.sidebarProps} id={sidebarId} subjects={subjects} selected={null} pathname={userPaths.noteList} subjectSearch={subjectSearch} inert={agentFullscreen}
       quiz={auth.role === 'visitor'
         ? <button type="button" className={sidebarStyles.row} onClick={(event) => askQuizLogin(event.currentTarget)}>{quizRow}</button>
         : <Link className={sidebarStyles.row} to={userPaths.quiz}>{quizRow}</Link>}
