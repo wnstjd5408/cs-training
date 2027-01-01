@@ -111,7 +111,7 @@ Aurora로 옮길 스키마는 `db/migrations/`에 따로 있고 아직 원격에
 | 사용자 | `profiles` | 역할(`operator`·`member`)과 활성 여부. 인증 사용자마다 한 행 |
 | 용어·사전 | `terms`, `glossary_entries`, `glossary_images` | 사전 용어와 AI로 설명한 용어를 한 표(`terms`)에서 관리한다. `terms.key`는 정규화한 용어로 고유하다 |
 | AI 설명 | `ai_explanations` | 용어 단위로 모든 사용자가 같은 설명을 쓰는 공유 캐시. 사용자 정보는 넣지 않는다. 지우지 않고 `invalidated_at`으로 무효화한다 |
-| 학습 기록 | `term_views`, `favorites`, `favorite_events`, `note_views` | 열람 기록(사용자·용어·KST 날짜별 1행), 즐겨찾기, 즐겨찾기 추가 이력, 최근 본 노트(사용자마다 최근 20개, 퀴즈 후보에 쓰지 않음. MEG-415, 쓰는 API는 아직 없음) |
+| 학습 기록 | `term_views`, `favorites`, `favorite_events`, `note_favorites`, `note_views` | 열람 기록(사용자·용어·KST 날짜별 1행), 용어 즐겨찾기, 용어 즐겨찾기 추가 이력, 노트 즐겨찾기(표만 있고 아직 쓰지 않는다), 최근 본 노트(사용자마다 최근 20개, 퀴즈 후보에 쓰지 않음. MEG-415, 쓰는 API는 아직 없음) |
 | 퀴즈 | `quiz_sets`, `quiz_set_terms`, `quiz_items`, `quiz_answers`, `quiz_followups` | 사용자·날짜별 퀴즈 세트 1개, 후보 용어 스냅샷, 문항, 답, 꼬리 질문(문항당 최대 2개를 DB가 강제) |
 | 신고 | `reports` | AI 설명과 퀴즈 문항 중 정확히 하나를 가리킨다 |
 | 운영 | `ai_usage_ledger`, `storage_delete_jobs`, `rate_limit_counters` | AI 비용 예약·정산 원장, Storage 객체 삭제 재시도 기록, 속도 제한 카운터(고정 창, 키는 해시) |
