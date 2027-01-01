@@ -1,6 +1,6 @@
 -- 데이터 이전 시험용 합성 데이터(MEG-365). supabase/migrations를 적용한 빈 DB에 넣는다. 실제 사용자나 노트의 내용이 아니다.
 -- {A} {B} {C}는 사용자 ID, {ROW}는 로그에 나오면 안 되는 표시로 시험이 바꿔 넣는다. C는 비활성 계정이다.
--- 29개 표 모두에 행이 있고, 한글·줄바꿈·탭·따옴표·역슬래시·NULL·'NULL'·jsonb·시간대 값을 섞었다. 지금 스키마에 배열 열은 없다.
+-- 31개 표 모두에 행이 있고, 한글·줄바꿈·탭·따옴표·역슬래시·NULL·'NULL'·jsonb·시간대 값을 섞었다. 지금 스키마에 배열 열은 없다.
 insert into auth.users (id) values ('{A}'), ('{B}'), ('{C}');
 insert into public.profiles (user_id, role, is_active, display_name) values
   ('{A}', 'operator', true, '김 "합성" \ {ROW}'), ('{B}', 'member', true, null), ('{C}', 'member', false, 'NULL');
@@ -46,6 +46,11 @@ insert into public.quiz_items (set_id, term_id, question, answer, explanation, d
   (1, 1, '문제 {ROW}', '답', '해설', '상'), (1, null, '문제 2', '답', '해설', '하');
 insert into public.quiz_answers values (1, E'내 답\n둘째 줄', '2026-10-11 10:00+09');
 insert into public.quiz_followups values (1, 1, '질문?', null, '2026-10-11 10:01+09'), (1, 2, null, '답', '2026-10-11 10:02+09');
+insert into public.quiz_item_progress values
+  (1, '{A}', '2026-10-11 10:00+09', 'confused', '2026-10-11 10:03+09', '2026-10-16'), (2, '{A}', '2026-10-11 10:05+09', null, null, null);
+insert into public.quiz_days values
+  ('{A}', '2026-10-16', 'start', '2026-10-16 09:00+09', '2026-10-16 09:00+09'), ('{B}', '2026-10-16', 'later', '2026-10-16 09:00+09', null);
+insert into public.quiz_day_reviews values ('{A}', '2026-10-16', 1, 1, '2026-10-16 09:01+09', null);
 insert into public.reports (user_id, ai_explanation_id, quiz_item_id, body, status, resolved_at) values
   ('{B}', 1, null, '신고 {ROW}', 'open', null), ('{A}', null, 1, '', 'resolved', '2026-10-12 00:00+09');
 

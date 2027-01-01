@@ -80,6 +80,8 @@ TRACES = (
     ("favorite_events", {"user_id": _ALL_USERS}),
     ("note_favorites", {"user_id": _ALL_USERS}),
     ("quiz_sets", {"user_id": _ALL_USERS}),
+    ("quiz_item_progress", {"user_id": _ALL_USERS}),
+    ("quiz_days", {"user_id": _ALL_USERS}),
     ("reports", {"user_id": _ALL_USERS}),
     ("ai_turns", {"user_id": _ALL_USERS}),
     ("ai_conversations", {"user_id": _ALL_USERS}),
