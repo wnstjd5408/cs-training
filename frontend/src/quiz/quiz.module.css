@@ -8,9 +8,10 @@
 .bar .seen { background: var(--ink); }
 
 .card { padding: var(--space-4); border: 1px solid var(--surface-300); border-radius: var(--radius-md); background: var(--surface-200); }
-.card h2, .card h3, .card h4, .card p { margin: 0; }
+/* 카드 안에서 열리는 오류 신고 시트(dialog)에는 닿지 않게 하고, 아래의 클래스가 이기게 :where로 둔다 */
+:where(.card) :where(h2, h3, h4, p):where(:not(dialog *)) { margin: 0; }
 /* 코드가 옮긴 포커스다. 누를 수 있는 것이 아니라 링을 그리지 않는다 */
-.card h2:focus, .card h3:focus, .progress:focus { outline: none; }
+.card [data-question]:focus, .card [data-focus]:focus, .state [data-question]:focus, .progress:focus { outline: none; }
 .badges { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
 .again { display: inline-flex; align-items: center; min-height: 26px; padding: 0 var(--space-3); border: 1px solid var(--ink); border-radius: var(--radius-pill); font-size: 13px; line-height: 18px; font-weight: 600; }
 .question { font-size: 18px; line-height: 28px; font-weight: 600; }
@@ -19,7 +20,7 @@
 .field { margin-top: var(--space-4); }
 
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: var(--space-4); }
-.report { margin-left: auto; text-align: right; }
+.report { margin-left: auto; }
 .quiet { border-color: var(--line-strong); gap: var(--space-1); }
 .link { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 44px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; line-height: 22px; font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
 

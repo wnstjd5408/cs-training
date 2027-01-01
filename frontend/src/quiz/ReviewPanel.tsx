@@ -51,10 +51,14 @@ export function ReviewPanel({ reviews, openId, beforeOpen, session, patchToday, 
     root.current?.querySelector<HTMLElement>('[data-question]')?.focus()
   }, [items])
 
+  const failed = failure
+    ? <StateMessage kind="error" headingLevel={2} title={failure === 'rate_limited' ? '요청이 많아요. 잠시 뒤에 다시 시도해 주세요.' : '다시 볼 문제를 불러오지 못했어요'} action={<Button onClick={reviews.retry}>다시 시도</Button>} />
+    : null
+  const today = beforeOpen ? <p className={styles.sub}>오늘 문제는 아침 8시 30분부터 볼 수 있어요.</p> : null
   let body
   if (items === null) {
-    body = failure
-      ? <StateMessage kind="error" headingLevel={2} title={failure === 'rate_limited' ? '요청이 많아요. 잠시 뒤에 다시 시도해 주세요.' : '다시 볼 문제를 불러오지 못했어요'} action={<Button onClick={reviews.retry}>다시 시도</Button>} />
+    body = failed
+      ? <>{today}{failed}</>
       : <StateMessage kind="loading" headingLevel={2} title="다시 볼 문제를 불러오는 중이에요" />
   } else if (opened) {
     body = <>
@@ -75,11 +79,12 @@ export function ReviewPanel({ reviews, openId, beforeOpen, session, patchToday, 
       </div>
     </>
   } else {
-    body = <ReviewList items={items} beforeOpen={beforeOpen} session={session} onRemoved={(id) => {
+    // 새로 받지 못했으면 전에 받은 목록임을 알 수 있게 위에 알린다
+    body = <>{today}{failed}<ReviewList items={items} beforeOpen={beforeOpen} session={session} onRemoved={(id) => {
       removed.current = true
       reviews.change((list) => list.filter((each) => each.id !== id))
       patchToday(id, null)
-    }} />
+    }} /></>
   }
   return <div ref={root}>{body}</div>
 }
@@ -111,7 +116,8 @@ function ReviewList({ items, beforeOpen, session, onRemoved }: { items: QuizRevi
     const valid = () => active.current && currentSession() === session
     try {
       await removeReview(session, id)
-      if (valid()) onRemoved(id)
+      // 그사이 탭을 옮겼어도 목록과 오늘의 퀴즈는 맞춘다
+      if (currentSession() === session) onRemoved(id)
     } catch (error) {
       if (!valid()) return
       handleLoginRequired(error)
@@ -121,15 +127,13 @@ function ReviewList({ items, beforeOpen, session, onRemoved }: { items: QuizRevi
     }
   }
 
-  const today = beforeOpen ? <p className={styles.sub}>오늘 문제는 아침 8시 30분부터 볼 수 있어요.</p> : null
   if (items.length === 0) {
-    return <>{today}<div className={styles.state}>
+    return <div className={styles.state}>
       <h2 tabIndex={-1} data-question>다시 볼 문제가 없어요</h2>
       <p>설명을 본 뒤 &apos;헷갈려요&apos;나 &apos;다시 볼래요&apos;를 고르면 여기에 모여요.</p>
-    </div></>
+    </div>
   }
   return <>
-    {today}
     <p className={styles.progress} tabIndex={-1} data-question>다시 볼 문제 {items.length}개</p>
     {beforeOpen ? null : <p className={styles.sub}>다시 나올 날이 빠른 순서예요. 기다리지 않고 지금 볼 수도 있어요.</p>}
     <ul className={styles.list}>

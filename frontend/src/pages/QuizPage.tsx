@@ -214,6 +214,7 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
   }
 
   // 오늘의 퀴즈에 있는 문제 하나를 바꾼다. change가 null이면 "다시 볼 문제"에서 뺀 것이다.
+  const clearReviews = reviews.clear
   const patchToday = useCallback((id: number, change: ((item: QuizItem) => QuizItem) | null) => {
     setResult((previous) => {
       if (previous?.view.kind !== 'ready') return previous
@@ -227,6 +228,17 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
     })
   }, [])
 
+  // 오늘의 퀴즈에서 처리한 결과는 "다시 볼 문제"도 바꾼다. 보고 있으면 새로 받고, 아니면 다음에 열 때 받는다.
+  const reviewsShown = useRef(onReviews)
+  useEffect(() => { reviewsShown.current = onReviews })
+  const patchRun = useCallback((id: number, change: (item: QuizItem) => QuizItem) => {
+    patchToday(id, change)
+    if (reviewsShown.current) loadReviews()
+    else clearReviews()
+  }, [patchToday, loadReviews, clearReviews])
+  // 오늘의 퀴즈에서 보던 자리. 다시 불러와도 그 문제로 돌아온다.
+  const [place, setPlace] = useState<number | 'end' | null>(null)
+
   // 용어 설명. 노트에서 여는 것과 같은 설명이 이 화면 위에 열린다.
   const panelId = useId()
   const [term, setTerm] = useState<{ id: number; label: string; openId: number } | null>(null)
@@ -239,7 +251,9 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
 
   const loggedOut = visitor || ended || loginRequired || current?.kind === 'login'
   // 8시 30분 전에 어제 문제가 없으면 다시 볼 문제를 보인다
-  const showReviews = onReviews || (current?.kind === 'not_open' && hasReviews)
+  const showReviews = onReviews || (current?.kind === 'not_open' && (hasReviews || reviews.failure !== null))
+  // 어제 문제를 마쳤거나 남은 문제가 없으면 오늘 문제가 열렸는지 다시 확인할 수 있다
+  const finished = quiz === null || (quiz.carriedOver && place === 'end' && quiz.items.every((item) => item.revealed))
   const toNotes = (primary = false) => <LinkButton variant={primary ? 'primary' : 'outline'} to={userPaths.noteList}>{MESSAGES.toNotes}</LinkButton>
   const toReviews = hasReviews ? <LinkButton to={quizReviewsPath()}>{MESSAGES.toReviews}</LinkButton> : null
   const none = <Notice title={MESSAGES.noneTitle} description={MESSAGES.noneDescription}>{toNotes()}</Notice>
@@ -293,7 +307,7 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
         {/* 오늘 문제가 아직 없던 화면에서 다시 누르면 새로 확인한다(8시 30분이 지났을 수 있다) */}
         <Link className={styles.tab} to={userPaths.quiz} replace={!onReviews} aria-current={showReviews ? undefined : 'page'} onClick={() => {
           closeTerm()
-          if (current !== null && current.kind !== 'ready' && !(current.kind === 'error' && waitingUntil !== null)) recheck()
+          if (current !== null && (current.kind !== 'ready' || finished) && !(current.kind === 'error' && waitingUntil !== null)) recheck()
         }}>{MESSAGES.today}</Link>
         <Link className={styles.tab} to={quizReviewsPath()} replace={onReviews} aria-current={showReviews ? 'page' : undefined} onClick={closeTerm}>{MESSAGES.reviews}</Link>
       </nav> : null}
@@ -304,7 +318,8 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
             toList={() => { closeTerm(); navigate(quizReviewsPath(), { replace: true }) }} />
           : null}
         {quiz && !loggedOut ? <div key={quiz.version} hidden={current === null || showReviews}>
-          <QuizRun items={quiz.items} carriedOver={quiz.carriedOver} session={session} patch={patchToday} reload={recheck} openTerm={openTerm} onMove={closeTerm} />
+          <QuizRun items={quiz.items} carriedOver={quiz.carriedOver} session={session} patch={patchRun} reload={recheck} openTerm={openTerm}
+            start={place} visible={current !== null && !showReviews} onPlace={setPlace} onMove={closeTerm} />
         </div> : null}
       </div>
     </main>

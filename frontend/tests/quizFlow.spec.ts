@@ -72,6 +72,7 @@ for (const width of [390, 1440]) {
       await expect(heading(page, '합성 꼬리 질문 2')).toBeFocused()
       await reply(page).fill('꼬리 답 2')
       await button(page, '답 저장').click()
+      await expect(heading(page, '합성 꼬리 질문 2')).toBeFocused()
       await expect(page.getByText('꼬리 답 2', { exact: true })).toBeVisible()
       await expect(button(page, /꼬리 질문 (받기|하나 더)/)).toHaveCount(0)
       await button(page, '위로 가서 고르기').click()
@@ -273,14 +274,75 @@ test('설명을 불러오지 못하면 문제가 남고 다시 시도할 수 있
   await expect(heading(page, '답의 핵심')).toBeVisible()
 })
 
-test('다른 창에서 처리된 문제라 reveal_first를 받으면 퀴즈를 다시 불러온다', async ({ page }) => {
-  const api = await quizServer(page, { items: [question(51, { revealed: true })] })
+test('고를 때 reveal_first를 받으면 그 문제만 설명 전으로 돌리고 알린다', async ({ page }) => {
+  const api = await quizServer(page, { items: [question(51, { revealed: true }), question(52)] })
   await page.goto('/quiz')
+  await button(page, '적어 보기').click()
+  await answer(page).fill('둘째에 쓰던 답')
   await button(page, '이전 문제').click()
   api.items[0].revealed = false
   await option(page, '다시 볼래요').click()
-  await expect(button(page, '설명 보기')).toBeVisible()
-  expect(api.count(TODAY)).toBe(2)
+  await expect(page.getByRole('alert')).toContainText("'다시 볼래요'를 저장하지 못했어요")
+  await button(page, '설명 보기').click()
+  await expect(heading(page, '답의 핵심')).toBeVisible()
+  await button(page, '다음 문제').click()
+  await expect(answer(page)).toHaveValue('둘째에 쓰던 답')
+  expect(api.count(TODAY)).toBe(1)
+})
+
+test('꼬리 질문에 다른 창에서 이미 답했으면 쓴 글을 보여 주고 넘어갈 수 있다', async ({ page }) => {
+  const api = await quizServer(page, { items: [question(51, { revealed: true, answered: true, your_answer: '답', followups: [{ seq: 1, question: '합성 꼬리 질문 1', answered: false }] }), question(52)] })
+  api.fail['PUT /api/quiz/items/51/followups/1/answer'] = (route) => route.fulfill(error(409, 'conflict', 'already_answered'))
+  await page.goto('/quiz')
+  await button(page, '이전 문제').click()
+  await reply(page).fill('늦은 꼬리 답')
+  await option(page, '다시 볼래요').click()
+  await expect(page.getByRole('alert')).toContainText('이미 다른 답이 저장되어 있어요')
+  await expect(page.getByText('늦은 꼬리 답', { exact: true })).toBeVisible()
+  await option(page, '다시 볼래요').click()
+  await expect(heading(page, '합성 질문 52')).toBeVisible()
+  expect(api.count('PUT /api/quiz/items/51/followups/1/answer')).toBe(1)
+})
+
+test('답은 저장됐지만 응답을 못 받았어도 설명을 보면 꼬리 질문을 받을 수 있다', async ({ page }) => {
+  const api = await quizServer(page)
+  api.fail['POST /api/quiz/items/51/answer'] = (route) => {
+    Object.assign(api.items[0], { revealed: true, answered: true, your_answer: '저장된 답', answered_on: '2027-01-04' })
+    return route.abort()
+  }
+  await page.goto('/quiz')
+  await button(page, '적어 보기').click()
+  await answer(page).fill('저장된 답')
+  await button(page, '제출하고 설명 보기').click()
+  await button(page, '저장하지 않고 설명 보기').click()
+  await expect(page.getByText('저장된 답', { exact: true })).toHaveCount(1)
+  await expect(button(page, '꼬리 질문 받기')).toBeVisible()
+})
+
+test('퀴즈를 다시 불러와도 보던 문제로 돌아온다', async ({ page }) => {
+  const api = await quizServer(page, { items: [question(51, { revealed: true, answered: true, your_answer: '답', followups: [{ seq: 1, question: '합성 꼬리 질문 1', answered: true }] }), question(52)] })
+  api.fail['POST /api/quiz/items/51/followups'] = (route) => route.fulfill(error(409, 'conflict', 'followup_limit_reached'))
+  await page.goto('/quiz')
+  await button(page, '이전 문제').click()
+  await button(page, '꼬리 질문 하나 더 받기').click()
+  await expect(page.getByRole('alert')).toBeFocused() // 누른 버튼이 사라졌다
+  api.items[0].followups.push({ seq: 2, question: '합성 꼬리 질문 2', answered: false })
+  await button(page, '퀴즈 다시 불러오기').click()
+  await expect(heading(page, '합성 꼬리 질문 2')).toBeVisible()
+  await expect(page.getByText('2문제 중 1번째')).toBeVisible()
+})
+
+test('쓰던 오류 신고는 설명을 열어도 남고, 신고 화면의 글은 왼쪽에서 시작한다', async ({ page }) => {
+  await quizServer(page)
+  await page.goto('/quiz')
+  await button(page, '문제 오류 신고').click()
+  const sheet = page.getByRole('dialog', { name: '오류 신고' })
+  await sheet.getByLabel('신고 내용').fill('쓰던 신고')
+  expect(await sheet.getByRole('heading').evaluate((element) => getComputedStyle(element).textAlign)).toMatch(/start|left/)
+  await page.keyboard.press('Escape')
+  await button(page, '설명 보기').click()
+  await button(page, '문제 오류 신고').click()
+  await expect(sheet.getByLabel('신고 내용')).toHaveValue('쓰던 신고')
 })
 
 for (const [status, code, detail, message, again] of [
@@ -336,20 +398,33 @@ for (const [name, call, act] of [
 
 test('계정이 바뀌면 앞 계정의 늦은 응답과 쓰던 글을 보이지 않는다', async ({ page }) => {
   const api = await quizServer(page)
+  const call = 'POST /api/quiz/items/51/answer'
   let release!: () => void
   const held = new Promise<void>((resolve) => { release = resolve })
-  api.fail['POST /api/quiz/items/51/answer'] = async (route) => { await held; await route.fulfill({ json: { item_id: 51, correct_answer: '옛 계정 정답', explanation: '옛 계정 해설', your_answer: '옛 답', answered_on: '2027-01-04', can_request_followup: true, followups_remaining: 2 } }) }
+  api.fail[call] = async (route) => { await held; await route.fulfill({ json: { item_id: 51, correct_answer: '옛 계정 정답', explanation: '옛 계정 해설', your_answer: '옛 답', answered_on: '2027-01-04', can_request_followup: true, followups_remaining: 2 } }) }
   await page.goto('/quiz')
   await button(page, '적어 보기').click()
   await answer(page).fill('옛 답')
   await button(page, '제출하고 설명 보기').click()
-  await expect.poll(() => api.count('POST /api/quiz/items/51/answer')).toBe(1)
-  await page.evaluate(async () => { const { startNewSession } = await import('/src/auth/sessionGeneration.ts'); startNewSession() })
+  await expect.poll(() => api.count(call)).toBe(1)
+  // 새 계정으로 같은 번호의 문제를 연 뒤에 앞 계정의 응답이 온다
+  await page.evaluate(async () => {
+    const { startNewSession } = await import('/src/auth/sessionGeneration.ts')
+    startNewSession()
+    for (const path of ['/', '/quiz']) {
+      history.pushState({}, '', path)
+      dispatchEvent(new PopStateEvent('popstate'))
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    }
+  })
+  await button(page, '적어 보기').click()
+  await expect(answer(page)).toHaveValue('')
   const response = page.waitForResponse('**/api/quiz/items/51/answer')
   release()
-  await response
+  await (await response).finished()
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   await expect(page.getByText('옛 계정 정답')).toHaveCount(0)
-  await expect(page.getByText('옛 답')).toHaveCount(0)
+  await expect(button(page, '제출하고 설명 보기')).toBeVisible()
 })
 
 test('AC-6 8시 30분 전: 어제 문제를 이어서 풀고, 마치면 오늘 문제의 시각을 알린다', async ({ page }) => {
@@ -361,6 +436,20 @@ test('AC-6 8시 30분 전: 어제 문제를 이어서 풀고, 마치면 오늘 �
   await option(page, '다시 볼래요').click()
   await expect(heading(page, '어제 문제를 마쳤어요')).toBeVisible()
   await expect(page.getByText('오늘 문제는 아침 8시 30분부터 볼 수 있어요.')).toBeVisible()
+  // 8시 30분이 지난 뒤 오늘의 퀴즈를 누르면 오늘 문제가 나온다
+  Object.assign(api, { carriedOver: false, items: [question(71)] })
+  await page.getByRole('link', { name: '오늘의 퀴즈', exact: true }).click()
+  await expect(heading(page, '합성 질문 71')).toBeVisible()
+})
+
+test('AC-6 8시 30분 전: 다시 볼 문제를 불러오지 못하면 없다고 하지 않고 알린다', async ({ page }) => {
+  const api = await quizServer(page, { today: { status: 'not_open' }, reviews: [review(61)] })
+  api.fail['GET /api/quiz/reviews'] = (route) => route.fulfill(error(503, 'service_unavailable'))
+  await page.goto('/quiz')
+  await expect(page.getByRole('alert')).toContainText('다시 볼 문제를 불러오지 못했어요')
+  delete api.fail['GET /api/quiz/reviews']
+  await button(page, '다시 시도').click()
+  await expect(page.getByText('다시 볼 문제 1개')).toBeVisible()
 })
 
 test('AC-6 8시 30분 전: 어제 문제가 없으면 다시 볼 문제를 보이고, 오늘의 퀴즈를 누르면 다시 확인한다', async ({ page }) => {
@@ -408,6 +497,51 @@ test('목록에서 뺀 다시 보는 문제는 오늘의 퀴즈에서도 빠진�
   await page.getByRole('link', { name: '오늘의 퀴즈', exact: true }).click()
   await expect(page.getByText('1문제 중 1번째')).toBeVisible()
   await expect(heading(page, '합성 질문 52')).toBeVisible()
+  // 남은 문제의 설명을 열어도 그 문제에 머문다
+  await button(page, '설명 보기').click()
+  await expect(heading(page, '답의 핵심')).toBeVisible()
+  await expect(page.getByText('합성 핵심 52')).toBeVisible()
+})
+
+test('저장하는 동안 탭을 옮겨도 목록과 오늘의 퀴즈가 저장한 결과와 같다', async ({ page }) => {
+  const api = await quizServer(page, { items: [question(61, { kind: 'review' })], reviews: [review(61), review(62)] })
+  const call = 'PUT /api/quiz/items/61/rating'
+  let release!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
+  api.fail[call] = async (route) => {
+    await held
+    Object.assign(api.items[0], { revealed: true, rating: 'can_explain' })
+    api.reviews = api.reviews.filter((each) => each.id !== 61)
+    await route.fulfill({ json: { item_id: 61, rating: 'can_explain', next_review_on: null } })
+  }
+  await page.goto('/quiz')
+  await page.getByRole('link', { name: '다시 볼 문제', exact: true }).click()
+  await page.getByRole('link', { name: '합성 질문 61 지금 보기' }).click()
+  const opened = page.getByRole('article', { name: '합성 질문 61' }).filter({ visible: true })
+  await opened.getByRole('button', { name: '설명 보기' }).click()
+  await opened.getByRole('button', { name: /^설명할 수 있어요/ }).click()
+  await expect.poll(() => api.count(call)).toBe(1)
+  await page.getByRole('link', { name: '다시 볼 문제 목록' }).click()
+  await expect(page.getByText('다시 볼 문제 2개')).toBeVisible() // 아직 저장 전
+  release()
+  await expect(page.getByText('다시 볼 문제 1개')).toBeVisible()
+  await page.getByRole('link', { name: '오늘의 퀴즈', exact: true }).click()
+  await expect(option(page, '설명할 수 있어요')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('오늘의 퀴즈에서 고른 뒤 목록을 다시 받지 못하면 옛 목록을 보이지 않는다', async ({ page }) => {
+  const api = await quizServer(page)
+  await page.goto('/quiz')
+  await page.getByRole('link', { name: '다시 볼 문제', exact: true }).click()
+  await expect(heading(page, '다시 볼 문제가 없어요')).toBeVisible()
+  await page.getByRole('link', { name: '오늘의 퀴즈', exact: true }).click()
+  await button(page, '설명 보기').click()
+  await option(page, '다시 볼래요').click()
+  await expect(heading(page, '합성 질문 52')).toBeVisible()
+  api.fail['GET /api/quiz/reviews'] = (route) => route.fulfill(error(503, 'service_unavailable'))
+  await page.getByRole('link', { name: '다시 볼 문제', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('다시 볼 문제를 불러오지 못했어요')
+  await expect(heading(page, '다시 볼 문제가 없어요')).toHaveCount(0)
 })
 
 test('목록을 불러오지 못하면 알리고 다시 시도할 수 있다', async ({ page }) => {

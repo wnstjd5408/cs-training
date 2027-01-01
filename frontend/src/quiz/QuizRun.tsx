@@ -17,17 +17,24 @@ type Props = {
   patch: (id: number, change: (item: QuizItem) => QuizItem) => void
   reload: () => void
   openTerm: OpenTerm
+  // 처음 보일 문제. 다시 불러왔을 때 보던 자리로 돌아온다.
+  start: number | 'end' | null
+  // "다시 볼 문제"를 보는 동안에는 숨어 있다
+  visible: boolean
+  // 지금 보이는 자리
+  onPlace: (place: number | 'end') => void
   // 다른 문제로 옮겼을 때(열려 있던 용어 설명을 닫는다)
   onMove: () => void
 }
 
 // 오늘의 퀴즈. 설명을 보지 않은 첫 문제부터 한 문제씩 보인다.
 // 문제는 모두 그려 두고 지금 것만 보인다. 그래서 이전 문제로 돌아와도 쓰던 글이 남는다.
-export function QuizRun({ items, carriedOver, session, patch, reload, openTerm, onMove }: Props) {
+export function QuizRun({ items, carriedOver, session, patch, reload, openTerm, start, visible, onPlace, onMove }: Props) {
   const firstUnseen = items.find((item) => !item.revealed)
-  const [at, setAt] = useState<number | 'end'>(firstUnseen?.id ?? 'end')
-  // 보던 문제를 "다시 볼 문제"에서 뺐으면 남은 첫 문제를 보인다
-  const current = at === 'end' || items.some((item) => item.id === at) ? at : firstUnseen?.id ?? 'end'
+  const exists = (id: number | 'end' | null) => items.some((item) => item.id === id)
+  const [current, setAt] = useState<number | 'end'>(start !== null && start !== 'end' && exists(start) ? start : firstUnseen?.id ?? 'end')
+  // 보던 문제를 "다시 볼 문제"에서 뺐으면 남은 첫 문제로 옮긴다
+  if (current !== 'end' && !exists(current)) setAt(firstUnseen?.id ?? 'end')
   const index = items.findIndex((item) => item.id === current)
   const root = useRef<HTMLDivElement>(null)
   const moved = useRef(false)
@@ -35,14 +42,16 @@ export function QuizRun({ items, carriedOver, session, patch, reload, openTerm, 
   const go = (to: number | 'end') => {
     moved.current = true
     setAt(to)
-    onMove()
   }
+  useEffect(() => { onPlace(current) }, [current, onPlace])
+  // 숨어 있는 동안 옮겨졌으면(늦은 저장 응답) 다시 보일 때 맨 위와 제목으로 간다
   useEffect(() => {
-    if (!moved.current) return
+    if (!moved.current || !visible) return
     moved.current = false
+    onMove()
     window.scrollTo(0, 0)
     root.current?.querySelector<HTMLElement>('[data-current] [data-question]')?.focus({ preventScroll: true })
-  }, [current])
+  }, [current, visible, onMove])
 
   return <div ref={root}>
     {current === 'end' ? null : <>

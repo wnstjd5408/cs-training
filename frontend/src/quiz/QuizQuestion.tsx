@@ -69,8 +69,13 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
   const [noMore, setNoMore] = useState(false)
   const active = useRef(false)
   const lock = useRef(false)
-  // 다음에 그릴 때 포커스를 줄 자리
+  // 서버가 받지 않을 꼬리 답(다른 창에서 이미 답함, 문제가 없어짐). 다시 보내지 않고 보여 주기만 한다.
+  const [rejected, setRejected] = useState<Record<number, string>>({})
+  const [notice, setNotice] = useState('')
+  // 다음에 그릴 때 포커스를 줄 자리. 같은 자리로 다시 보낼 때도 그리게 센다.
   const focusNext = useRef<string | null>(null)
+  const [, redraw] = useState(0)
+  const focusOn = (place: string) => { focusNext.current = place; redraw((value) => value + 1) }
 
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])
   useEffect(() => {
@@ -93,33 +98,39 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
     return () => clearTimeout(timer)
   }, [waits])
 
-  // 화면을 떠났거나 계정이 바뀐 뒤에 온 응답은 쓰지 않는다
-  const valid = () => active.current && currentSession() === session
+  // 계정이 바뀐 뒤에 온 응답은 쓰지 않는다. 화면만 떠났으면 성공한 결과는 부모의 상태에 옮기고 안내와 이동만 하지 않는다.
+  const sameAccount = () => currentSession() === session
+  const shown = () => active.current && sameAccount()
 
   // 요청 하나를 보낸다. 성공하면 true다. onError가 true를 돌려주면 실패로 안내하지 않는다.
   async function run<T>(action: Action, send: () => Promise<T>, apply: (data: T) => void, options: { title?: string; detail?: string; onError?: (cause: unknown) => boolean } = {}): Promise<boolean> {
-    if (lock.current || !valid()) return false
+    if (lock.current || !sameAccount()) return false
     lock.current = true
     setBusy(true)
     setFailure(null)
+    setNotice('')
     try {
       const data = await send()
-      if (!valid()) return false
+      if (!sameAccount()) return false
       apply(data)
       return true
     } catch (cause) {
-      if (!valid()) return false
+      if (!shown()) return false
       handleLoginRequired(cause)
       if (options.onError?.(cause)) return false
       const [title, detail] = action === 'rate' ? [options.title ?? '', options.detail ?? ''] : FAILURES[action]
       setFailure({ action, title, detail: [failureReason(cause), detail].filter(Boolean).join(' '), reload: needsReload(cause) })
       const until = actionWait(session, item.id, action)
       if (until > 0) setWaits((previous) => ({ ...previous, [action]: until }))
-      if (isApiError(cause, 'ai_limit_reached') || isApiError(cause, 'conflict', 'followup_limit_reached')) setNoMore(true)
+      if (isApiError(cause, 'ai_limit_reached') || isApiError(cause, 'conflict', 'followup_limit_reached')) {
+        // 누른 버튼이 사라지므로 안내로 포커스를 옮긴다
+        setNoMore(true)
+        focusOn('failure')
+      }
       return false
     } finally {
       lock.current = false
-      if (valid()) setBusy(false)
+      if (shown()) setBusy(false)
     }
   }
 
@@ -127,20 +138,22 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
 
   // 답 없이 설명 보기. 쓰던 글이 있으면 설명과 나란히 보여 준다(저장하지 않는다).
   const reveal = () => run('reveal', () => revealItem(session, item.id), (result) => {
-    patch(item.id, (value) => ({ ...value, ...result, id: value.id, revealed: true, answered: value.answered || typeof result.your_answer === 'string' }))
-    focusNext.current = 'explanation'
+    patch(item.id, (value) => ({ ...value, ...result, id: value.id, revealed: true, ...(typeof result.your_answer === 'string' && !value.answered
+      // 저장됐지만 응답을 받지 못했거나 다른 창에서 답한 문제다. E39는 꼬리 질문을 받을 수 있는지 알려 주지 않는다.
+      ? { answered: true, can_request_followup: value.kind === 'new' && value.followups.length === 0 } : {}) }))
+    focusOn('explanation')
   })
 
   async function submit() {
     if (!fits(draft)) {
       setInvalid(true)
-      focusNext.current = 'answer'
+      focusOn('answer')
       return
     }
     let seen = false
     await run('submit', () => submitAnswer(session, item.id, draft), (result) => {
       patch(item.id, (value) => ({ ...value, ...result, id: value.id, revealed: true, answered: true }))
-      focusNext.current = 'explanation'
+      focusOn('explanation')
     }, {
       // 다른 창에서 설명을 먼저 본 문제다. 쓴 답을 두고 설명을 보여 준다.
       onError: (cause) => { seen = isApiError(cause, 'conflict', 'already_revealed'); return seen },
@@ -151,49 +164,69 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
   const followups = item.followups
   const open = followups.find((each) => !each.answered)
 
+  const markAnswered = (seq: number, canRequest: boolean) => patch(item.id, (value) => ({
+    ...value, can_request_followup: canRequest, followups: value.followups.map((each) => each.seq === seq ? { ...each, answered: true } : each),
+  }))
   const save = (seq: number) => run('save', () => saveFollowupAnswer(session, item.id, seq, reply), (result) => {
     setSaved((value) => ({ ...value, [seq]: reply }))
     setReply('')
-    patch(item.id, (value) => ({ ...value, can_request_followup: result.can_request_followup, followups: value.followups.map((each) => each.seq === seq ? { ...each, answered: true } : each) }))
+    setNotice('꼬리 질문의 답을 저장했어요.')
+    markAnswered(seq, result.can_request_followup)
+  }, {
+    onError: (cause) => {
+      const answered = isApiError(cause, 'conflict', 'already_answered')
+      if (!answered && !isApiError(cause, 'not_found')) return false
+      setRejected((value) => ({ ...value, [seq]: reply }))
+      if (answered) {
+        setReply('')
+        markAnswered(seq, seq < 2)
+        focusOn(`followup-${seq}`)
+      }
+      return false
+    },
   })
 
   // 꼬리 질문에 쓰던 답이 있으면 먼저 저장한다. 저장하지 못하면 움직이지 않는다.
   async function saveReply(): Promise<boolean> {
-    if (!open || reply.trim() === '') return true
+    if (!open || reply.trim() === '' || rejected[open.seq] === reply) return true
     if (!fits(reply)) {
       setReplyInvalid(true)
-      focusNext.current = 'reply'
+      focusOn('reply')
       return false
     }
     return save(open.seq)
   }
 
   async function move(go: () => void) {
-    if (await saveReply()) go()
+    if (await saveReply() && shown()) go()
   }
 
   async function choose(rating: QuizRating) {
     if (blocked('rate') || !(await saveReply())) return
-    let unseen = false
     const done = await run('rate', () => rateItem(session, item.id, rating), (result) => {
       patch(item.id, (value) => ({ ...value, rating: result.rating, next_review_on: result.next_review_on }))
     }, {
       title: `'${ratingLabel(rating)}'를 저장하지 못했어요`, detail: '다시 골라 주세요. 보던 문제는 그대로 있어요.',
-      onError: (cause) => { unseen = isApiError(cause, 'conflict', 'reveal_first'); return unseen },
+      onError: (cause) => {
+        // 다시 나온 날이 바뀌어 설명을 새로 봐야 하는 문제다. 이 문제만 설명 전으로 되돌린다.
+        if (!isApiError(cause, 'conflict', 'reveal_first')) return false
+        patch(item.id, (value) => ({ ...value, revealed: false }))
+        focusOn('failure')
+        return false
+      },
     })
-    if (unseen) reload()
-    else if (done) onNext()
+    if (done && shown()) onNext()
   }
 
   function requestFollowup() {
     void run('followup', () => generateFollowup(session, item.id), (result) => {
       patch(item.id, (value) => ({ ...value, can_request_followup: false, followups: [...value.followups.filter((each) => each.seq !== result.seq), { seq: result.seq, question: result.question, answered: false }].sort((a, b) => a.seq - b.seq) }))
-      focusNext.current = `followup-${result.seq}`
+      focusOn(`followup-${result.seq}`)
     })
   }
 
   const failed = (action: Action) => failure?.action === action
-    ? <div className={styles.error} role="alert" data-failure>
+    ? <div className={styles.error} role="alert" tabIndex={-1} data-failure data-focus="failure">
       <strong>오류: {failure.title}</strong>
       <br />{failure.detail}
     </div>
@@ -208,10 +241,13 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
   const unsaved = draft.trim() !== '' && (review || draft !== item.your_answer) ? draft : null
   const firstLabel = review ? `처음 쓴 답${item.answered_on ? ` · ${monthDay(item.answered_on)}` : ''}` : '내 답'
 
-  let body: ReactNode
+  // 설명을 열어도 쓰던 신고가 남게 앞(before), 버튼 줄(left와 신고), 뒤(after)의 자리를 그대로 둔다
+  let before: ReactNode
+  let left: ReactNode
+  let after: ReactNode = null
   if (!item.revealed) {
     const retry = failure?.action
-    body = <>
+    before = <>
       {writing
         ? <div className={styles.field} data-focus="answer">
           <TextField multiline label={review ? '떠올린 답' : '내 답'} value={draft} placeholder={PLACEHOLDER} aria-disabled={busy}
@@ -219,8 +255,9 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
             onChange={(event) => { setDraft(event.target.value); setInvalid(false) }} />
         </div>
         : retry ? null : <p className={styles.hint}>머릿속으로 먼저 설명해 보세요.</p>}
-      {failed('reveal')}{failed('submit')}
-      <div className={styles.row}>
+      {failed('reveal')}{failed('submit')}{failed('rate')}
+    </>
+    left = <>
         {writing && !review
           ? <>
             <Button variant="primary" aria-disabled={blocked('submit')} onClick={() => { void submit() }}>{retry === 'submit' ? '다시 제출' : '제출하고 설명 보기'}</Button>
@@ -228,16 +265,14 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
           </>
           : <>
             <Button variant="primary" aria-disabled={blocked('reveal')} onClick={() => { void reveal() }}>{retry === 'reveal' ? '다시 시도' : '설명 보기'}</Button>
-            {writing ? null : <Button onClick={() => { setWriting(true); focusNext.current = 'answer' }}>적어 보기</Button>}
+            {writing ? null : <Button onClick={() => { setWriting(true); focusOn('answer') }}>적어 보기</Button>}
           </>}
         {reloadButton('reveal')}{reloadButton('submit')}
-        {report('문제 오류 신고')}
-      </div>
     </>
   } else {
     const first = item.your_answer ? <Mine label={firstLabel}>{item.your_answer}</Mine> : null
     const now = unsaved ? <Mine label="이번에 쓴 답 · 저장하지 않아요">{unsaved}</Mine> : null
-    body = <>
+    before = <>
       {first && now ? <div className={styles.two}>{first}{now}</div> : first ?? now}
       <div className={styles.ai} role="group" aria-label="AI 생성 설명">
         <h3 tabIndex={-1} data-focus="explanation">답의 핵심</h3>
@@ -247,12 +282,11 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
         {item.usage_note ? <><h4>쓰이는 곳</h4><p>{item.usage_note}</p></> : null}
         {item.pitfall_note ? <><h4>헷갈리기 쉬운 점</h4><p>{item.pitfall_note}</p></> : null}
       </div>
-      <div className={cx(styles.row, styles.termRow)}>
-        {item.term?.has_entry
-          ? <button type="button" className={styles.link} aria-haspopup="dialog" onClick={(event) => openTerm(item.term!, event.currentTarget)}>{item.term.label} 용어 설명 열기</button>
-          : null}
-        {report('문제 오류 신고')}
-      </div>
+    </>
+    left = item.term?.has_entry
+      ? <button type="button" className={styles.link} aria-haspopup="dialog" onClick={(event) => openTerm(item.term!, event.currentTarget)}>{item.term.label} 용어 설명 열기</button>
+      : null
+    after = <>
       <section className={styles.rate} aria-labelledby={`${ids}rate`}>
         <h3 id={`${ids}rate`} tabIndex={-1} data-focus="rate">스스로 설명할 수 있나요?</h3>
         <p className={styles.compare}>읽기 전에 떠올린 답과 비교해 보세요. 표현이 달라도 핵심 뜻이 같으면 괜찮아요.</p>
@@ -274,7 +308,10 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
           <div className={styles.followupHead}><AiBadge /><span className={styles.meta}>꼬리 질문 {each.seq}/2</span></div>
           <h3 id={`${ids}followup${each.seq}`} tabIndex={-1} data-focus={`followup-${each.seq}`}>{each.question}</h3>
           {each.answered
-            ? saved[each.seq] === undefined ? <p className={styles.hint}>답을 저장했어요.</p> : <Mine label="내 답">{saved[each.seq]}</Mine>
+            ? <>
+              {saved[each.seq] === undefined ? <p className={styles.hint}>답을 저장했어요.</p> : <Mine label="내 답">{saved[each.seq]}</Mine>}
+              {rejected[each.seq] === undefined ? null : <><Mine label="이번에 쓴 답 · 저장하지 않아요">{rejected[each.seq]}</Mine>{failed('save')}</>}
+            </>
             : <>
               <p className={styles.hint}>채점하지 않아요.</p>
               <div className={styles.field} data-focus="reply">
@@ -283,23 +320,27 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
                   onChange={(event) => { setReply(event.target.value); setReplyInvalid(false) }} />
               </div>
               {failed('save')}
-              <div className={styles.row}>
-                <Button variant="primary" aria-disabled={blocked('save')} onClick={() => {
-                  if (fits(reply)) void save(each.seq)
-                  else { setReplyInvalid(true); focusNext.current = 'reply' }
-                }}>답 저장</Button>
-                {reloadButton('save')}
-                {report('꼬리 질문 오류 신고')}
-              </div>
             </>}
-          {each.answered && each.seq === followups.length && !open
+          {each.seq === followups.length && each.answered ? failed('followup') : null}
+          {each.seq === followups.length
+            ? <div className={styles.row}>
+              {each.answered
+                ? <>
+                  {canAsk ? <Button aria-disabled={blocked('followup')} onClick={requestFollowup}>{failure?.action === 'followup' ? '다시 시도' : '꼬리 질문 하나 더 받기'}</Button> : null}
+                  {reloadButton('followup')}
+                </>
+                : <>
+                  <Button variant="primary" aria-disabled={blocked('save')} onClick={() => {
+                    if (!fits(reply)) { setReplyInvalid(true); focusOn('reply') }
+                    else void save(each.seq).then((done) => { if (done) focusOn(`followup-${each.seq}`) })
+                  }}>답 저장</Button>
+                  {reloadButton('save')}
+                </>}
+              {report('꼬리 질문 오류 신고')}
+            </div>
+            : null}
+          {each.answered && each.seq === followups.length
             ? <>
-              {failed('followup')}
-              <div className={styles.row}>
-                {canAsk ? <Button aria-disabled={blocked('followup')} onClick={requestFollowup}>{failure?.action === 'followup' ? '다시 시도' : '꼬리 질문 하나 더 받기'}</Button> : null}
-                {reloadButton('followup')}
-                {report('꼬리 질문 오류 신고')}
-              </div>
               <div className={styles.row}><Button className={styles.quiet} onClick={() => root.current?.querySelector<HTMLElement>('[data-focus="rate"]')?.focus()}>위로 가서 고르기</Button></div>
             </>
             : null}
@@ -331,8 +372,10 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
         <AiBadge />
       </div>
       <h2 id={`${ids}question`} className={styles.question} tabIndex={-1} data-question>{item.question}</h2>
-      {body}
-      <p role="status" className={styles.srOnly}>{busy ? '처리 중이에요.' : ''}</p>
+      {before}
+      <div className={cx(styles.row, item.revealed && styles.termRow)}>{left}{report('문제 오류 신고')}</div>
+      {after}
+      <p role="status" className={styles.srOnly}>{busy ? '처리 중이에요.' : notice}</p>
     </article>
     {nextLabel
       ? <nav className={styles.move} aria-label="문제 이동">
