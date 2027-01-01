@@ -89,9 +89,9 @@ export class KeepReadingPlace extends Component<Props> {
     }
     const step = () => {
       if (!element.isConnected || element.getClientRects().length === 0) return end()
-      // 사용자나 다른 코드가 스크롤했으면 멈춘다. 문서가 짧아져 끝에 걸린 경우는 스크롤이 아니다.
-      const atEnd = window.scrollY >= root.scrollHeight - window.innerHeight - 1
-      if (last !== null && Math.abs(window.scrollY - last) > 1 && !atEnd) return end()
+      // 사용자나 다른 코드가 스크롤했으면 멈춘다. 문서가 짧아져 끝에 걸려 올라간 경우는 스크롤이 아니다.
+      const clamped = last !== null && window.scrollY < last && window.scrollY >= root.scrollHeight - window.innerHeight - 1
+      if (last !== null && Math.abs(window.scrollY - last) > 1 && !clamped) return end()
       const moved = lineOf(element, ratio) - y
       if (Math.abs(moved) > 0.5) window.scrollBy({ top: moved, behavior: 'instant' })
       last = window.scrollY
