@@ -75,8 +75,10 @@ TRACES = (
     # 이 도구는 웹 검색을 예약하지 않으므로 언제나 0이다. 앱 역할은 이 표를 지울 수 없다(MEG-388).
     ("ai_web_searches", {"user_id": _ALL_USERS}),
     ("term_views", {"user_id": _ALL_USERS}),
+    ("note_views", {"user_id": _ALL_USERS}),
     ("favorites", {"user_id": _ALL_USERS}),
     ("favorite_events", {"user_id": _ALL_USERS}),
+    ("note_favorites", {"user_id": _ALL_USERS}),
     ("quiz_sets", {"user_id": _ALL_USERS}),
     ("reports", {"user_id": _ALL_USERS}),
     ("ai_turns", {"user_id": _ALL_USERS}),
