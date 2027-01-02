@@ -239,6 +239,107 @@ for (const width of [390, 1440]) {
   })
 }
 
+// 리뷰에서 나온 경우들
+test('AC-2 밤새 열어 둔 모달에서 나중에를 누르면 오늘 고른 것으로 저장하고 다시 뜨지 않는다', async ({ page }) => {
+  const server = await start(page, show())
+  await page.goto('/')
+  await expect(modal(page)).toBeVisible()
+  // 다음 날 창으로 돌아오자마자 누른다. 새로 물은 답은 누른 뒤에 온다.
+  await page.clock.setFixedTime(new Date('2027-01-05T08:40:00+09:00'))
+  let release = () => {}
+  server.fail[ASK] = async (route) => {
+    await new Promise<void>((resolve) => { release = resolve })
+    return route.fulfill({ json: show('new', '2027-01-05') })
+  }
+  const before = server.count(ASK)
+  await back(page)
+  await expect.poll(() => server.count(ASK)).toBe(before + 1)
+  await modal(page).getByRole('button', { name: '나중에' }).click()
+  release()
+  await page.waitForTimeout(300)
+  await expect(modal(page)).toHaveCount(0)
+  expect(server.bodies).toEqual([{ quiz_date: '2027-01-05', choice: 'later' }])
+})
+
+test('AC-2 다른 기기에서 닫아 모달이 사라져도 보던 자리로 돌아간다', async ({ page }) => {
+  const server = await start(page, {})
+  await page.goto('/notes/11')
+  const term = page.getByRole('link', { name: /UDP/ })
+  await term.focus()
+  server.prompt = show()
+  await back(page)
+  await expect(modal(page)).toBeVisible()
+  server.prompt = hide()
+  await back(page)
+  await expect(modal(page)).toHaveCount(0)
+  await expect(term).toBeFocused()
+  expect(server.bodies).toEqual([])
+})
+
+test('AC-4 계정 메뉴가 열려 있으면 닫힌 뒤에 뜬다', async ({ page }) => {
+  const server = await start(page, {})
+  await page.goto('/')
+  const account = page.getByRole('button', { name: '내 계정' })
+  await account.click()
+  await expect(page.getByRole('menu')).toBeVisible()
+  server.prompt = show()
+  const before = server.count(ASK)
+  await back(page)
+  await expect.poll(() => server.count(ASK)).toBeGreaterThan(before)
+  await page.waitForTimeout(300)
+  await expect(modal(page)).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(modal(page)).toBeVisible()
+  await modal(page).getByRole('button', { name: '나중에' }).click()
+  await expect(account).toBeFocused()
+})
+
+test('AC-4 기다리는 동안 다른 기기에서 풀었으면 창을 닫아도 뜨지 않는다', async ({ page }) => {
+  const server = await start(page, {})
+  await page.goto('/')
+  await page.getByRole('button', { name: '내 계정' }).click()
+  server.prompt = show()
+  const before = server.count(ASK)
+  await back(page)
+  await expect.poll(() => server.count(ASK)).toBe(before + 1)
+  await page.waitForTimeout(200)
+  server.prompt = hide()
+  await page.keyboard.press('Escape')
+  await expect.poll(() => server.count(ASK)).toBe(before + 2)
+  await page.waitForTimeout(300)
+  await expect(modal(page)).toHaveCount(0)
+})
+
+test('모달을 연 채 뒤로 가면 닫히고, 고른 것이 아니라서 창으로 돌아오면 다시 묻는다', async ({ page }) => {
+  const server = await start(page, {})
+  await page.goto('/')
+  await goInApp(page, '/notes/11')
+  await expect(page.getByRole('heading', { name: '합성 노트 11' })).toBeVisible()
+  server.prompt = show()
+  await back(page)
+  await expect(modal(page)).toBeVisible()
+  await page.goBack()
+  await expect(modal(page)).toHaveCount(0)
+  expect(server.bodies).toEqual([])
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect(modal(page)).toBeVisible()
+})
+
+test('모달 안에서 글자를 끌다 바깥에서 놓아도 닫히지 않는다', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await start(page, show())
+  await page.goto('/')
+  const box = (await modal(page).getByRole('heading').boundingBox())!
+  await page.mouse.move(box.x + 20, box.y + 10)
+  await page.mouse.down()
+  await page.mouse.move(100, 800, { steps: 4 })
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  await expect(modal(page)).toBeVisible()
+  await page.mouse.click(100, 800)
+  await expect(modal(page)).toHaveCount(0)
+})
+
 for (const [width, place] of [[390, '노트 목록의'], [1440, '왼쪽 메뉴의']] as const) {
   test(`AC-5 시안의 문구와 크기, 키보드 (${width}px)`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })

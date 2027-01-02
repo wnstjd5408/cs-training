@@ -1,6 +1,6 @@
 // 오늘의 퀴즈를 지금 풀지 묻는 모달(승인된 시안 QR1-2, MEG-438). 앱 위쪽에 하나 둔다.
 // 로그인한 상태로 사이트를 열거나, 로그인하거나, 열어 둔 창으로 돌아왔을 때 서버(E40)에 띄울지 묻는다.
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import type { QuizPromptResponse } from '../api/types.ts'
 import { useAuth } from '../auth/useAuth.ts'
@@ -23,8 +23,12 @@ const MESSAGES = {
 // 모달을 띄우는 화면. 퀴즈, 운영자, 내 정보, 로그인 화면에서는 띄우지 않는다(시안 메모).
 const SCREENS = [userPaths.noteList, userPaths.noteRead, userPaths.favorites, userPaths.guide]
 
-type Prompt = { quizDate: string; kind: 'new' | 'review' }
+// askedOn은 답을 받은 때의 퀴즈 날짜(이 PC의 시계)다. 모달을 열어 둔 채 08:30이 지났는지 알아보는 데만 쓴다.
+type Prompt = { quizDate: string; kind: 'new' | 'review'; askedOn: string }
 type Choice = 'start' | 'later'
+
+// 열려 있으면 모달을 띄우지 않고 기다릴 것: 다른 창과 패널(모두 dialog), 계정 메뉴
+const BLOCKERS = 'dialog[open]:not([data-quiz-prompt]), [role="menu"]'
 
 export function QuizPrompt() {
   const { status, role } = useAuth()
@@ -43,17 +47,40 @@ export function QuizPrompt() {
 
 function PromptGate({ session }: { session: number }) {
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const [prompt, setPrompt] = useState<Prompt | null>(null)
+
+  // 모달을 연 채 뒤로 가면 닫는다. 고른 것은 아니라서 창으로 돌아오면 다시 묻는다(로그인 안내와 같은 방식).
+  const [shownAt, setShownAt] = useState(pathname)
+  if (shownAt !== pathname) {
+    setShownAt(pathname)
+    setPrompt(null)
+  }
 
   useEffect(() => {
     let active = true
+    let timer: number | undefined
+    // 가리던 창이 닫히면 서버에 다시 묻는다. 기다리는 동안 다른 기기에서 풀었거나 날짜가 바뀌었을 수 있다.
+    // 닫히는 창이 포커스를 돌려준 다음에 띄워야, 이 모달을 닫았을 때도 그 자리로 돌아간다.
+    const unblocked = new MutationObserver(() => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (document.querySelector(BLOCKERS)) return
+        unblocked.disconnect()
+        check()
+      })
+    })
     const check = () => {
       if (document.visibilityState !== 'visible' || isPromptSettled(session)) return
       requestQuizPrompt(session).then((response: QuizPromptResponse) => {
         // 기다리는 동안 이미 골랐으면 늦게 온 답으로 다시 띄우지 않는다.
         if (!active || isPromptSettled(session, response.quiz_date)) return
         if (response.show) {
-          setPrompt({ quizDate: response.quiz_date, kind: response.kind })
+          if (document.querySelector(BLOCKERS)) {
+            unblocked.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] })
+            return
+          }
+          setPrompt({ quizDate: response.quiz_date, kind: response.kind, askedOn: currentQuizDate() })
           return
         }
         settlePrompt(session, response.quiz_date)
@@ -67,6 +94,8 @@ function PromptGate({ session }: { session: number }) {
     window.addEventListener('focus', check)
     return () => {
       active = false
+      window.clearTimeout(timer)
+      unblocked.disconnect()
       document.removeEventListener('visibilitychange', check)
       window.removeEventListener('focus', check)
     }
@@ -74,8 +103,11 @@ function PromptGate({ session }: { session: number }) {
 
   if (prompt === null) return null
   const choose = (choice: Choice) => {
-    settlePrompt(session, prompt.quizDate)
-    saveQuizPrompt(prompt.quizDate, choice)
+    // 밤새 열어 둔 모달에서 골랐으면 오늘 고른 것으로 남긴다. 지난 날짜로는 저장되지 않아 바로 다시 뜬다.
+    const today = currentQuizDate()
+    const quizDate = today === prompt.askedOn ? prompt.quizDate : today
+    settlePrompt(session, quizDate)
+    saveQuizPrompt(quizDate, choice)
     setPrompt(null)
     if (choice === 'start') navigate(userPaths.quiz)
   }
@@ -86,33 +118,18 @@ function PromptDialog({ kind, onChoose }: { kind: Prompt['kind']; onChoose: (cho
   const ref = useRef<HTMLDialogElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const chosen = useRef(false)
+  const pressedBackdrop = useRef(false)
   const titleId = useId()
   const bodyId = useId()
   const wide = useWideLayout()
 
-  // 다른 창이나 패널(모두 dialog다)이 열려 있으면 닫힌 뒤에 연다.
-  useEffect(() => {
+  // dialog가 화면에서 빠지기 전에 닫아야 브라우저가 포커스를 돌려주므로 layout effect로 정리한다.
+  useLayoutEffect(() => {
     const dialog = ref.current
     if (!dialog) return
-    let timer: number | undefined
-    const open = () => {
-      if (dialog.open || document.querySelector('dialog[open]')) return
-      observer.disconnect()
-      dialog.showModal()
-      titleRef.current?.focus({ preventScroll: true })
-    }
-    // 닫히는 창이 포커스를 돌려준 다음에 열어야, 이 모달을 닫았을 때도 그 자리로 돌아간다.
-    const observer = new MutationObserver(() => {
-      window.clearTimeout(timer)
-      timer = window.setTimeout(open)
-    })
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] })
-    open()
-    return () => {
-      window.clearTimeout(timer)
-      observer.disconnect()
-      if (dialog.open) dialog.close()
-    }
+    dialog.showModal()
+    titleRef.current?.focus({ preventScroll: true })
+    return () => dialog.close()
   }, [])
 
   const choose = useCallback((choice: Choice) => {
@@ -126,6 +143,7 @@ function PromptDialog({ kind, onChoose }: { kind: Prompt['kind']; onChoose: (cho
   return (
     <dialog
       ref={ref}
+      data-quiz-prompt
       className={styles.dialog}
       aria-labelledby={titleId}
       aria-describedby={bodyId}
@@ -133,9 +151,12 @@ function PromptDialog({ kind, onChoose }: { kind: Prompt['kind']; onChoose: (cho
         event.preventDefault()
         choose('later')
       }}
+      onPointerDown={(event) => {
+        pressedBackdrop.current = event.target === ref.current
+      }}
       onClick={(event) => {
-        // 창 바깥(배경)을 누르면 target이 dialog 자신이다.
-        if (event.target === ref.current) choose('later')
+        // 창 바깥(배경)을 누르면 target이 dialog 자신이다. 안에서 글자를 끌다 바깥에서 놓은 것은 세지 않는다.
+        if (event.target === ref.current && pressedBackdrop.current) choose('later')
       }}
     >
       <div className={styles.inner}>
