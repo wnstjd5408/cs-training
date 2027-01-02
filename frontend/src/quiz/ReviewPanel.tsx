@@ -44,12 +44,12 @@ export function ReviewPanel({ reviews, openId, beforeOpen, session, patchToday, 
     if (shown === null) load()
   }, [shown, load])
 
-  // 뺀 줄의 버튼이 사라지므로 포커스를 목록 제목으로 옮긴다. 응답을 기다리다 다른 문제를 열었으면 쓰던 자리에 둔다.
+  // 뺀 줄의 버튼이 사라지므로 포커스를 목록 제목으로 옮긴다. 응답을 기다리다 다른 곳으로 갔으면 그 자리에 둔다.
   const removed = useRef(false)
   useEffect(() => {
     if (!removed.current) return
     removed.current = false
-    if (previous.current !== null) return
+    if (previous.current !== null || document.activeElement !== document.body) return
     root.current?.querySelector<HTMLElement>('[data-question]')?.focus()
   }, [items])
 

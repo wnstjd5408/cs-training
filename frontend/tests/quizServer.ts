@@ -29,6 +29,7 @@ export async function quizServer(page: Page, options: { items?: Item[]; reviews?
     // 문제 대신 줄 응답(예: { status: 'none' })과 ready에 덧붙일 값
     today: options.today ?? {} as object,
     carriedOver: false,
+    date: '2027-01-04',
     role: options.role ?? 'member' as 'member' | 'visitor',
     calls: [] as string[],
     bodies: [] as unknown[],
@@ -57,7 +58,7 @@ export async function quizServer(page: Page, options: { items?: Item[]; reviews?
     if (path === '/api/notes') return json({ subjects: [], notes: [] })
     if (path === '/api/favorites') return json({ favorites: [] })
     if (path.startsWith('/api/glossary/')) return json({ source: 'glossary', term: { id: 31, key: 'udp', label: 'UDP' }, body_markdown: '합성 용어 설명', images: [], is_favorite: false })
-    if (path === '/api/quiz/today') return json('status' in state.today ? state.today : { status: 'ready', quiz_date: '2027-01-04', carried_over: state.carriedOver, items: state.items.map(view) })
+    if (path === '/api/quiz/today') return json('status' in state.today ? state.today : { status: 'ready', quiz_date: state.date, carried_over: state.carriedOver, items: state.items.map(view) })
     if (path === '/api/quiz/reviews') return json({ items: state.reviews })
     const removed = /^\/api\/quiz\/reviews\/(\d+)$/.exec(path)
     if (removed) {

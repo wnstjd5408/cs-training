@@ -20,6 +20,8 @@ type Props = {
   reload: () => void
   openTerm: OpenTerm
   drafts: Drafts
+  // 퀴즈 날짜
+  day: string
   // 처음 보일 문제. 다시 불러왔을 때 보던 자리로 돌아온다.
   start: number | 'end' | null
   // "다시 볼 문제"를 보는 동안에는 숨어 있다
@@ -32,7 +34,7 @@ type Props = {
 
 // 오늘의 퀴즈. 설명을 보지 않은 첫 문제부터 한 문제씩 보인다.
 // 문제는 모두 그려 두고 지금 것만 보인다. 그래서 이전 문제로 돌아와도 쓰던 글이 남는다.
-export function QuizRun({ items, carriedOver, session, patch, reload, openTerm, drafts, start, visible, onPlace, onMove }: Props) {
+export function QuizRun({ items, carriedOver, session, patch, reload, openTerm, drafts, day, start, visible, onPlace, onMove }: Props) {
   const firstUnseen = items.find((item) => !item.revealed)
   const exists = (id: number | 'end' | null) => items.some((item) => item.id === id)
   const [current, setAt] = useState<number | 'end'>(start !== null && start !== 'end' && exists(start) ? start : firstUnseen?.id ?? 'end')
@@ -67,7 +69,7 @@ export function QuizRun({ items, carriedOver, session, patch, reload, openTerm, 
     {items.map((item, n) => {
       const last = n === items.length - 1
       return <div key={item.id} hidden={item.id !== current} data-current={item.id === current || undefined}>
-        <QuizQuestion item={item} session={session} patch={patch} openTerm={openTerm} drafts={drafts}
+        <QuizQuestion item={item} session={session} patch={patch} openTerm={openTerm} drafts={drafts} day={day}
           goLabel={last ? '퀴즈를 마쳐요' : '다음 문제로 넘어가요'} nextLabel={last ? '마치기' : '다음 문제'}
           onNext={() => go(last ? 'end' : items[n + 1].id)} onPrev={n === 0 ? undefined : () => go(items[n - 1].id)}
           reload={reload} reloadLabel="퀴즈 다시 불러오기" />

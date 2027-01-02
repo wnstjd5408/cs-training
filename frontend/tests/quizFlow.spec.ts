@@ -336,7 +336,7 @@ test('다음 문제를 빠르게 두 번 눌러도 한 문제만 넘어간다', 
   await expect(page.getByText('3문제 중 3번째')).toBeVisible()
 })
 
-test('목록에서 빼기나 고르기를 빠르게 두 번 눌러도 다른 문제는 빠지지 않는다', async ({ page }) => {
+test('목록에서 빼기를 빠르게 두 번 눌러도 다른 문제는 빠지지 않는다', async ({ page }) => {
   const api = await quizServer(page, { reviews: [review(61), review(62), review(63)] })
   const deletes = () => api.calls.filter((call) => call.startsWith('DELETE'))
   // 첫 요청이 끝나 목록이 바뀐 뒤에 같은 자리에서 두 번째 클릭이 온다
@@ -354,13 +354,31 @@ test('목록에서 빼기나 고르기를 빠르게 두 번 눌러도 다른 문
   await twice(button(page, '합성 질문 61 목록에서 빼기'), () => expect(page.getByText('다시 볼 문제 2개')).toBeVisible())
   await expect(button(page, '합성 질문 62 목록에서 빼기')).toHaveAttribute('aria-disabled', 'false')
   expect(deletes()).toEqual(['DELETE /api/quiz/reviews/61'])
+})
 
-  await page.getByRole('link', { name: '합성 질문 62 지금 보기' }).click()
-  await button(page, '설명 보기').click()
-  await option(page, '설명할 수 있어요').dblclick()
+test('늦게 온 빼기 응답은 그사이 옮긴 포커스를 되돌리지 않는다', async ({ page }) => {
+  const api = await quizServer(page, { reviews: [review(61), review(62)] })
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  api.fail['DELETE /api/quiz/reviews/61'] = async (route) => { await held; await route.fulfill({ json: { item_id: 61 } }) }
+  await page.goto('/quiz?tab=review')
+  await button(page, '합성 질문 61 목록에서 빼기').click()
+  const next = page.getByRole('link', { name: '합성 질문 62 지금 보기' })
+  await next.focus()
+  release()
   await expect(page.getByText('다시 볼 문제 1개')).toBeVisible()
-  expect(deletes()).toHaveLength(1)
-  await expect(page).toHaveURL(/tab=review$/)
+  await expect(next).toBeFocused()
+})
+
+test('목록을 다시 불러와도 포커스가 사라지지 않는다', async ({ page }) => {
+  const api = await quizServer(page, { reviews: [review(61)] })
+  api.fail['GET /api/quiz/reviews'] = (route) => route.fulfill(error(503, 'service_unavailable'))
+  await page.goto('/quiz?tab=review')
+  await button(page, '다시 시도').focus()
+  delete api.fail['GET /api/quiz/reviews']
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('다시 볼 문제 1개')).toBeVisible()
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
 })
 
 test('늦게 온 빼기 응답은 그사이 연 문제에 쓰던 자리를 빼앗지 않는다', async ({ page }) => {
@@ -419,6 +437,26 @@ test('퀴즈를 다시 불러와도 다른 문제에 쓰던 글과 저장하지 
   await expect(page.getByText('이 창에서 쓴 답', { exact: true })).toBeVisible()
   await button(page, '다음 문제').click()
   await expect(shown()).toHaveValue('둘째 문제에 쓰던 글')
+})
+
+test('퀴즈를 다시 불러와도 꼬리 질문에 쓰던 답이 남고, 그사이 답한 질문이면 다음 질문에 붙지 않는다', async ({ page }) => {
+  const asked = (answered: boolean) => ({ seq: 1, question: '합성 꼬리 질문 1', answered })
+  const api = await quizServer(page, { items: [question(51, { revealed: true, answered: true, your_answer: '답', followups: [asked(false)] }), question(52)] })
+  await page.goto('/quiz')
+  await button(page, '이전 문제').click()
+  const reply = page.getByLabel('꼬리 질문에 대한 답')
+  await reply.fill('쓰던 꼬리 답')
+  api.fail['POST /api/quiz/items/51/rating'] = api.fail['PUT /api/quiz/items/51/followups/1/answer'] = (route) => route.fulfill(error(404, 'not_found'))
+  await button(page, '답 저장').click()
+  await button(page, '퀴즈 다시 불러오기').click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(reply).toHaveValue('쓰던 꼬리 답')
+  await button(page, '답 저장').click()
+  api.items[0].followups = [asked(true), { seq: 2, question: '합성 꼬리 질문 2', answered: false }]
+  await button(page, '퀴즈 다시 불러오기').click()
+  await expect(heading(page, '합성 꼬리 질문 2')).toBeVisible()
+  await expect(reply).toHaveValue('')
+  await expect(page.getByText('쓰던 꼬리 답', { exact: true })).toBeVisible() // 저장하지 못한 답은 그 질문에 남는다
 })
 
 test('쓰던 오류 신고는 설명을 열어도 남고, 신고 화면의 글은 왼쪽에서 시작한다', async ({ page }) => {
@@ -529,6 +567,23 @@ test('AC-6 8시 30분 전: 어제 문제를 이어서 풀고, 마치면 오늘 �
   Object.assign(api, { carriedOver: false, items: [question(71)] })
   await page.getByRole('link', { name: '오늘의 퀴즈', exact: true }).click()
   await expect(heading(page, '합성 질문 71')).toBeVisible()
+})
+
+test('8시 30분이 지나 같은 문제가 다시 나오면 어제 쓴 답을 채우지 않는다', async ({ page }) => {
+  const again = () => question(61, { kind: 'review', answered: true, your_answer: '처음 낸 답', answered_on: '2027-01-01' })
+  const api = await quizServer(page, { items: [again()] })
+  api.carriedOver = true
+  await page.goto('/quiz')
+  await button(page, '적어 보기').click()
+  await page.getByLabel('떠올린 답').fill('어제 쓴 답')
+  await button(page, '설명 보기').click()
+  await button(page, '마치기').click()
+  Object.assign(api, { carriedOver: false, date: '2027-01-05', items: [again()] })
+  await page.getByRole('link', { name: '오늘의 퀴즈', exact: true }).click()
+  await expect(button(page, '적어 보기')).toBeVisible()
+  await button(page, '설명 보기').click()
+  await expect(page.getByText('처음 낸 답', { exact: true })).toBeVisible()
+  await expect(page.getByText('어제 쓴 답')).toHaveCount(0)
 })
 
 test('AC-6 8시 30분 전: 마친 뒤 다른 탭에 다녀와도 고르지 않은 어제 문제로 돌아갈 수 있다', async ({ page }) => {

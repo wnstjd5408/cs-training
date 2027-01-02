@@ -61,7 +61,7 @@ const SLOW_MS = 2000
 
 // 화면이 보이는 상태. 서버의 여섯 상태(HTTP 200)와 오류, 로그인 필요를 나눠 보인다.
 type View =
-  | { kind: 'ready'; items: QuizItem[]; carriedOver: boolean }
+  | { kind: 'ready'; items: QuizItem[]; carriedOver: boolean; day: string }
   | { kind: 'not_open' }
   | { kind: 'none' }
   | { kind: 'generating' }
@@ -81,11 +81,11 @@ function isItem(value: unknown): value is QuizItem {
 }
 
 function toView(data: unknown): View {
-  const response = (typeof data === 'object' && data !== null ? data : {}) as { status?: unknown; items?: unknown; carried_over?: unknown }
+  const response = (typeof data === 'object' && data !== null ? data : {}) as { status?: unknown; items?: unknown; carried_over?: unknown; quiz_date?: unknown }
   if (response.status === 'ready' && Array.isArray(response.items)) {
     const items = response.items.filter(isItem)
     // 문항이 왔는데 하나도 읽을 수 없으면 비어 있는 것이 아니라 잘못된 응답이다.
-    return items.length === 0 && response.items.length > 0 ? BAD_RESPONSE : { kind: 'ready', items, carriedOver: response.carried_over === true }
+    return items.length === 0 && response.items.length > 0 ? BAD_RESPONSE : { kind: 'ready', items, carriedOver: response.carried_over === true, day: String(response.quiz_date) }
   }
   const final = FINAL_STATES.find((state) => state === response.status)
   return final ? { kind: final } : BAD_RESPONSE
@@ -336,7 +336,7 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
             toList={() => { closeTerm(); navigate(quizReviewsPath(), { replace: true }) }} />
           : null}
         {quiz && !loggedOut ? <div key={quiz.version} hidden={current === null || showReviews}>
-          <QuizRun items={quiz.items} carriedOver={quiz.carriedOver} session={session} patch={patchRun} reload={recheck} openTerm={openTerm} drafts={drafts}
+          <QuizRun items={quiz.items} carriedOver={quiz.carriedOver} session={session} patch={patchRun} reload={recheck} openTerm={openTerm} drafts={drafts} day={quiz.day}
             start={place} visible={current !== null && !showReviews} onPlace={setPlace} onMove={closeTerm} />
         </div> : null}
       </div>

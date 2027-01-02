@@ -50,17 +50,19 @@ type Props = {
   openTerm: OpenTerm
   // 쓰던 글을 맡길 곳. 없으면 이 문제를 닫을 때 사라진다(목록에서 연 문제).
   drafts?: Drafts
+  day?: string
 }
 
 // 문제 하나. 떠올리기 → 설명 → 스스로 고르기 → 꼬리 질문(승인된 시안 QR2·QR4).
 // 쓰던 글과 실패 안내는 이 안에 둔다. 다른 문제로 가도 부모가 숨기기만 하므로 돌아오면 그대로다.
-export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, nextLabel, reload, reloadLabel, openTerm, drafts }: Props) {
+export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, nextLabel, reload, reloadLabel, openTerm, drafts, day }: Props) {
   const ids = useId()
   const review = item.kind === 'review'
   const { handleLoginRequired } = useLoginPrompt()
   const root = useRef<HTMLDivElement>(null)
   const openSeq = item.followups.find((each) => !each.answered)?.seq ?? null
-  const [kept] = useState(() => drafts?.get(item.id))
+  const draftKey = `${day}:${item.id}`
+  const [kept] = useState(() => drafts?.get(draftKey))
   const [writing, setWriting] = useState(kept?.writing ?? false)
   const [draft, setDraft] = useState(kept?.draft ?? '')
   const [invalid, setInvalid] = useState(false)
@@ -82,7 +84,7 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
   const [, redraw] = useState(0)
   const focusOn = (place: string) => { focusNext.current = place; redraw((value) => value + 1) }
 
-  useEffect(() => { drafts?.keep(item.id, { writing, draft, replySeq: openSeq, reply, rejected }) }, [drafts, item.id, writing, draft, openSeq, reply, rejected])
+  useEffect(() => { drafts?.keep(draftKey, { writing, draft, replySeq: openSeq, reply, rejected }) }, [drafts, draftKey, writing, draft, openSeq, reply, rejected])
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])
   useEffect(() => {
     if (focusNext.current === null) return
