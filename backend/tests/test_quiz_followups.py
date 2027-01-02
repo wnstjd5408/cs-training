@@ -320,6 +320,8 @@ def test_a_lost_second_response_can_be_recovered_by_repeating_the_request(client
 
 def test_the_unanswered_second_question_is_recoverable_after_midnight_when_e11_is_not_open(client, fake, bedrock, monkeypatch):
     set_second_unanswered(fake)
+    # 모든 문항의 설명을 봤으면 자정이 지난 뒤 E11은 not_open이다(보지 않은 문항이 있으면 이어서 준다, MEG-424).
+    fake.see(MEMBER, 1)
     after_midnight = OPEN + 15.5 * 3600  # 다음 날 00:00 KST 이후
     monkeypatch.setattr(session, "now", lambda: after_midnight)
     assert client.post("/api/quiz/today", headers=headers("member-token")).json() == {"status": "not_open"}

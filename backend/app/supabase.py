@@ -98,6 +98,14 @@ def _retry_after_seconds(retry_after: str | None) -> int:
     return max(1, min(seconds, 2147483647))
 
 
+# 문항 하나를 화면에 내는 데 필요한 것 전부(E11·E12·E14·E42). 설명을 보기 전에는 quiz.item_view가 정답·해설을 가려낸다.
+_QUIZ_ITEM_SELECT = (
+    "id,term_id,difficulty,question,answer,explanation,usage_note,pitfall_note,"
+    "terms(id,label,glossary_entries(term_id)),quiz_answers(user_answer,answered_at),"
+    "quiz_followups(seq,question,user_answer),quiz_item_progress(revealed_at,rating,next_review_on)"
+)
+
+
 class SupabaseClient:
     def __init__(
         self,
@@ -818,17 +826,119 @@ class SupabaseClient:
         )
 
     def list_quiz_items(self, set_id: int) -> list[dict[str, Any]]:
-        """한 세트의 문항을 id 순으로 준다. 정답·해설과 이 사용자의 답·꼬리 질문 행을 함께 읽는다(응답에서 가려낸다)."""
+        """한 세트의 문항을 id 순으로 준다. 정답·해설과 이 사용자의 답·꼬리 질문·본 기록을 함께 읽는다(응답에서 가려낸다)."""
         return self._select(
             "quiz_items",
             {
                 "set_id": f"eq.{int(set_id)}",
-                "select": "id,difficulty,question,answer,explanation,"
-                "quiz_answers(user_answer),quiz_followups(seq,question,user_answer)",
+                "select": _QUIZ_ITEM_SELECT,
                 "order": "id.asc",
                 "quiz_followups.order": "seq.asc",
             },
         )
+
+    def quiz_open_day(self, user_id: str, quiz_date: str) -> None:
+        """E11: 그날을 연다. 처음 부른 때만 다시 볼 문제를 최대 3개 정하고, 다시 불러도 바뀌지 않는다."""
+        self.rpc("quiz_open_day", {"p_user_id": str(uuid.UUID(user_id)), "p_quiz_date": quiz_date})
+
+    def get_quiz_day(self, user_id: str, quiz_date: str) -> dict[str, Any] | None:
+        """그 퀴즈 날짜의 행(opened_at, prompt_closed_at). 퀴즈를 열거나 모달에서 고른 적이 없으면 None이다."""
+        rows = self._select(
+            "quiz_days",
+            {
+                "user_id": f"eq.{uuid.UUID(user_id)}",
+                "quiz_date": f"eq.{quiz_date}",
+                "select": "opened_at,prompt_closed_at",
+                "limit": "1",
+            },
+        )
+        return rows[0] if rows else None
+
+    def save_quiz_prompt(self, user_id: str, quiz_date: str, choice: str, closed_at: str) -> None:
+        """E41: 모달에서 처음 고른 값만 남긴다. 행이 이미 있으면(다른 기기가 먼저 고름, 퀴즈를 먼저 엶) 빈 칸일 때만 채운다."""
+        values = {"prompt_choice": choice, "prompt_closed_at": closed_at}
+        response = self._db_request(
+            "POST",
+            "/quiz_days",
+            params={"select": "quiz_date"},
+            json={"user_id": str(uuid.UUID(user_id)), "quiz_date": quiz_date, **values},
+            headers={**self._db_headers(), "Prefer": "resolution=ignore-duplicates,return=representation"},
+        )
+        if response.status_code not in (200, 201):
+            raise SupabaseConfigError(f"quiz_days insert status {response.status_code}")
+        if response.json():
+            return
+        response = self._db_request(
+            "PATCH",
+            "/quiz_days",
+            params={"user_id": f"eq.{uuid.UUID(user_id)}", "quiz_date": f"eq.{quiz_date}", "prompt_closed_at": "is.null"},
+            json=values,
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
+        )
+        if response.status_code not in (200, 204):
+            raise SupabaseConfigError(f"quiz_days update status {response.status_code}")
+
+    def list_quiz_day_reviews(self, user_id: str, quiz_date: str) -> list[dict[str, Any]]:
+        """그날 다시 나온 문제를 정한 순서대로 준다. revealed_at은 그날의 값이고 문항은 quiz_items에 들어 있다."""
+        return self._select(
+            "quiz_day_reviews",
+            {
+                "user_id": f"eq.{uuid.UUID(user_id)}",
+                "quiz_date": f"eq.{quiz_date}",
+                "select": f"revealed_at,quiz_items({_QUIZ_ITEM_SELECT})",
+                "order": "position.asc",
+            },
+        )
+
+    def list_quiz_reviews(self, user_id: str) -> list[dict[str, Any]]:
+        """E40·E44: 다시 나올 날이 있는 문제 전부. 문항마다 최근에 다시 나온 날의 기록(quiz_day_reviews, 새 것부터 10개)을 함께 준다."""
+        return self._select(
+            "quiz_item_progress",
+            {
+                "user_id": f"eq.{uuid.UUID(user_id)}",
+                "next_review_on": "not.is.null",
+                "select": "rating,next_review_on,quiz_items(id,question,terms(id,label,glossary_entries(term_id)),"
+                "quiz_day_reviews(quiz_date,revealed_at))",
+                "quiz_items.quiz_day_reviews.order": "quiz_date.desc",
+                "quiz_items.quiz_day_reviews.limit": "10",
+                "order": "next_review_on.asc,item_id.asc",
+            },
+        )
+
+    def reveal_quiz_item(self, user_id: str, item_id: int, quiz_date: str) -> bool:
+        """E42: 설명을 본 기록을 남긴다. 없는 문항이거나 남의 문항이면 False다."""
+        result = self.rpc(
+            "quiz_reveal_item", {"p_user_id": str(uuid.UUID(user_id)), "p_item_id": int(item_id), "p_quiz_date": quiz_date}
+        )
+        if result not in ("revealed", "not_found"):
+            raise SupabaseConfigError("rpc quiz_reveal_item returned an unexpected value")
+        return result == "revealed"
+
+    def rate_quiz_item(self, user_id: str, item_id: int, rating: str, today: str, quiz_date: str) -> tuple[str, str | None]:
+        """E43: 고른 결과를 저장한다. ('rated'|'reveal_first'|'not_found', 다시 나올 날)이다. today는 한국 달력 날짜다."""
+        rows = self.rpc(
+            "quiz_rate_item",
+            {
+                "p_user_id": str(uuid.UUID(user_id)),
+                "p_item_id": int(item_id),
+                "p_rating": rating,
+                "p_today": today,
+                "p_quiz_date": quiz_date,
+            },
+        )
+        row = rows[0] if isinstance(rows, list) and rows else rows
+        if not isinstance(row, dict) or row.get("outcome") not in ("rated", "reveal_first", "not_found"):
+            raise SupabaseConfigError("rpc quiz_rate_item returned an unexpected value")
+        return row["outcome"], row["next_review_on"]
+
+    def remove_quiz_review(self, user_id: str, item_id: int, quiz_date: str) -> bool:
+        """E45: 고른 결과와 다시 나올 날을 지운다. 이미 빠졌어도 True이고, 없는 문항이거나 남의 문항이면 False다."""
+        result = self.rpc(
+            "quiz_remove_review", {"p_user_id": str(uuid.UUID(user_id)), "p_item_id": int(item_id), "p_quiz_date": quiz_date}
+        )
+        if result not in ("removed", "not_found"):
+            raise SupabaseConfigError("rpc quiz_remove_review returned an unexpected value")
+        return result == "removed"
 
     def store_quiz_items(self, set_id: int, attempt: int, items: list[dict[str, Any]]) -> str:
         """quiz_store_items 함수를 부른다(6.4절 7번). 'stored' 또는 'stale'(선점이 바뀌어 저장하지 않음)이다."""
@@ -838,50 +948,37 @@ class SupabaseClient:
         return result
 
     def get_quiz_item_for_answer(self, user_id: str, item_id: int) -> dict[str, Any] | None:
-        """E12·E14: 그 사용자 자신의 퀴즈 세트의 문항. 남의 문항은 없는 문항과 같게 None이다.
+        """E12·E14·E42: 그 사용자 자신의 퀴즈 세트의 문항. 남의 문항은 없는 문항과 같게 None이다.
 
-        정답·해설·난이도와 이 사용자의 답(quiz_answers, 없으면 null), 꼬리 질문 슬롯 전부(seq 순)를 함께 읽는다.
+        정답·해설과 이 사용자의 답(quiz_answers, 없으면 null), 꼬리 질문 슬롯 전부(seq 순), 본 기록, 최근에 다시 나온 날의
+        기록(quiz_day_reviews, 새 것부터 2개)을 함께 읽는다.
         """
         rows = self._select(
             "quiz_items",
             {
                 "id": f"eq.{int(item_id)}",
                 "quiz_sets.user_id": f"eq.{uuid.UUID(user_id)}",
-                "select": "id,difficulty,answer,explanation,quiz_sets!inner(user_id),"
-                "quiz_answers(user_answer),quiz_followups(seq,question,user_answer)",
+                "select": f"{_QUIZ_ITEM_SELECT},quiz_sets!inner(user_id),quiz_day_reviews(quiz_date,revealed_at)",
                 "quiz_followups.order": "seq.asc",
+                "quiz_day_reviews.order": "quiz_date.desc",
+                "quiz_day_reviews.limit": "2",
                 "limit": "1",
             },
         )
         return rows[0] if rows else None
 
-    def save_quiz_answer(self, item_id: int, answer: str) -> str | None:
-        """E12: 답을 한 건 넣는다. 저장돼 있는 답을 돌려준다(내가 넣었으면 내 답, 먼저 있었으면 그 답).
+    def save_quiz_answer(self, user_id: str, item_id: int, answer: str) -> str:
+        """E12: 답과 설명을 본 기록을 함께 저장한다(quiz_answer_item).
 
-        기본 키(item_id) 충돌은 무시하고 저장된 행을 읽는다. 호출한 쪽이 내 답과 같은지 비교해 같으면 200, 다르면 409로
-        낸다(API spec 1.4.4). 문항이 그 사이 지워졌으면 None이다. 외래 키 이름은 v05 마이그레이션의 기본 이름이다.
+        'stored'(저장함), 'same'(같은 답이 이미 있음), 'already_answered'(다른 답이 있음), 'already_revealed'(답 없이 설명을 먼저
+        봄), 'not_found' 중 하나다. 앞의 둘이 아니면 아무 행도 바뀌지 않는다.
         """
-        response = self._db_request(
-            "POST",
-            "/quiz_answers",
-            params={"select": "user_answer"},
-            json={"item_id": int(item_id), "user_answer": answer},
-            headers={**self._db_headers(), "Prefer": "resolution=ignore-duplicates,return=representation"},
+        result = self.rpc(
+            "quiz_answer_item", {"p_user_id": str(uuid.UUID(user_id)), "p_item_id": int(item_id), "p_answer": answer}
         )
-        if response.status_code == 409:
-            if _error_field(response, "code") == "23503" and "quiz_answers_item_id_fkey" in (
-                _error_field(response, "message") or ""
-            ):
-                return None
-            raise SupabaseConfigError("quiz_answers insert status 409")
-        if response.status_code not in (200, 201):
-            raise SupabaseConfigError(f"quiz_answers insert status {response.status_code}")
-        inserted = response.json()
-        if inserted:
-            return inserted[0]["user_answer"]
-        # 충돌로 무시됐다. 먼저 저장된 답을 읽는다.
-        rows = self._select("quiz_answers", {"item_id": f"eq.{int(item_id)}", "select": "user_answer", "limit": "1"})
-        return rows[0]["user_answer"] if rows else None
+        if result not in ("stored", "same", "already_answered", "already_revealed", "not_found"):
+            raise SupabaseConfigError("rpc quiz_answer_item returned an unexpected value")
+        return result
 
     def save_followup_answer(self, item_id: int, seq: int, answer: str) -> str | None:
         """E14: 질문이 만들어져 있고 아직 답이 없는 슬롯에만 답을 넣는다. 저장돼 있는 답을 돌려준다.

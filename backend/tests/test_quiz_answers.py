@@ -36,25 +36,6 @@ class AnswerFake(QuizFake):
     vanish_on_write: bool = False
     config_error: bool = False
 
-    def _item(self, item_id):
-        return next((i for i in self.quiz_items if i["id"] == item_id), None)
-
-    def get_quiz_item_for_answer(self, user_id, item_id):
-        self._read()
-        item = self._item(item_id)
-        if item is None:
-            return None
-        if next(s for s in self.quiz_sets if s["id"] == item["set_id"])["user_id"] != user_id:
-            return None
-        answer = self.quiz_answers.get(item_id)
-        return {
-            **{k: item[k] for k in ("id", "difficulty", "answer", "explanation")},
-            "quiz_answers": None if answer is None else {"user_answer": answer},
-            "quiz_followups": [
-                dict(f) for f in sorted((f for f in self.quiz_followups if f["item_id"] == item_id), key=lambda f: f["seq"])
-            ],
-        }
-
     def _before_write(self, kind, *args):
         if self.down:
             raise SupabaseUnavailable("down")
@@ -64,11 +45,9 @@ class AnswerFake(QuizFake):
         if self.before_write is not None:
             self.before_write()
 
-    def save_quiz_answer(self, item_id, answer):
+    def save_quiz_answer(self, user_id, item_id, answer):
         self._before_write("answer", item_id, answer)
-        if self.vanish_on_write or self._item(item_id) is None:
-            return None
-        return self.quiz_answers.setdefault(item_id, answer)
+        return "not_found" if self.vanish_on_write else super().save_quiz_answer(user_id, item_id, answer)
 
     def save_followup_answer(self, item_id, seq, answer):
         self._before_write("followup", item_id, seq, answer)
@@ -464,7 +443,8 @@ def test_reconnecting_restores_answers_explanations_and_followup_progress_throug
     assert after.json()["status"] == "ready"
     items = {i["id"]: i for i in after.json()["items"]}
     assert items[NO_ANSWER] == {
-        "id": NO_ANSWER, "difficulty": "중", "question": "합성 문제 1", "answered": True,
+        "id": NO_ANSWER, "kind": "new", "difficulty": "중", "question": "합성 문제 1", "term": items[NO_ANSWER]["term"],
+        "revealed": True, "answered": True, "answered_on": TODAY, "rating": None, "next_review_on": None,
         "your_answer": "합성 답변", "correct_answer": "합성 정답 1", "explanation": "합성 해설 1",
         "followups": [], "can_request_followup": True,
     }

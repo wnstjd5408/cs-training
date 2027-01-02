@@ -7,7 +7,7 @@ SQL 함수 quiz_store_items와 선점 함수의 동작은 tests/integration/test
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -93,7 +93,14 @@ class QuizFake(FakeSupabase):
     quiz_set_terms: list = field(default_factory=list)
     quiz_answers: dict = field(default_factory=dict)
     quiz_followups: list = field(default_factory=list)
+    # item_id -> {user_id, revealed_at, rating, rated_at, next_review_on}
+    quiz_item_progress: dict = field(default_factory=dict)
+    # (user_id, quiz_date) -> {opened_at, prompt_choice, prompt_closed_at}
+    quiz_days: dict = field(default_factory=dict)
+    quiz_day_reviews: list = field(default_factory=list)
+    answered_at: dict = field(default_factory=dict)
     db_reads: int = 0
+    recall_writes: int = 0
     store_outcome: str | None = None
     store_down: bool = False
     release_down: bool = False
@@ -144,21 +151,178 @@ class QuizFake(FakeSupabase):
         self._read()
         return [self.terms[t] for t in sorted(term_ids) if t in self.terms]
 
+    # --- 떠올려 보기(MEG-424). SQL 함수(20270101190000_quiz_recall.sql)와 같은 규칙이다. 실제 함수는 통합 시험이 확인한다. ---
+
+    @staticmethod
+    def timestamp():
+        return datetime.fromtimestamp(session.now(), UTC).isoformat()
+
+    def term_row(self, term_id):
+        term = self.terms.get(term_id)
+        if term is None:
+            return None
+        entry = None if term["glossary_entries"] is None else {"term_id": term_id}
+        return {"id": term_id, "label": term["label"], "glossary_entries": entry}
+
+    def item_row(self, item):
+        answer, progress = self.quiz_answers.get(item["id"]), self.quiz_item_progress.get(item["id"])
+        answered_at = self.answered_at.get(item["id"], self.timestamp())
+        return {
+            **{k: item[k] for k in ("id", "term_id", "difficulty", "question", "answer", "explanation")},
+            "usage_note": item.get("usage_note"),
+            "pitfall_note": item.get("pitfall_note"),
+            "terms": self.term_row(item["term_id"]),
+            "quiz_answers": None if answer is None else {"user_answer": answer, "answered_at": answered_at},
+            "quiz_followups": [
+                dict(f) for f in sorted((f for f in self.quiz_followups if f["item_id"] == item["id"]), key=lambda f: f["seq"])
+            ],
+            "quiz_item_progress": progress and {k: progress[k] for k in ("revealed_at", "rating", "next_review_on")},
+        }
+
+    def _item(self, item_id):
+        return next((i for i in self.quiz_items if i["id"] == item_id), None)
+
+    def owned_item(self, user_id, item_id):
+        item = self._item(item_id)
+        if item is None or next(s for s in self.quiz_sets if s["id"] == item["set_id"])["user_id"] != user_id:
+            return None
+        return item
+
+    def latest_reviews(self, item_id, limit):
+        rows = sorted((r for r in self.quiz_day_reviews if r["item_id"] == item_id), key=lambda r: r["quiz_date"], reverse=True)
+        return [{k: r[k] for k in ("quiz_date", "revealed_at")} for r in rows[:limit]]
+
+    def day_review(self, user_id, quiz_date, item_id):
+        return next(
+            (r for r in self.quiz_day_reviews if (r["user_id"], r["quiz_date"], r["item_id"]) == (user_id, quiz_date, item_id)),
+            None,
+        )
+
     def list_quiz_items(self, set_id):
         self._read()
-        rows = []
-        for item in sorted((i for i in self.quiz_items if i["set_id"] == set_id), key=lambda i: i["id"]):
-            answer = self.quiz_answers.get(item["id"])
-            rows.append(
-                {
-                    **{k: item[k] for k in ("id", "difficulty", "question", "answer", "explanation")},
-                    "quiz_answers": None if answer is None else {"user_answer": answer},
-                    "quiz_followups": sorted(
-                        (f for f in self.quiz_followups if f["item_id"] == item["id"]), key=lambda f: f["seq"]
-                    ),
-                }
+        return [self.item_row(i) for i in sorted((i for i in self.quiz_items if i["set_id"] == set_id), key=lambda i: i["id"])]
+
+    def get_quiz_item_for_answer(self, user_id, item_id):
+        self._read()
+        item = self.owned_item(user_id, item_id)
+        return None if item is None else {**self.item_row(item), "quiz_day_reviews": self.latest_reviews(item_id, 2)}
+
+    def get_quiz_day(self, user_id, quiz_date):
+        self._read()
+        row = self.quiz_days.get((user_id, quiz_date))
+        return row and {k: row[k] for k in ("opened_at", "prompt_closed_at")}
+
+    def _write(self):
+        if self.down:
+            raise SupabaseUnavailable("down")
+        self.recall_writes += 1
+
+    def _day(self, user_id, quiz_date):
+        empty = {"opened_at": None, "prompt_choice": None, "prompt_closed_at": None}
+        return self.quiz_days.setdefault((user_id, quiz_date), empty)
+
+    def save_quiz_prompt(self, user_id, quiz_date, choice, closed_at):
+        self._write()
+        row = self._day(user_id, quiz_date)
+        if row["prompt_closed_at"] is None:
+            row["prompt_choice"], row["prompt_closed_at"] = choice, closed_at
+
+    def quiz_open_day(self, user_id, quiz_date):
+        self._write()
+        row = self._day(user_id, quiz_date)
+        if row["opened_at"] is not None:
+            return
+        row["opened_at"] = self.timestamp()
+        due = [
+            i for i, p in self.quiz_item_progress.items()
+            if p["user_id"] == user_id and p["next_review_on"] and p["next_review_on"] <= quiz_date
+        ]
+
+        def order(item_id):
+            last = self.latest_reviews(item_id, 1)
+            return (last[0]["quiz_date"] if last else "", self.quiz_item_progress[item_id]["next_review_on"], item_id)
+
+        for item_id in sorted(due, key=order)[:3]:
+            self.quiz_day_reviews.append(
+                {"user_id": user_id, "quiz_date": quiz_date, "item_id": item_id, "revealed_at": None, "rating": None}
             )
-        return rows
+
+    def list_quiz_day_reviews(self, user_id, quiz_date):
+        self._read()
+        return [
+            {"revealed_at": r["revealed_at"], "quiz_items": self.item_row(self._item(r["item_id"]))}
+            for r in self.quiz_day_reviews
+            if r["user_id"] == user_id and r["quiz_date"] == quiz_date
+        ]
+
+    def list_quiz_reviews(self, user_id):
+        self._read()
+        rows = [
+            (i, p) for i, p in self.quiz_item_progress.items() if p["user_id"] == user_id and p["next_review_on"] is not None
+        ]
+        return [
+            {
+                **{k: p[k] for k in ("rating", "next_review_on")},
+                "quiz_items": {
+                    "id": i, "question": self._item(i)["question"], "terms": self.term_row(self._item(i)["term_id"]),
+                    "quiz_day_reviews": self.latest_reviews(i, 10),
+                },
+            }
+            for i, p in sorted(rows, key=lambda row: (row[1]["next_review_on"], row[0]))
+        ]
+
+    def see(self, user_id, item_id):
+        empty = {"user_id": user_id, "revealed_at": self.timestamp(), "rating": None, "rated_at": None, "next_review_on": None}
+        return self.quiz_item_progress.setdefault(item_id, empty)
+
+    def reveal_quiz_item(self, user_id, item_id, quiz_date):
+        self._write()
+        if self.owned_item(user_id, item_id) is None:
+            return False
+        self.see(user_id, item_id)
+        day = self.day_review(user_id, quiz_date, item_id)
+        if day is not None and day["revealed_at"] is None:
+            day["revealed_at"] = self.timestamp()
+        return True
+
+    def save_quiz_answer(self, user_id, item_id, answer):
+        self._write()
+        if self.owned_item(user_id, item_id) is None:
+            return "not_found"
+        if item_id in self.quiz_answers:
+            return "same" if self.quiz_answers[item_id] == answer else "already_answered"
+        if item_id in self.quiz_item_progress:
+            return "already_revealed"
+        self.quiz_answers[item_id], self.answered_at[item_id] = answer, self.timestamp()
+        self.see(user_id, item_id)
+        return "stored"
+
+    def rate_quiz_item(self, user_id, item_id, rating, today, quiz_date):
+        self._write()
+        if self.owned_item(user_id, item_id) is None:
+            return "not_found", None
+        if item_id in self.quiz_answers:
+            self.see(user_id, item_id)
+        day = self.day_review(user_id, quiz_date, item_id)
+        if item_id not in self.quiz_item_progress or (day is not None and day["revealed_at"] is None):
+            return "reveal_first", None
+        days = {"review_again": 2, "confused": 5}.get(rating)
+        due = None if days is None else (date.fromisoformat(today) + timedelta(days=days)).isoformat()
+        self.quiz_item_progress[item_id].update(rating=rating, rated_at=self.timestamp(), next_review_on=due)
+        if day is not None:
+            day["rating"] = rating
+        return "rated", due
+
+    def remove_quiz_review(self, user_id, item_id, quiz_date):
+        self._write()
+        if self.owned_item(user_id, item_id) is None:
+            return False
+        if item_id in self.quiz_item_progress:
+            self.quiz_item_progress[item_id].update(rating=None, rated_at=None, next_review_on=None)
+        day = self.day_review(user_id, quiz_date, item_id)
+        if day is not None and day["revealed_at"] is None:
+            self.quiz_day_reviews.remove(day)
+        return True
 
     def store_quiz_items(self, set_id, attempt, items):
         if self.store_down:
@@ -297,16 +461,16 @@ def assert_error(response, status, code):
 # --- 규칙 (6.2절): DB 없이 고른다 ---
 
 
-def test_choose_terms_puts_favorites_first_then_views_by_id_and_caps_at_ten():
+def test_choose_terms_puts_favorites_first_then_views_by_id_and_caps_at_five():
     favorited = [40, 30]
     viewed = list(range(1, 14)) + [30]
     chosen = choose_terms(viewed, favorited, [], set(range(1, 50)))
 
     assert [t for t, _ in chosen[:2]] == [30, 40]
     assert [r for _, r in chosen[:2]] == ["favorited", "favorited"]
-    assert [t for t, _ in chosen[2:]] == [1, 2, 3, 4, 5, 6, 7, 8]
+    assert [t for t, _ in chosen[2:]] == [1, 2, 3]
     assert {r for _, r in chosen[2:]} == {"viewed"}
-    assert len(chosen) == 10
+    assert len(chosen) == 5
 
 
 def test_choose_terms_drops_previous_day_terms_and_terms_without_material_and_keeps_one_per_term():
@@ -334,9 +498,9 @@ def test_inactive_account_is_a_visitor(client, fake, bedrock):
     "when",
     [kst(2026, 11, 3, 8, 29, 59), kst(2026, 11, 3, 8, 29), kst(2026, 11, 3, 0, 0), kst(2026, 11, 3, 0, 0, 1)],
 )
-def test_ac1_before_0830_is_not_open_and_touches_neither_db_nor_ai(client, fake, store, bedrock, monkeypatch, when):
+def test_before_0830_without_yesterdays_quiz_is_not_open_and_never_writes_or_calls_ai(client, fake, store, bedrock, monkeypatch, when):
     clock(monkeypatch, when)
-    # 전날 세트가 남아 있어도 보이지 않는다(6.1).
+    # 날짜가 오늘인 세트(있을 수 없는 상태)는 08:30 전에 보이지 않는다.
     fake.quiz_sets.append({"id": 9, "user_id": MEMBER, "quiz_date": TODAY, "source_date": YESTERDAY,
                            "status": "ready", "attempt": 1, "lease": None})
 
@@ -344,7 +508,8 @@ def test_ac1_before_0830_is_not_open_and_touches_neither_db_nor_ai(client, fake,
 
     assert response.status_code == 200
     assert response.json() == {"status": "not_open"}
-    assert (fake.db_reads, store.claim_calls, bedrock.calls, fake.rpc_calls) == (0, 0, 0, [])
+    assert (fake.recall_writes, store.claim_calls, bedrock.calls, fake.quiz_days) == (0, 0, 0, {})
+    assert {name for name, _ in fake.rpc_calls} == {"rate_limit_hit"}
 
 
 def test_ac1_at_0830_the_set_is_made_from_yesterdays_viewed_and_favorited_terms(client, fake, store, bedrock):
@@ -373,7 +538,11 @@ def test_unanswered_items_never_carry_the_answer_or_explanation(client):
     body = today(client).json()
 
     for item in body["items"]:
-        assert set(item) == {"id", "difficulty", "question", "answered", "followups", "can_request_followup"}
+        assert set(item) == {
+            "id", "kind", "difficulty", "question", "term", "revealed", "answered", "rating", "next_review_on",
+            "followups", "can_request_followup",
+        }
+        assert item["revealed"] is False
         assert item["answered"] is False
         assert item["followups"] == []
         assert item["can_request_followup"] is False
@@ -729,7 +898,7 @@ def test_prompt_has_only_labels_and_materials_in_a_data_area_and_blocks_marker_s
     assert prompt.index("HTTP") < prompt.index("TCP") < prompt.index("UDP")
 
 
-def test_requests_are_limited_per_user_and_not_open_is_not_counted(client, fake, monkeypatch):
+def test_requests_are_limited_per_user_and_not_open_does_not_use_up_the_write_limit(client, fake, monkeypatch):
     clock(monkeypatch, kst(2026, 11, 3, 8, 0))
     for _ in range(40):
         assert today(client).json() == {"status": "not_open"}
