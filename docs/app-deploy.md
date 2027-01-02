@@ -55,7 +55,7 @@
    gh variable list --env app-deploy-stg --repo wnstjd5408/cs-training
    ```
 3. 저장소 **Settings → Secrets and variables → Actions → Variables**에서 저장소 변수 `APP_DEPLOY_STG_ENABLED`를 `true`로 만든다. 이때부터 `staging` 병합마다 배포가 돈다.
-4. 첫 배포는 다음 `staging` 병합 때 돈다. Actions의 `Product tests` 실행에서 `App deploy (stg) / Deploy stg` 작업을 본다. 기다리지 않으려면 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌려도 된다(그 커밋이 아직 `staging`의 최신일 때). 이때 Vercel `Staging CD`도 같은 커밋으로 다시 돈다.
+4. 첫 배포는 다음 `staging` 병합 때 돈다. Actions의 `Product tests` 실행에서 `App deploy (stg) / Deploy stg` 작업을 본다. 기다리지 않으려면 마지막 `staging` 실행을 **Re-run all jobs**로 다시 돌려도 된다(그 커밋이 아직 `staging`의 최신일 때).
 5. 끝나면 `https://<APP_HOST>/health`가 `{"status":"ok"}`를 내고, 화면 주소는 사용자 이름 `cs`와 `SITE_PASSWORD`를 묻는다.
 
 **첫 배포가 실패하면**

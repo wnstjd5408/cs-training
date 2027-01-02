@@ -36,6 +36,7 @@ class Server {
       if (path === '/api/notes') return route.fulfill({ json: { subjects: [{ id: 1, name: '네트워크', note_count: 1 }], notes: [{ id: 11, title: '합성 노트', studied_on: '2026-10-14', subjects: [{ id: 1, name: '네트워크' }] }] } })
       if (path === '/api/auth/logout') { this.role = 'visitor'; return route.fulfill({ status: 204 }) }
       if (path === '/api/term-views') return route.fulfill({ json: { recorded: true } })
+      if (path === '/api/note-favorites') return this.role === 'visitor' ? route.fulfill({ status: 401, json: error('login_required') }) : route.fulfill({ json: { notes: [] } })
       if (path === '/api/favorites') {
         if (this.list) return this.list(route, this.count(call))
         return this.role === 'visitor' ? route.fulfill({ status: 401, json: error('login_required') }) : route.fulfill({ json: this.body() })
@@ -238,18 +239,20 @@ test.describe('PC 사이드바', () => {
     await expect(row(page, 'DNS')).toBeFocused()
   })
 
-  test('AC-3 설명을 연 채 창을 1200px보다 줄여도 헤더가 패널 위에 남고, 닫으면 큰 제목으로 포커스가 간다', async ({ page }) => {
+  test('AC-3 설명을 연 채 창을 1200px보다 줄이면 사이드바가 잠시 접히고 목록이 왼쪽 24px부터 놓이며, 닫으면 돌아와 누른 용어로 포커스가 간다', async ({ page }) => {
     await start(page)
     await unfold(page)
     await openRow(page, 'CORS')
     await page.setViewportSize({ width: 1100, height: 500 })
     await expect(sheet(page, 'CORS')).toBeVisible()
     await expect(page.getByRole('banner')).toHaveCSS('position', 'sticky')
+    await expect(sidebar(page)).toBeHidden()
     const main = (await page.getByRole('main').boundingBox())!
+    expect(main.x).toBe(24)
     expect(main.x + main.width).toBeLessThanOrEqual((await sheet(page, 'CORS').boundingBox())!.x)
     await page.keyboard.press('Escape')
-    await expect(title(page)).toHaveText('과목')
-    await expect(title(page)).toBeFocused()
+    await expect(sidebar(page)).toBeVisible()
+    await expect(row(page, 'CORS')).toBeFocused()
   })
 
   test('AC-4 저장에 실패하면 목록이 그대로고, 저장된 뒤 응답만 실패했으면 서버 상태에 맞춘다', async ({ page }) => {
@@ -369,7 +372,7 @@ test.describe('PC 사이드바', () => {
       item.list = async (route) => { await held.opened; await route.fulfill({ status: 500, json: error('internal') }) }
     })
     await fold(page).click()
-    await expect(sidebar(page).getByRole('status')).toHaveText('즐겨찾기를 불러오는 중이에요')
+    await expect(sidebar(page).getByRole('status').filter({ hasText: '즐겨찾기를 불러오는 중이에요' })).toBeVisible()
     held.open()
     await expect(sidebar(page).getByRole('alert')).toContainText('즐겨찾기를 불러오지 못했어요')
     server.list = null
@@ -428,6 +431,7 @@ test.describe('PC 사이드바', () => {
 
 for (const width of [390, 1100]) {
   test(`AC-2·AC-10 ${width}px: 오늘의 퀴즈 옆 링크로 전체 목록에 가서 최신순으로 모두 본다`, async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('note-list.sidebar', 'closed')) // PC 폭에서는 사이드바를 접었을 때 목록 쪽에 링크가 있다
     await page.setViewportSize({ width, height: 844 })
     const server = await start(page)
     await expect(page.getByRole('main').getByRole('link', { name: '오늘의 퀴즈' })).toBeVisible()

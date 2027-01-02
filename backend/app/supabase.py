@@ -13,7 +13,8 @@ import logging
 import os
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from math import ceil
 from dataclasses import dataclass
@@ -95,6 +96,14 @@ def _retry_after_seconds(retry_after: str | None) -> int:
             except (ValueError, TypeError, OverflowError):
                 pass
     return max(1, min(seconds, 2147483647))
+
+
+# 문항 하나를 화면에 내는 데 필요한 것 전부(E11·E12·E14·E42). 설명을 보기 전에는 quiz.item_view가 정답·해설을 가려낸다.
+_QUIZ_ITEM_SELECT = (
+    "id,term_id,difficulty,question,answer,explanation,usage_note,pitfall_note,"
+    "terms(id,label,glossary_entries(term_id)),quiz_answers(user_answer,answered_at),"
+    "quiz_followups(seq,question,user_answer),quiz_item_progress(revealed_at,rating,next_review_on)"
+)
 
 
 class SupabaseClient:
@@ -239,23 +248,27 @@ class SupabaseClient:
             params["is_published"] = "eq.true"
         return self._select("notes", {"select": columns, **params})
 
-    def get_note(self, note_id: int, include_unpublished: bool) -> dict[str, Any] | None:
+    def get_note(self, note_id: int, include_unpublished: bool, user_id: str | None = None) -> dict[str, Any] | None:
         """E05 노트 한 개와 연결된 과목·출처·이미지 행. 없거나 볼 수 없으면 None이다.
 
         include_unpublished가 False면 공개 노트만 DB에서 거른다. 비공개 열(memo 등)은 읽지 않는다.
+        True면 공개 여부를 가릴 수 있게 is_published도 읽는다.
+        user_id를 주면 그 사용자의 즐겨찾기 행만 note_favorites 배열로 함께 읽는다(빈 배열이면 저장하지 않음).
         """
-        params = {
-            "id": f"eq.{int(note_id)}",
-            "select": (
-                "id,revision,title,studied_on,body_markdown,"
-                "note_subjects(subjects(id,name)),note_sources(id,url,label),"
-                "note_images(notion_block_id,storage_path,alt)"
-            ),
-            "limit": "1",
-        }
-        if not include_unpublished:
+        select = (
+            "id,revision,title,studied_on,body_markdown,"
+            "note_subjects(subjects(id,name)),note_sources(id,url,label),"
+            "note_images(notion_block_id,storage_path,alt)"
+        )
+        params = {"id": f"eq.{int(note_id)}", "limit": "1"}
+        if include_unpublished:
+            select += ",is_published"
+        else:
             params["is_published"] = "eq.true"
-        rows = self._select("notes", params)
+        if user_id is not None:
+            select += ",note_favorites(note_id)"
+            params["note_favorites.user_id"] = f"eq.{uuid.UUID(user_id)}"
+        rows = self._select("notes", {**params, "select": select})
         return rows[0] if rows else None
 
     def get_admin_note(self, note_id: int) -> dict[str, Any] | None:
@@ -475,6 +488,89 @@ class SupabaseClient:
         if response.json():
             return True
         return bool(self._select("terms", {"id": f"eq.{int(term_id)}", "select": "id", "limit": "1"}))
+
+    def list_note_favorites(self, user_id: str) -> list[dict[str, Any]]:
+        """E35: 그 사용자가 저장한 공개 노트를 최근에 저장한 순서로 읽는다. 행은 {created_at, notes: {id, title, note_subjects}}이다.
+
+        비공개 노트는 !inner와 is_published 필터로 DB에서 뺀다. 행 수가 PostgREST 최대 행에 닿으면 E33처럼 오류 로그를 남긴다.
+        """
+        rows = self._select("note_favorites", {
+            "user_id": f"eq.{uuid.UUID(user_id)}",
+            "notes.is_published": "eq.true",
+            "select": "created_at,notes!inner(id,title,note_subjects(subjects(id,name)))",
+            "order": "created_at.desc,note_id.desc",
+        })
+        if len(rows) >= GLOSSARY_PAGE_SIZE:
+            logger.error("stage=db note_favorites=%d reached the row limit; the list may be cut", len(rows))
+        return rows
+
+    def favorite_note(self, user_id: str, note_id: int) -> bool:
+        """E36 favorited: true. 공개 노트면 note_favorites 한 건을 넣는다. 이미 있으면 처음 저장한 시각을 그대로 둔다.
+
+        저장됐으면 True, 비공개이거나 없는 노트면 False다. 공개 여부를 확인한 뒤 노트가 지워져 외래 키에 걸려도 False다.
+        사용자 쪽 외래 키 같은 다른 거절은 설정 오류(500)로 낸다. 제약 이름은 마이그레이션의 기본 이름이다.
+        """
+        user_id = str(uuid.UUID(user_id))
+        note_id = int(note_id)
+        if not self._select("notes", {"id": f"eq.{note_id}", "is_published": "eq.true", "select": "id", "limit": "1"}):
+            return False
+        response = self._db_request(
+            "POST",
+            "/note_favorites",
+            json={"user_id": user_id, "note_id": note_id},
+            headers={**self._db_headers(), "Prefer": "resolution=ignore-duplicates,return=minimal"},
+        )
+        if response.status_code in (200, 201, 204):
+            return True
+        if (
+            response.status_code == 409
+            and _error_field(response, "code") == "23503"
+            and "note_favorites_note_id_fkey" in (_error_field(response, "message") or "")
+        ):
+            return False
+        raise SupabaseConfigError(f"note_favorites insert status {response.status_code}")
+
+    def unfavorite_note(self, user_id: str, note_id: int) -> None:
+        """E36 favorited: false. 그 사용자의 그 노트 행만 지운다. 지울 행이 없어도 성공이고, 노트가 있는지는 확인하지 않는다."""
+        response = self._db_request(
+            "DELETE",
+            "/note_favorites",
+            params={"user_id": f"eq.{uuid.UUID(user_id)}", "note_id": f"eq.{int(note_id)}"},
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
+        )
+        if response.status_code not in (200, 204):
+            raise SupabaseConfigError(f"note_favorites delete status {response.status_code}")
+
+    def list_recent_notes(self, user_id: str) -> list[dict[str, Any]]:
+        """E37: 그 사용자가 본 공개 노트를 최근에 본 순서로 읽는다. 행은 {notes: {id, title}}이다.
+
+        비공개 노트는 기록을 둔 채 목록에서만 뺀다. 보관하는 기록이 20개 이하라 나눠 읽지 않는다.
+        """
+        return self._select("note_views", {
+            "user_id": f"eq.{uuid.UUID(user_id)}",
+            "notes.is_published": "eq.true",
+            "select": "notes!inner(id,title)",
+            "order": "viewed_at.desc,note_id.desc",
+        })
+
+    def record_note_view(self, user_id: str, note_id: int, keep: int) -> bool:
+        """E38: 본 시각을 지금으로 남기고 최근 keep개만 둔다. 공개 노트가 아니면(비공개·삭제·없음) 기록하지 않고 False다."""
+        payload = {"p_user_id": str(uuid.UUID(user_id)), "p_note_id": int(note_id), "p_keep": int(keep)}
+        recorded = self.rpc("note_view_record", payload)
+        if not isinstance(recorded, bool):
+            raise SupabaseConfigError("rpc note_view_record returned an unexpected value")
+        return recorded
+
+    def delete_note_view(self, user_id: str, note_id: int) -> None:
+        """E39: 그 사용자의 그 노트 기록만 지운다. 기록이 없어도 오류가 아니다."""
+        response = self._db_request(
+            "DELETE",
+            "/note_views",
+            params={"user_id": f"eq.{uuid.UUID(user_id)}", "note_id": f"eq.{int(note_id)}"},
+            headers=self._db_headers(),
+        )
+        if response.status_code not in (200, 204):
+            raise SupabaseConfigError(f"note_views delete status {response.status_code}")
 
     def report_target_exists(self, target_type: str, target_id: int, user_id: str) -> bool:
         """E10: 신고할 수 있는 대상인지. 그 사용자가 신고할 수 있는 것만 True다(없는 것과 볼 수 없는 것을 구분하지 않는다).
@@ -730,17 +826,119 @@ class SupabaseClient:
         )
 
     def list_quiz_items(self, set_id: int) -> list[dict[str, Any]]:
-        """한 세트의 문항을 id 순으로 준다. 정답·해설과 이 사용자의 답·꼬리 질문 행을 함께 읽는다(응답에서 가려낸다)."""
+        """한 세트의 문항을 id 순으로 준다. 정답·해설과 이 사용자의 답·꼬리 질문·본 기록을 함께 읽는다(응답에서 가려낸다)."""
         return self._select(
             "quiz_items",
             {
                 "set_id": f"eq.{int(set_id)}",
-                "select": "id,difficulty,question,answer,explanation,"
-                "quiz_answers(user_answer),quiz_followups(seq,question,user_answer)",
+                "select": _QUIZ_ITEM_SELECT,
                 "order": "id.asc",
                 "quiz_followups.order": "seq.asc",
             },
         )
+
+    def quiz_open_day(self, user_id: str, quiz_date: str) -> None:
+        """E11: 그날을 연다. 처음 부른 때만 다시 볼 문제를 최대 3개 정하고, 다시 불러도 바뀌지 않는다."""
+        self.rpc("quiz_open_day", {"p_user_id": str(uuid.UUID(user_id)), "p_quiz_date": quiz_date})
+
+    def get_quiz_day(self, user_id: str, quiz_date: str) -> dict[str, Any] | None:
+        """그 퀴즈 날짜의 행(opened_at, prompt_closed_at). 퀴즈를 열거나 모달에서 고른 적이 없으면 None이다."""
+        rows = self._select(
+            "quiz_days",
+            {
+                "user_id": f"eq.{uuid.UUID(user_id)}",
+                "quiz_date": f"eq.{quiz_date}",
+                "select": "opened_at,prompt_closed_at",
+                "limit": "1",
+            },
+        )
+        return rows[0] if rows else None
+
+    def save_quiz_prompt(self, user_id: str, quiz_date: str, choice: str, closed_at: str) -> None:
+        """E41: 모달에서 처음 고른 값만 남긴다. 행이 이미 있으면(다른 기기가 먼저 고름, 퀴즈를 먼저 엶) 빈 칸일 때만 채운다."""
+        values = {"prompt_choice": choice, "prompt_closed_at": closed_at}
+        response = self._db_request(
+            "POST",
+            "/quiz_days",
+            params={"select": "quiz_date"},
+            json={"user_id": str(uuid.UUID(user_id)), "quiz_date": quiz_date, **values},
+            headers={**self._db_headers(), "Prefer": "resolution=ignore-duplicates,return=representation"},
+        )
+        if response.status_code not in (200, 201):
+            raise SupabaseConfigError(f"quiz_days insert status {response.status_code}")
+        if response.json():
+            return
+        response = self._db_request(
+            "PATCH",
+            "/quiz_days",
+            params={"user_id": f"eq.{uuid.UUID(user_id)}", "quiz_date": f"eq.{quiz_date}", "prompt_closed_at": "is.null"},
+            json=values,
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
+        )
+        if response.status_code not in (200, 204):
+            raise SupabaseConfigError(f"quiz_days update status {response.status_code}")
+
+    def list_quiz_day_reviews(self, user_id: str, quiz_date: str) -> list[dict[str, Any]]:
+        """그날 다시 나온 문제를 정한 순서대로 준다. revealed_at은 그날의 값이고 문항은 quiz_items에 들어 있다."""
+        return self._select(
+            "quiz_day_reviews",
+            {
+                "user_id": f"eq.{uuid.UUID(user_id)}",
+                "quiz_date": f"eq.{quiz_date}",
+                "select": f"revealed_at,quiz_items({_QUIZ_ITEM_SELECT})",
+                "order": "position.asc",
+            },
+        )
+
+    def list_quiz_reviews(self, user_id: str) -> list[dict[str, Any]]:
+        """E40·E44: 다시 나올 날이 있는 문제 전부. 문항마다 최근에 다시 나온 날의 기록(quiz_day_reviews, 새 것부터 10개)을 함께 준다."""
+        return self._select(
+            "quiz_item_progress",
+            {
+                "user_id": f"eq.{uuid.UUID(user_id)}",
+                "next_review_on": "not.is.null",
+                "select": "rating,next_review_on,quiz_items(id,question,terms(id,label,glossary_entries(term_id)),"
+                "quiz_day_reviews(quiz_date,revealed_at))",
+                "quiz_items.quiz_day_reviews.order": "quiz_date.desc",
+                "quiz_items.quiz_day_reviews.limit": "10",
+                "order": "next_review_on.asc,item_id.asc",
+            },
+        )
+
+    def reveal_quiz_item(self, user_id: str, item_id: int, quiz_date: str) -> bool:
+        """E42: 설명을 본 기록을 남긴다. 없는 문항이거나 남의 문항이면 False다."""
+        result = self.rpc(
+            "quiz_reveal_item", {"p_user_id": str(uuid.UUID(user_id)), "p_item_id": int(item_id), "p_quiz_date": quiz_date}
+        )
+        if result not in ("revealed", "not_found"):
+            raise SupabaseConfigError("rpc quiz_reveal_item returned an unexpected value")
+        return result == "revealed"
+
+    def rate_quiz_item(self, user_id: str, item_id: int, rating: str, today: str, quiz_date: str) -> tuple[str, str | None]:
+        """E43: 고른 결과를 저장한다. ('rated'|'reveal_first'|'not_found', 다시 나올 날)이다. today는 한국 달력 날짜다."""
+        rows = self.rpc(
+            "quiz_rate_item",
+            {
+                "p_user_id": str(uuid.UUID(user_id)),
+                "p_item_id": int(item_id),
+                "p_rating": rating,
+                "p_today": today,
+                "p_quiz_date": quiz_date,
+            },
+        )
+        row = rows[0] if isinstance(rows, list) and rows else rows
+        if not isinstance(row, dict) or row.get("outcome") not in ("rated", "reveal_first", "not_found"):
+            raise SupabaseConfigError("rpc quiz_rate_item returned an unexpected value")
+        return row["outcome"], row["next_review_on"]
+
+    def remove_quiz_review(self, user_id: str, item_id: int, quiz_date: str) -> bool:
+        """E45: 고른 결과와 다시 나올 날을 지운다. 이미 빠졌어도 True이고, 없는 문항이거나 남의 문항이면 False다."""
+        result = self.rpc(
+            "quiz_remove_review", {"p_user_id": str(uuid.UUID(user_id)), "p_item_id": int(item_id), "p_quiz_date": quiz_date}
+        )
+        if result not in ("removed", "not_found"):
+            raise SupabaseConfigError("rpc quiz_remove_review returned an unexpected value")
+        return result == "removed"
 
     def store_quiz_items(self, set_id: int, attempt: int, items: list[dict[str, Any]]) -> str:
         """quiz_store_items 함수를 부른다(6.4절 7번). 'stored' 또는 'stale'(선점이 바뀌어 저장하지 않음)이다."""
@@ -750,50 +948,37 @@ class SupabaseClient:
         return result
 
     def get_quiz_item_for_answer(self, user_id: str, item_id: int) -> dict[str, Any] | None:
-        """E12·E14: 그 사용자 자신의 퀴즈 세트의 문항. 남의 문항은 없는 문항과 같게 None이다.
+        """E12·E14·E42: 그 사용자 자신의 퀴즈 세트의 문항. 남의 문항은 없는 문항과 같게 None이다.
 
-        정답·해설·난이도와 이 사용자의 답(quiz_answers, 없으면 null), 꼬리 질문 슬롯 전부(seq 순)를 함께 읽는다.
+        정답·해설과 이 사용자의 답(quiz_answers, 없으면 null), 꼬리 질문 슬롯 전부(seq 순), 본 기록, 최근에 다시 나온 날의
+        기록(quiz_day_reviews, 새 것부터 2개)을 함께 읽는다.
         """
         rows = self._select(
             "quiz_items",
             {
                 "id": f"eq.{int(item_id)}",
                 "quiz_sets.user_id": f"eq.{uuid.UUID(user_id)}",
-                "select": "id,difficulty,answer,explanation,quiz_sets!inner(user_id),"
-                "quiz_answers(user_answer),quiz_followups(seq,question,user_answer)",
+                "select": f"{_QUIZ_ITEM_SELECT},quiz_sets!inner(user_id),quiz_day_reviews(quiz_date,revealed_at)",
                 "quiz_followups.order": "seq.asc",
+                "quiz_day_reviews.order": "quiz_date.desc",
+                "quiz_day_reviews.limit": "2",
                 "limit": "1",
             },
         )
         return rows[0] if rows else None
 
-    def save_quiz_answer(self, item_id: int, answer: str) -> str | None:
-        """E12: 답을 한 건 넣는다. 저장돼 있는 답을 돌려준다(내가 넣었으면 내 답, 먼저 있었으면 그 답).
+    def save_quiz_answer(self, user_id: str, item_id: int, answer: str) -> str:
+        """E12: 답과 설명을 본 기록을 함께 저장한다(quiz_answer_item).
 
-        기본 키(item_id) 충돌은 무시하고 저장된 행을 읽는다. 호출한 쪽이 내 답과 같은지 비교해 같으면 200, 다르면 409로
-        낸다(API spec 1.4.4). 문항이 그 사이 지워졌으면 None이다. 외래 키 이름은 v05 마이그레이션의 기본 이름이다.
+        'stored'(저장함), 'same'(같은 답이 이미 있음), 'already_answered'(다른 답이 있음), 'already_revealed'(답 없이 설명을 먼저
+        봄), 'not_found' 중 하나다. 앞의 둘이 아니면 아무 행도 바뀌지 않는다.
         """
-        response = self._db_request(
-            "POST",
-            "/quiz_answers",
-            params={"select": "user_answer"},
-            json={"item_id": int(item_id), "user_answer": answer},
-            headers={**self._db_headers(), "Prefer": "resolution=ignore-duplicates,return=representation"},
+        result = self.rpc(
+            "quiz_answer_item", {"p_user_id": str(uuid.UUID(user_id)), "p_item_id": int(item_id), "p_answer": answer}
         )
-        if response.status_code == 409:
-            if _error_field(response, "code") == "23503" and "quiz_answers_item_id_fkey" in (
-                _error_field(response, "message") or ""
-            ):
-                return None
-            raise SupabaseConfigError("quiz_answers insert status 409")
-        if response.status_code not in (200, 201):
-            raise SupabaseConfigError(f"quiz_answers insert status {response.status_code}")
-        inserted = response.json()
-        if inserted:
-            return inserted[0]["user_answer"]
-        # 충돌로 무시됐다. 먼저 저장된 답을 읽는다.
-        rows = self._select("quiz_answers", {"item_id": f"eq.{int(item_id)}", "select": "user_answer", "limit": "1"})
-        return rows[0]["user_answer"] if rows else None
+        if result not in ("stored", "same", "already_answered", "already_revealed", "not_found"):
+            raise SupabaseConfigError("rpc quiz_answer_item returned an unexpected value")
+        return result
 
     def save_followup_answer(self, item_id: int, seq: int, answer: str) -> str | None:
         """E14: 질문이 만들어져 있고 아직 답이 없는 슬롯에만 답을 넣는다. 저장돼 있는 답을 돌려준다.
@@ -1054,8 +1239,8 @@ class SupabaseClient:
     # 응답과 가림 판정에 쓰는 열만 읽는다. 원장·실행 기록 열(ledger_id·model_id 등)과 출처 원문(paragraph_snapshot)은 읽지 않는다.
     _AGENT_TURN_COLUMNS = (
         "id,conversation_id,seq,question_kind,question_text,preset,from_turn_id,status,failure,step,"
-        "paragraph_count,result,lease_expires_at,created_at,finished_at,"
-        "ai_turn_sources(ref,source_kind,source_id,cited_revision,title,section,excerpt)"
+        "paragraph_count,result,lease_expires_at,created_at,finished_at,web_requested,web_status,web_reason,"
+        "ai_turn_sources(ref,source_kind,source_id,cited_revision,title,section,excerpt,url)"
     )
 
     def create_agent_conversation(self, fields: dict[str, Any]) -> dict[str, Any] | None:
@@ -1246,6 +1431,76 @@ class SupabaseClient:
     def finish_agent_turn(self, payload: dict[str, Any]) -> bool:
         """E29 10단계: agent_finish_turn(조건부 전이). running이던 턴을 바꿨으면 True, 이미 끝났거나 없으면 False다."""
         return self.rpc("agent_finish_turn", payload) is True
+
+    def request_agent_turn_web(self, user_id: str, turn_id: str) -> None:
+        """E29: 웹 검색을 켠 질문이라고 턴에 적는다(MEG-389). 선점 바로 뒤에 부른다. running인 턴만 바꾼다."""
+        response = self._db_request(
+            "PATCH",
+            "/ai_turns",
+            params={
+                "id": f"eq.{uuid.UUID(turn_id)}",
+                "user_id": f"eq.{uuid.UUID(user_id)}",
+                "status": "eq.running",
+            },
+            json={"web_requested": True},
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
+        )
+        if response.status_code not in (200, 204):
+            raise SupabaseConfigError(f"ai_turns web status {response.status_code}")
+
+    def reserve_web_search(
+        self, user_id: str, turn_id: str, daily_limit: int, monthly_limit: int, cost_usd: Decimal
+    ) -> str:
+        """웹 검색 1회를 예약한다(ai_web_reserve). reserved일 때만 검색을 보낸다."""
+        return self.rpc(
+            "ai_web_reserve",
+            {
+                "p_user_id": user_id,
+                "p_turn_id": turn_id,
+                "p_user_daily_limit": daily_limit,
+                "p_monthly_limit": monthly_limit,
+                "p_cost_usd": str(cost_usd),
+            },
+        )
+
+    def finish_web_search(
+        self, turn_id: str, status: str, result_count: int | None, kept_count: int | None, now_iso: str
+    ) -> None:
+        """예약한 검색의 결과를 적는다. reserved인 행만 바꾸므로 끝난 기록을 덮어쓰지 않는다."""
+        response = self._db_request(
+            "PATCH",
+            "/ai_web_searches",
+            params={"turn_id": f"eq.{uuid.UUID(turn_id)}", "status": "eq.reserved"},
+            json={
+                "status": status,
+                "result_count": result_count,
+                "kept_count": kept_count,
+                "finished_at": now_iso,
+            },
+            headers={**self._db_headers(), "Prefer": "return=minimal"},
+        )
+        if response.status_code not in (200, 204):
+            raise SupabaseConfigError(f"ai_web_searches finish status {response.status_code}")
+
+    def count_web_searches(self, first_day: date, end_day: date, user_id: str | None = None) -> int:
+        """한국 날짜가 first_day 이상 end_day 미만인 검색 수(E34). user_id가 없으면 전체를 센다.
+
+        행을 받아 세지 않고 Content-Range의 전체 수를 쓴다. PostgREST가 한 번에 주는 행 수에는 상한이 있다.
+        """
+        params = {
+            "select": "turn_id",
+            "and": f"(kst_date.gte.{first_day.isoformat()},kst_date.lt.{end_day.isoformat()})",
+            "limit": "1",
+        }
+        if user_id is not None:
+            params["user_id"] = f"eq.{uuid.UUID(user_id)}"
+        response = self._db_request(
+            "GET", "/ai_web_searches", params=params, headers={**self._db_headers(), "Prefer": "count=exact"}
+        )
+        total = response.headers.get("Content-Range", "").rpartition("/")[2]
+        if response.status_code not in (200, 206) or not total.isdigit():
+            raise SupabaseConfigError(f"ai_web_searches count status {response.status_code}")
+        return int(total)
 
     def exclude_agent_selections(self, conversation_id: str, selection_ids: list[str], now_iso: str) -> None:
         """E29 exclude_selection_ids: 대화의 선택 문맥을 이번 턴부터 뺀다. 이미 뺀 선택은 그대로 둔다."""

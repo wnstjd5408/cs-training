@@ -1,4 +1,6 @@
 .header {
+  /* 노트 읽기의 저장 실패 안내가 이 띠를 기준으로 아래에 뜬다(NoteStar.module.css) */
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -44,6 +46,10 @@
 /* 앱 이름과 뒤로 가기가 함께 올 때: 모바일에서는 뒤로 가기만 보이고 앱 이름은 PC 폭에서만 보인다 */
 .titleBesideBack {
   display: none;
+  margin-right: var(--space-4);
+}
+
+.titleKept {
   margin-right: var(--space-4);
 }
 

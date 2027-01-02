@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-// MEG-374: PC 노트 목록(1200px 이상)의 왼쪽 사이드바. playwright.notes.config.ts(가짜 API 끔, 가이드 플래그 끔)에서 돈다.
+// MEG-374: PC 노트 목록(1024px 이상, MEG-398)의 왼쪽 사이드바. playwright.notes.config.ts(가짜 API 끔, 가이드 플래그 끔)에서 돈다.
 // 가이드 영역이 있는 화면의 접기는 guides.spec.ts가 본다.
 const subjects = [{ id: 1, name: '네트워크', note_count: 2 }, { id: 2, name: 'AI', note_count: 1 }, { id: 3, name: '빈 과목', note_count: 0 }]
 const [network, ai] = subjects
@@ -28,8 +28,8 @@ const heading = (page: Page) => page.getByRole('heading', { level: 1 })
 const quiz = (page: Page, role: Role = 'visitor') => page.getByRole(role === 'visitor' ? 'button' : 'link', { name: '오늘의 퀴즈' })
 const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)
 
-for (const width of [1200, 1520]) {
-  test(`AC-1 ${width}px: 사이드바 264px과 목록이 나란히 가운데에 놓이고 접으면 목록이 가운데로 온다`, async ({ page }) => {
+for (const width of [1024, 1110, 1200, 1520]) {
+  test(`AC-1 ${width}px: 사이드바 248px과 목록이 나란히 놓이고 접으면 목록이 가운데로 온다`, async ({ page }) => {
     await setup(page)
     await page.setViewportSize({ width, height: 900 })
     await page.goto('/')
@@ -42,20 +42,20 @@ for (const width of [1200, 1520]) {
     expect(side.x).toBe(0)
     expect(side.width).toBe(248)
     expect(side.y + side.height).toBeGreaterThanOrEqual(899)
-    expect(main.width).toBe(800)
-    expect(Math.abs(main.x - Math.max(296, (client - 800) / 2))).toBeLessThanOrEqual(1)
+    const left = Math.max(296, (client - 800) / 2)
+    expect(main.width).toBe(Math.min(800, client - left - 24))
+    expect(Math.abs(main.x - left)).toBeLessThanOrEqual(1)
     expect(await noOverflow(page)).toBe(true)
     await toggle(page).click()
     await expect(sidebar(page)).toBeHidden()
-    const centered = (await page.getByRole('main').boundingBox())!
-    expect(centered.width).toBe(800)
-    expect(Math.abs(centered.x - (client - 800) / 2)).toBeLessThanOrEqual(1)
+    await expect.poll(async () => (await page.getByRole('main').boundingBox())!.width).toBe(800)
+    await expect.poll(async () => Math.abs((await page.getByRole('main').boundingBox())!.x - (client - 800) / 2)).toBeLessThanOrEqual(1)
     expect(await toggle(page).boundingBox()).toEqual(button)
     expect(await noOverflow(page)).toBe(true)
   })
 }
 
-for (const width of [390, 1024, 1199]) {
+for (const width of [390, 1023]) {
   test(`AC-1 ${width}px: 사이드바와 접기 버튼이 없고 과목 칩 배치 그대로다(접은 상태를 기억해도)`, async ({ page }) => {
     await setup(page)
     await page.addInitScript(() => localStorage.setItem('note-list.sidebar', 'closed'))
@@ -184,29 +184,30 @@ test.describe('1280px', () => {
     await expect(page).toHaveURL(/\?keep=1&subject_id=7$/)
     await toggle(page).click()
     const title = (await heading(page).boundingBox())!
-    const link = (await quiz(page).boundingBox())!
+    const link = (await page.getByRole('main').getByRole('button', { name: '오늘의 퀴즈' }).boundingBox())!
     expect(title.height).toBeGreaterThan(50) // 두 줄 이상이어야 겹침을 볼 수 있다
     expect(title.x + title.width).toBeLessThanOrEqual(link.x)
     expect(await noOverflow(page)).toBe(true)
   })
 
-  test('AC-1 창을 1199px로 줄였다가 1200px로 늘리면 배치만 바뀌고 고른 과목과 접은 상태는 남는다', async ({ page }) => {
+  test('AC-1 창을 1023px로 줄였다가 1024px로 늘리면 배치만 바뀌고 고른 과목과 접은 상태는 남는다', async ({ page }) => {
     await setup(page)
     await page.goto('/?subject_id=2')
     await toggle(page).click()
-    await page.setViewportSize({ width: 1199, height: 900 })
+    await page.mouse.move(700, 500) // 다시 나온 버튼 위에 마우스가 있으면 떠서 나온다(MEG-398)
+    await page.setViewportSize({ width: 1023, height: 900 })
     await expect(toggle(page)).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'AI', exact: true })).toHaveAttribute('aria-pressed', 'true')
-    await page.setViewportSize({ width: 1200, height: 900 })
+    await page.setViewportSize({ width: 1024, height: 900 })
     await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false')
     await expect(sidebar(page)).toBeHidden()
     await expect(heading(page)).toHaveText('AI')
   })
 
-  test('AC-5 운영자: 운영자 메뉴와 접기 버튼이 함께 있고 퀴즈는 링크다', async ({ page }) => {
+  test('AC-5 운영자: 계정 버튼과 접기 버튼이 함께 있고 퀴즈는 링크다', async ({ page }) => {
     await setup(page, 'operator')
     await page.goto('/')
-    await expect(page.getByRole('banner').getByRole('link', { name: '운영자 메뉴' })).toBeVisible()
+    await expect(page.getByRole('banner').getByRole('button', { name: '내 계정(운영자)' })).toBeVisible()
     await expect(toggle(page)).toBeVisible()
     await expect(sidebar(page).getByRole('link', { name: '오늘의 퀴즈' })).toBeVisible()
     await toggle(page).click()

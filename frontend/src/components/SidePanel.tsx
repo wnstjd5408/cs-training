@@ -51,6 +51,11 @@ export function SidePanel({ id, open, onClose, title, badge, closeLabel = '닫�
       if (holder !== null && holder !== dialog) return
       // 돌려줄 요소가 화면에서 사라졌으면(노트가 다시 그려진 경우) 열 때 포커스가 있던 요소를 쓴다.
       const preferred = latest.current.returnFocus?.()
+      // 돌려줄 곳이 없다고 했고(null) 포커스가 이미 패널 밖의 다른 조작에 있으면 옮기지 않는다(로그아웃으로 닫힐 때 계정 메뉴에 남긴다).
+      if (preferred === null && active instanceof HTMLElement && active !== document.body && holder === null) {
+        active.focus({ preventScroll: true })
+        return
+      }
       const target = preferred?.isConnected ? preferred : opener.current
       if (target?.isConnected) target.focus({ preventScroll: true })
     }

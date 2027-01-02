@@ -15,6 +15,7 @@ import type {
   AskTurnRequest,
   CreateConversationRequest,
   TurnEvent,
+  WebSearchStatus,
 } from './types.ts'
 
 const path = (id: string) => encodeURIComponent(id)
@@ -42,6 +43,11 @@ export function cancelTurn(turnId: string, signal?: AbortSignal): Promise<AgentC
 // E32 출처 보기. 열 때마다 서버가 권한을 다시 확인한다. 볼 수 없으면 404다.
 export function readSource(turnId: string, ref: number, signal?: AbortSignal): Promise<AgentSourceView> {
   return apiFetch<AgentSourceView>(`/api/ai/turns/${path(turnId)}/sources/${ref}`, { signal })
+}
+
+// E34 웹 검색을 지금 쓸 수 있는지와 오늘 남은 횟수(API spec v0.3). 서버에 아직 없으면 404다.
+export function readWebSearchStatus(signal?: AbortSignal): Promise<WebSearchStatus> {
+  return apiFetch<WebSearchStatus>('/api/ai/web-search', { signal })
 }
 
 function clientError(status: number, code: string, message: string): ApiError {

@@ -34,11 +34,13 @@ const FIELD_FAILURES: ReadonlySet<ReportFailure> = new Set(['body_too_long', 'bo
 type ReportControlProps = {
   // 신고 대상. AI 설명은 explanation.id, 퀴즈는 문항 id다.
   target: ReportTarget
+  // 한 화면에 신고 버튼이 여럿일 때 스크린 리더가 구분할 이름(예: "꼬리 질문 오류 신고")
+  label?: string
 }
 
 // 오류 신고 버튼과 입력 화면(F2-3·F3-6). AI 설명 시트와 퀴즈 카드가 같이 쓴다.
 // 입력 화면은 기존 BottomSheet를 그대로 쓴다. 오류가 나거나 로그인 안내를 열었다 닫아도 쓰던 내용은 남는다.
-export function ReportControl({ target }: ReportControlProps) {
+export function ReportControl({ target, label }: ReportControlProps) {
   const { handleLoginRequired } = useLoginPrompt()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -125,7 +127,7 @@ export function ReportControl({ target }: ReportControlProps) {
 
   return (
     <>
-      <Button variant="report" onClick={openSheet}>{MESSAGES.open}</Button>
+      <Button variant="report" aria-label={label} onClick={openSheet}>{MESSAGES.open}</Button>
       <p role="status" className={styles.notice}>{notice}</p>
       <BottomSheet open={open} onClose={() => setOpen(false)} title={MESSAGES.title}>
         <form className={styles.form} onSubmit={submit}>

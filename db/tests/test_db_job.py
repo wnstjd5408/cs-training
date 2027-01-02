@@ -227,7 +227,7 @@ class JobTest(JobCase):
     # --- AC-1 ---
 
     def test_second_run_changes_nothing(self):
-        self.assertIn("남음: 1개", self.ok("status"))
+        self.assertIn(f"남음: {len(BASELINE)}개", self.ok("status"))
         self.assertEqual(sql("cs_stg", "select to_regnamespace('db_job') is null;"), "t", "status must not write")
         first = self.ok("migrate")
         self.assertEqual([line.split()[1] for line in first.splitlines() if line.startswith("적용: ")], BASELINE)

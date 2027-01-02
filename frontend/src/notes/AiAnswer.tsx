@@ -2,6 +2,7 @@ import { Component, Fragment, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { readColors, renderDiagram } from './mermaid.ts'
 import { NoteBody } from './NoteBody.tsx'
+import { GlobeIcon } from '../components/icons.tsx'
 import styles from './AiAnswer.module.css'
 import noteStyles from './NoteBody.module.css'
 
@@ -40,12 +41,15 @@ type AiAnswerProps = {
   sources?: AiAnswerSource[]
   // 출처 버튼을 누르면 부른다. 누른 버튼을 함께 넘겨 출처 보기를 닫을 때 포커스를 돌려줄 수 있게 한다.
   onSource: (ref: number, button: HTMLButtonElement) => void
+  // 웹도 함께 찾은 답변(MEG-390, F6-24c). 주면 번호 앞에 '노트'·'웹'을 붙인다. 웹 번호는 출처 보기(E32)를 열지 않고
+  // 이 함수가 돌려준 id의 참고 자료 줄로 옮겨 간다.
+  webTargetId?: (ref: number) => string
 }
 
 // 화면 문구. 목업(디자인 v0.2 14.5, F6-16·F6-18)에서 가져왔고, 목업에 없는 것은 임시 문구다(PR에 기록).
 const MESSAGES = {
   // 확정: F6-18 캡션의 출처 앞 글(source_kind별, 노트 근거 기간 14.5)
-  figureSourceLabel: (kind: string) => (kind === 'wiki' ? '위키 문단' : '노트 문단'),
+  figureSourceLabel: (kind: string) => (kind === 'wiki' ? '위키 문단' : kind === 'web' ? '외부 문서' : '노트 문단'),
   // 확정: S11 '그림을 표시하지 못했어요'와 14.2의 오류 머리 규칙
   figureFailed: '오류: 그림을 표시하지 못했어요',
   // 임시: 실패 카드에서 그림 설명 앞에 붙는 글
@@ -54,14 +58,34 @@ const MESSAGES = {
   figureDrawing: '그림을 그리는 중이에요',
   // 임시: 출처 버튼의 접근 가능한 이름
   citationLabel: (ref: number, title: string) => `출처 ${ref} 보기: ${title}`,
+  // 확정: F6-24c의 번호 앞 이름과 접근 가능한 이름
+  kindName: (kind: string) => (kind === 'wiki' ? '위키' : '노트'),
+  docCitationLabel: (kind: string, ref: number) => `${kind} [${ref}] 출처 보기`,
+  webCitationLabel: (ref: number) => `웹 [${ref}] 참고 자료로 이동`,
 }
 
-export function AiAnswer({ sections, figures = [], sources = [], onSource }: AiAnswerProps) {
+export function AiAnswer({ sections, figures = [], sources = [], onSource, webTargetId }: AiAnswerProps) {
   const byRef = new Map(sources.map((source) => [source.ref, source]))
   // 서버가 검증한 sources[]에 있는 번호만 버튼이 된다. 없는 번호는 [n] 글자 그대로 둔다.
   const citation = (ref: number): ReactNode | null => {
     const source = byRef.get(ref)
     if (!source) return null
+    if (source.source_kind === 'web') {
+      const id = webTargetId?.(ref)
+      // 옮겨 갈 자리를 모르면 글자로만 둔다. 웹 출처는 어떤 경우에도 출처 보기(E32)를 열지 않는다.
+      if (id === undefined) return null
+      return <a href={`#${id}`} className={styles.webCitation} aria-label={MESSAGES.webCitationLabel(ref)}
+        onClick={(event) => {
+          // 주소(#)를 바꾸면 라우터 기록이 쌓이므로 포커스만 옮긴다.
+          event.preventDefault()
+          document.getElementById(id)?.focus()
+        }}><GlobeIcon size={12} />웹 [{ref}]</a>
+    }
+    if (webTargetId) {
+      const kind = MESSAGES.kindName(source.source_kind)
+      return <button type="button" className={styles.webCitation} aria-label={MESSAGES.docCitationLabel(kind, ref)}
+        onClick={(event) => onSource(ref, event.currentTarget)}>{kind} [{ref}]</button>
+    }
     return <button type="button" className={styles.citation} aria-label={MESSAGES.citationLabel(ref, source.title)}
       onClick={(event) => onSource(ref, event.currentTarget)}>[{ref}]</button>
   }
@@ -75,8 +99,8 @@ export function AiAnswer({ sections, figures = [], sources = [], onSource }: AiA
         {section.heading ? <h3 className={styles.heading}>{section.heading}</h3> : null}
         <NoteBody mode="ai" body={section.body} citation={citation} />
       </section>
-      {valid.map((figure, order) => ({ figure, order })).filter(({ figure }) => placeOf(figure) === index + 1).map(({ figure, order }) => <FigureBoundary key={`${order}:${String(figure.figure_id)}`} figure={figure} citation={citation} sources={byRef}>
-        <AiFigure figure={figure} citation={citation} sources={byRef} />
+      {valid.map((figure, order) => ({ figure, order })).filter(({ figure }) => placeOf(figure) === index + 1).map(({ figure, order }) => <FigureBoundary key={`${order}:${String(figure.figure_id)}`} figure={figure} citation={citation} sources={byRef} labeled={webTargetId !== undefined}>
+        <AiFigure figure={figure} citation={citation} sources={byRef} labeled={webTargetId !== undefined} />
       </FigureBoundary>)}
     </Fragment>)}
   </div>
@@ -86,13 +110,15 @@ type FigureProps = {
   figure: AiAnswerFigure
   citation: (ref: number) => ReactNode | null
   sources: ReadonlyMap<number, AiAnswerSource>
+  // 번호에 이미 '노트'·'웹'이 붙어 있어 캡션에서 종류를 다시 적지 않는다.
+  labeled?: boolean
 }
 
 type Drawn = { mermaid: string; url: string | null }
 
 // 그림 하나. 노트와 같은 strict 설정(renderDiagram)으로 그리고, 결과 SVG는 <img>의 데이터 주소로만 보인다.
 // 그리지 못하면 실패 카드로 바꾸고, 본문은 건드리지 않는다. '다시 그리기'는 두지 않는다(디자인 결정 2).
-function AiFigure({ figure, citation, sources }: FigureProps) {
+function AiFigure({ figure, citation, sources, labeled }: FigureProps) {
   const place = useRef<HTMLElement>(null)
   const mermaid = figure.kind === 'diagram' && typeof figure.mermaid === 'string' ? figure.mermaid : null
   const [drawn, setDrawn] = useState<Drawn | null>(null)
@@ -108,7 +134,7 @@ function AiFigure({ figure, citation, sources }: FigureProps) {
   }, [mermaid])
 
   const shown = drawn?.mermaid === mermaid ? drawn : null
-  if (mermaid === null || (shown !== null && shown.url === null)) return <FigureFailure figure={figure} citation={citation} sources={sources} />
+  if (mermaid === null || (shown !== null && shown.url === null)) return <FigureFailure figure={figure} citation={citation} sources={sources} labeled={labeled} />
   return <figure ref={place} className={styles.figure} data-figure-id={figure.figure_id}>
     {shown === null
       ? <div className={noteStyles.diagramPending} role="status">{MESSAGES.figureDrawing}</div>
@@ -118,13 +144,13 @@ function AiFigure({ figure, citation, sources }: FigureProps) {
         </div>}
     <figcaption className={styles.caption}>
       {figure.caption}
-      <FigureSources figure={figure} citation={citation} sources={sources} />
+      <FigureSources figure={figure} citation={citation} sources={sources} labeled={labeled} />
     </figcaption>
   </figure>
 }
 
 // 캡션 뒤 출처: "노트 문단 [1] [2]". 출처 종류가 섞이면 종류마다 따로 묶는다.
-function FigureSources({ figure, citation, sources }: FigureProps) {
+function FigureSources({ figure, citation, sources, labeled }: FigureProps) {
   const groups = new Map<string, number[]>()
   for (const ref of figure.source_refs) {
     const source = sources.get(ref)
@@ -134,20 +160,20 @@ function FigureSources({ figure, citation, sources }: FigureProps) {
   if (groups.size === 0) return null
   return <span className={styles.captionSources}>
     {[...groups].map(([kind, refs]) => <span key={kind}>
-      {MESSAGES.figureSourceLabel(kind)}{refs.map((ref) => <Fragment key={ref}> {citation(ref)}</Fragment>)}
+      {labeled ? null : MESSAGES.figureSourceLabel(kind)}{refs.map((ref) => <Fragment key={ref}> {citation(ref)}</Fragment>)}
     </span>)}
   </span>
 }
 
 // 그림 실패 카드. 그림 설명(alt_text)과 캡션, 캡션의 출처 버튼을 남겨 그림의 뜻과 근거를 읽을 수 있게 한다.
 // 경계(FigureBoundary)의 대체 화면으로 쓸 때는 출처 버튼을 빼고(그리다 깨진 곳일 수 있다) 글만 남긴다.
-function FigureFailure({ figure, citation, sources }: { figure: AiAnswerFigure } & Partial<Omit<FigureProps, 'figure'>>) {
+function FigureFailure({ figure, citation, sources, labeled }: { figure: AiAnswerFigure } & Partial<Omit<FigureProps, 'figure'>>) {
   return <div className={styles.failure} role="note" data-figure-id={figure.figure_id} data-figure-failed="">
     <p className={styles.failureTitle}>{MESSAGES.figureFailed}</p>
     {/* 경계의 대체 화면으로도 쓰므로, 값이 글자가 아니어도 다시 깨지지 않게 글자로 바꾼다. */}
     <p className={styles.failureText}>
       {String(figure.caption ?? '')}
-      {citation && sources ? <FigureSources figure={figure} citation={citation} sources={sources} /> : null}
+      {citation && sources ? <FigureSources figure={figure} citation={citation} sources={sources} labeled={labeled} /> : null}
     </p>
     <p className={styles.failureText}>{MESSAGES.figureFailedHelp}: {String(figure.alt_text ?? '')}</p>
   </div>

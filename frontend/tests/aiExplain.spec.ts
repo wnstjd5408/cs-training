@@ -35,7 +35,7 @@ async function loginAsMember(page: Page) {
   await page.getByLabel('이메일').fill('member@example.test')
   await page.getByLabel('비밀번호').fill('example-password')
   await page.getByRole('button', { name: '로그인' }).click()
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
   // 가짜 로그인 상태는 메모리에만 있어 새로 고치지 않고 앱 안에서 경로를 옮긴다
   await goInApp(page, '/notes/11')
   await expect(page.getByRole('heading', { level: 1, name: 'Example Note' })).toBeVisible()

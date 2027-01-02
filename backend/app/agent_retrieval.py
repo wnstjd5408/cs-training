@@ -58,6 +58,8 @@ class Paragraph:
     """근거 문단 하나. source_id·revision은 문자열이다(노트는 id·개정, 위키는 `glossary:{term_id}`·사전 개정 번호, MEG-163 W7).
 
     text는 모델에 보내고 인용 당시 원문(paragraph_snapshot)으로 저장한다. section은 문단이 속한 제목이다.
+    웹 발췌(source_kind web, MEG-389)도 이 모양을 쓴다. 검색 구현은 만들지 않고 agent_web_search만 만든다. source_id는 `web:`과
+    주소의 SHA-256, revision은 검색한 시각이고, url은 웹에만 있다.
     """
 
     source_kind: str
@@ -66,6 +68,7 @@ class Paragraph:
     title: str
     text: str
     section: str | None = None
+    url: str | None = None
 
 
 @dataclass(frozen=True)

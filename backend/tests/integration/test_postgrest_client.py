@@ -20,7 +20,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -29,13 +29,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 import schema_support
+from app import quiz
 from app import supabase as supabase_module
 from app.ai_ledger import AiBudget, AiLimitReached, LedgerKeyExists, SupabaseLedgerStore
+from app.auth import SessionUser, require_login
 from app.config import DbRestSettings
 from app.image_storage import DELETE_UNAVAILABLE
 from app.main import app
 from app.rate_limit import SupabaseCounterStore
 from app.supabase import SupabaseClient, SupabaseConfigError, SupabaseUnavailable, get_supabase
+from support import origin
 from schema_support import AURORA_MIGRATIONS, CLUSTER_SQL, OWNER_ROLE, TEST_ENV, render
 
 # CI의 다른 SQL 작업과 같은 이미지다(product-ci.yml).
@@ -455,6 +458,115 @@ def test_favorites_list(stack, client):
     assert ids(user) == [old, tie]
 
 
+def test_note_favorites(stack, client):
+    user, other, operator = new_user(stack), new_user(stack), new_user(stack, "operator")
+    old, tie, new = (new_note(stack, title) for title in ("old", "tie", "new"))
+    private = new_note(stack, "private", published=False)
+    subjects = [int(stack.value(f"insert into public.subjects (name) values ('{name}') returning id;")) for name in ("s1", "s2")]
+    stack.sql(f"insert into public.note_subjects values ({new}, {subjects[0]}), ({new}, {subjects[1]});")
+
+    def ids(who):
+        return [row["notes"]["id"] for row in client.list_note_favorites(who)]
+
+    def saved(note, who, include_unpublished=False):
+        return client.get_note(note, include_unpublished, who)["note_favorites"]
+
+    assert ids(user) == [] and saved(old, user) == []
+    for note in (old, tie, new):
+        assert client.favorite_note(user, note) is True
+    assert client.favorite_note(other, old) is True
+    stack.sql(f"update public.note_favorites set created_at = '2026-12-01T00:00:00Z' where user_id = '{user}' and note_id = {old};"
+              f"update public.note_favorites set created_at = '2026-12-02T00:00:00.5Z' where user_id = '{user}' and note_id <> {old};")
+
+    # 최근 순, 같은 시각이면 id가 큰 순. 다시 저장해도 처음 시각이 남아 순서가 그대로다. 다른 사용자의 행은 섞이지 않는다.
+    assert client.favorite_note(user, old) is True
+    assert ids(user) == [new, tie, old] and ids(other) == [old]
+    first = client.list_note_favorites(user)[0]
+    assert first["created_at"].startswith("2026-12-02T00:00:00.5") and first["notes"]["title"] == "new"
+    assert sorted(link["subjects"]["name"] for link in first["notes"]["note_subjects"]) == ["s1", "s2"]
+    assert saved(new, user) == [{"note_id": new}] and saved(new, other) == []
+    assert "note_favorites" not in client.get_note(new, False)
+
+    # 비공개·없는 노트는 저장되지 않는다. 운영자도 같다. 없는 사용자는 설정 오류다.
+    for who in (user, operator):
+        assert client.favorite_note(who, private) is False
+        assert client.favorite_note(who, private + 100) is False
+    with pytest.raises(SupabaseConfigError, match="insert status 409$"):
+        client.favorite_note(str(uuid.uuid4()), old)
+
+    # 비공개가 되면 목록에서 빠지고 다시 공개하면 돌아온다. 노트 읽기는 공개 여부를 값으로 준다.
+    assert client.favorite_note(operator, tie) is True
+    stack.sql(f"update public.notes set is_published = false where id = {tie};")
+    assert ids(user) == [new, old] and ids(operator) == []
+    assert client.get_note(tie, True, operator)["is_published"] is False and saved(tie, operator, True) == [{"note_id": tie}]
+    stack.sql(f"update public.notes set is_published = true where id = {tie};")
+    assert ids(user) == [new, tie, old] and ids(operator) == [tie]
+    # 비공개 노트도 해제할 수 있다.
+    stack.sql(f"update public.notes set is_published = false where id = {tie};")
+    client.unfavorite_note(user, tie)
+    stack.sql(f"update public.notes set is_published = true where id = {tie};")
+    assert ids(user) == [new, old] and ids(operator) == [tie]
+
+    # 해제는 다시 해도 되고, 다시 저장하면 맨 위로 온다. 노트를 지우면 목록에서 사라진다.
+    for _ in range(2):
+        client.unfavorite_note(user, old)
+    client.unfavorite_note(user, private + 100)
+    assert ids(user) == [new] and ids(other) == [old]
+    assert client.favorite_note(user, old) is True
+    assert ids(user) == [old, new]
+    stack.sql(f"delete from public.notes where id = {old};")
+    assert ids(user) == [new] and ids(other) == []
+    # 용어 즐겨찾기와 퀴즈 후보 기록에는 쓰지 않는다.
+    assert stack.value("select (select count(*) from public.favorites) + (select count(*) from public.favorite_events) "
+                       "+ (select count(*) from public.term_views);") == "0"
+
+
+def test_recent_notes(stack, client):
+    user, other = new_user(stack), new_user(stack)
+    old, tie, new = (new_note(stack, title) for title in ("오래된 노트", "같은 시각", "새 노트"))
+    hidden = new_note(stack, "비공개 노트", published=False)
+    for note in (old, tie, new):
+        assert client.record_note_view(user, note, 20) is True
+    assert client.record_note_view(other, old, 20) is True
+    # 비공개이거나 없는 노트는 기록하지 않는다.
+    assert client.record_note_view(user, hidden, 20) is False
+    assert client.record_note_view(user, new + 100, 20) is False
+    stack.sql(f"update public.note_views set viewed_at = '2026-12-01T00:00:00Z' where user_id = '{user}' and note_id = {old};"
+              f"update public.note_views set viewed_at = '2026-12-02T00:00:00Z' where user_id = '{user}' and note_id <> {old};")
+
+    def ids(who):
+        return [row["notes"]["id"] for row in client.list_recent_notes(who)]
+
+    # 최근 순, 같은 시각이면 id가 큰 순. 다른 사용자의 기록은 없다.
+    assert client.list_recent_notes(user)[0] == {"notes": {"id": new, "title": "새 노트"}}
+    assert ids(user) == [new, tie, old]
+    assert (ids(other), ids(new_user(stack))) == ([old], [])
+
+    # 비공개가 되면 빠지고 다시 공개하면 돌아온다.
+    stack.sql(f"update public.notes set is_published = false where id = {tie};")
+    assert ids(user) == [new, old]
+    stack.sql(f"update public.notes set is_published = true where id = {tie};")
+    assert ids(user) == [new, tie, old]
+
+    # 다시 보면 맨 위로 온다. 보관 개수를 넘은 오래된 기록은 없어진다.
+    assert client.record_note_view(user, old, 2) is True
+    assert ids(user) == [old, new]
+
+    # 기록과 노트 즐겨찾기는 서로 따로다. 기록을 지워도 즐겨찾기가 남고, 즐겨찾기를 해제해도 기록이 남는다.
+    assert client.favorite_note(user, old) is True and client.favorite_note(user, new) is True
+    for _ in range(2):  # 다시 지워도 같다
+        assert client.delete_note_view(user, old) is None
+    assert (ids(user), ids(other)) == ([new], [old])
+    client.unfavorite_note(user, new)
+    assert ids(user) == [new]
+    assert [row["notes"]["id"] for row in client.list_note_favorites(user)] == [old]
+    assert client.get_note(old, False, user)["note_favorites"] == [{"note_id": old}]
+
+    # 퀴즈 후보를 고르는 표에는 쓰지 않는다.
+    assert stack.value("select (select count(*) from public.term_views) || ':' || (select count(*) from public.favorites) "
+                       "|| ':' || (select count(*) from public.favorite_events);") == "0:0:0"
+
+
 def store_explanation(client, note, key="arp"):
     return client.store_ai_explanation(note_id=note, note_revision=1, term_key=key, term_label=key.upper(), sentence_hash="h",
                                        body="AI 설명", model="m", prompt_version="p")
@@ -523,11 +635,12 @@ def test_quiz(stack, client, ledger):
     assert client.create_report(user, "quiz_item", item, "신고")[1] is True
     assert client.list_admin_reports("open", 1, None)[0]["target"]["type"] == "quiz_item"
 
-    assert client.save_quiz_answer(item, "내 답") == "내 답"
-    assert client.save_quiz_answer(item, "다른 답") == "내 답"
-    assert client.save_quiz_answer(item + 100, "답") is None
+    assert client.save_quiz_answer(user, item, "내 답") == "stored"
+    assert client.save_quiz_answer(user, item, "내 답") == "same"
+    assert client.save_quiz_answer(user, item, "다른 답") == "already_answered"
+    assert client.save_quiz_answer(other, item, "답") == client.save_quiz_answer(user, item + 100, "답") == "not_found"
     assert client.get_quiz_item_for_answer(other, item) is None
-    assert client.get_quiz_item_for_answer(user, item)["quiz_answers"] == {"user_answer": "내 답"}
+    assert client.get_quiz_item_for_answer(user, item)["quiz_answers"]["user_answer"] == "내 답"
 
     assert client.reserve_followup_slot(item, 1) is True
     assert client.reserve_followup_slot(item, 1) is False
@@ -545,6 +658,74 @@ def test_quiz(stack, client, ledger):
     client.release_followup_slot(item, 2)
     slots = client.get_quiz_item_for_followup(user, item)["quiz_followups"]
     assert [(slot["seq"], slot["question"], slot["user_answer"]) for slot in slots] == [(1, "꼬리 질문", "꼬리 답")]
+
+
+def test_quiz_recall(stack, client, ledger, monkeypatch):
+    """떠올려 보기(MEG-424). 래퍼의 조회·함수 호출을 실제 DB로 확인하고, E11·E40~E45의 응답까지 이어서 본다."""
+    user, other = new_user(stack), new_user(stack)
+    terms = [new_term(stack, name) for name in ("arp", "nat", "vpn")]
+    claim = claim_quiz(ledger, user)
+    items = [{"term_id": term, "reason": "viewed", "question": f"문제 {term}", "answer": "답", "explanation": "해설",
+              "difficulty": "중", "usage_note": "쓰이는 곳" if n == 0 else None} for n, term in enumerate(terms)]
+    assert client.store_quiz_items(claim.set_id, 1, items) == "stored"
+    first, second, third = (row["id"] for row in client.list_quiz_items(claim.set_id))
+
+    # 모달에서 처음 고른 값만 남고, 퀴즈를 먼저 연 날에도 빈 칸은 채워진다.
+    assert client.get_quiz_day(user, "2026-12-02") is None
+    client.save_quiz_prompt(user, "2026-12-02", "later", "2026-12-02T00:00:00+00:00")
+    client.save_quiz_prompt(user, "2026-12-02", "start", "2026-12-02T01:00:00+00:00")
+    client.quiz_open_day(user, "2026-12-03")
+    client.save_quiz_prompt(user, "2026-12-03", "start", "2026-12-03T00:00:00+00:00")
+    assert stack.value(f"select string_agg(prompt_choice, ',' order by quiz_date) from public.quiz_days where user_id='{user}';") == "later,start"
+    assert client.get_quiz_day(user, "2026-12-02")["opened_at"] is None
+    assert client.get_quiz_day(user, "2026-12-03")["opened_at"] is not None
+
+    assert client.rate_quiz_item(user, first, "confused", "2026-12-02", "2026-12-02") == ("reveal_first", None)
+    assert client.reveal_quiz_item(other, first, "2026-12-02") is False
+    assert all(client.reveal_quiz_item(user, item, "2026-12-02") for item in (first, second, third))
+    assert client.save_quiz_answer(user, first, "늦은 답") == "already_revealed"
+    assert client.rate_quiz_item(other, first, "confused", "2026-12-02", "2026-12-02") == ("not_found", None)
+    assert client.rate_quiz_item(user, first, "review_again", "2026-12-02", "2026-12-02") == ("rated", "2026-12-04")
+    assert client.rate_quiz_item(user, second, "confused", "2026-12-02", "2026-12-02") == ("rated", "2026-12-07")
+    assert client.rate_quiz_item(user, third, "can_explain", "2026-12-02", "2026-12-02") == ("rated", None)
+
+    client.quiz_open_day(user, "2026-12-04")
+    (review,) = client.list_quiz_day_reviews(user, "2026-12-04")
+    row = review["quiz_items"]
+    assert (review["revealed_at"], row["id"]) == (None, first)
+    assert row["terms"] == {"id": terms[0], "label": row["terms"]["label"], "glossary_entries": {"term_id": terms[0]}}
+    assert (row["usage_note"], row["pitfall_note"]) == ("쓰이는 곳", None)
+    assert row["quiz_item_progress"]["next_review_on"] == "2026-12-04"
+    listed = client.list_quiz_reviews(user)
+    assert [(entry["quiz_items"]["id"], entry["next_review_on"]) for entry in listed] == [(first, "2026-12-04"), (second, "2026-12-07")]
+    assert [shown["quiz_date"] for shown in listed[0]["quiz_items"]["quiz_day_reviews"]] == ["2026-12-04"]
+    assert listed[1]["quiz_items"]["quiz_day_reviews"] == [] and client.list_quiz_reviews(other) == []
+
+    # 엔드포인트까지 이어 본다. 2026-12-04 12:00 KST.
+    monkeypatch.setitem(app.dependency_overrides, get_supabase, lambda: client)
+    monkeypatch.setitem(app.dependency_overrides, require_login, lambda: SessionUser(user_id=user, role="member", display_name="t"))
+    monkeypatch.setattr(quiz, "kst_now", lambda: datetime(2026, 12, 4, 12, tzinfo=timezone(timedelta(hours=9))))
+    web = TestClient(app, base_url="https://testserver", headers=origin())
+    (item,) = web.post("/api/quiz/today").json()["items"]
+    assert (item["id"], item["kind"], item["revealed"]) == (first, "review", False) and "correct_answer" not in item
+    shown = web.post(f"/api/quiz/items/{first}/reveal").json()
+    assert (shown["correct_answer"], shown["usage_note"], shown["next_review_on"]) == ("답", "쓰이는 곳", "2026-12-05")
+    reviews = web.get("/api/quiz/reviews").json()["items"]
+    assert [(r["id"], r["skipped"], r["next_review_on"]) for r in reviews] == [(first, True, "2026-12-05"), (second, False, "2026-12-07")]
+    assert web.put(f"/api/quiz/items/{first}/rating", json={"rating": "confused"}).json()["next_review_on"] == "2026-12-09"
+    assert web.delete(f"/api/quiz/reviews/{second}").json() == {"item_id": second}
+    assert [r["id"] for r in web.get("/api/quiz/reviews").json()["items"]] == [first]
+    assert web.get("/api/quiz/prompt").json() == {"show": False, "quiz_date": "2026-12-04", "kind": None}
+    assert client.remove_quiz_review(other, first, "2026-12-04") is False
+
+    # 두 문제가 다시 나오면 정한 순서(position)대로 오고, 답한 날은 본 날과 따로 읽는다.
+    stack.value(f"update public.quiz_item_progress set rating='confused', rated_at=now(), next_review_on='2026-12-04' where item_id in ({second},{third}) returning 1;")
+    stack.value(f"insert into public.quiz_answers (item_id, user_answer, answered_at) values ({third}, '옛 답', '2026-11-30T15:30:00Z') returning 1;")
+    client.quiz_open_day(user, "2026-12-05")
+    assert [row["quiz_items"]["id"] for row in client.list_quiz_day_reviews(user, "2026-12-05")] == [second, third]
+    monkeypatch.setattr(quiz, "kst_now", lambda: datetime(2026, 12, 5, 12, tzinfo=timezone(timedelta(hours=9))))
+    shown = web.post(f"/api/quiz/items/{third}/reveal").json()
+    assert (shown["your_answer"], shown["answered_on"], shown["rating"]) == ("옛 답", "2026-12-01", None)
 
 
 def claim_payload(user, conversation, key=None):
@@ -614,6 +795,45 @@ def test_agent_turns(stack, client):
     assert turns[0]["result"] == {"답": ["값"]} and turns[0]["paragraph_count"] == 3
     assert turns[0]["ai_turn_sources"][0]["title"] == "제목"
     assert [row["seq"] for row in client.list_agent_turns(user, conversation, 2)] == [1, 2]
+
+
+def test_agent_web_search(stack, client):
+    """웹 검색 예약·기록·세기와 웹 출처 저장(MEG-389)."""
+    user, other = new_user(stack), new_user(stack)
+    conversation = new_conversation(client, user)
+    turn = client.claim_agent_turn(claim_payload(user, conversation))["turn_id"]
+    client.request_agent_turn_web(other, turn)
+    assert client.list_agent_turns(user, conversation)[0]["web_requested"] is False
+    client.request_agent_turn_web(user, turn)
+    [row] = client.list_agent_turns(user, conversation)
+    assert (row["web_requested"], row["web_status"], row["web_reason"]) == (True, None, None)
+
+    today = datetime.fromisoformat(stack.value("select (now() at time zone 'Asia/Seoul')::date")).date()
+    tomorrow = today + timedelta(days=1)
+    total = client.count_web_searches(today, tomorrow)
+    assert client.reserve_web_search(other, turn, 10, 3000, Decimal("0.007")) == "not_running"
+    assert client.reserve_web_search(user, turn, 10, 3000, Decimal("0.007")) == "reserved"
+    assert client.reserve_web_search(user, turn, 10, 3000, Decimal("0.007")) == "exists"
+    assert client.count_web_searches(today, tomorrow) == total + 1
+    assert client.count_web_searches(today, tomorrow, user_id=user) == 1
+    assert client.count_web_searches(today, tomorrow, user_id=other) == 0
+    assert client.count_web_searches(tomorrow, tomorrow + timedelta(days=1), user_id=user) == 0
+    client.finish_web_search(turn, "ok", 10, 3, in_utc())
+    client.finish_web_search(turn, "failed", None, None, in_utc())  # 끝난 기록은 그대로다
+    assert stack.value(f"select concat_ws(',', status, result_count, kept_count, cost_usd, finished_at is not null) "
+                       f"from public.ai_web_searches where turn_id = '{turn}'") == "ok,10,3,0.007000,t"
+
+    source = {"ref": 1, "source_kind": "web", "source_id": "web:" + "0" * 64, "cited_revision": "2026-12-30T00:00:00Z",
+              "title": "제목", "excerpt": "발췌", "url": "https://web.dev/a"}
+    assert client.finish_agent_turn({"p_user_id": user, "p_turn_id": turn, "p_status": "completed", "p_result": {"답": 1},
+                                     "p_sources": [source], "p_web_status": "cited", "p_web_reason": None}) is True
+    [row] = client.list_agent_turns(user, conversation)
+    assert (row["web_status"], row["web_reason"]) == ("cited", None)
+    assert (row["ai_turn_sources"][0]["url"], row["ai_turn_sources"][0]["excerpt"]) == ("https://web.dev/a", "발췌")
+
+    second = client.claim_agent_turn(claim_payload(user, conversation))["turn_id"]
+    assert client.reserve_web_search(user, second, 1, 3000, Decimal("0.007")) == "daily_limit"
+    assert client.reserve_web_search(user, second, 10, 1, Decimal("0.007")) == "monthly_limit"
 
 
 def test_a_custom_error_code_arrives_in_the_body(stack, client):

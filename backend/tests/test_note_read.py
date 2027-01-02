@@ -106,7 +106,12 @@ def test_public_note_matches_spec_example_1(client, fake, token):
         # 본문에 없는 사전 용어(8)는 넣지 않는다.
         "glossary_terms": [{"term_id": 7, "key": "exampleterm", "label": "ExampleTerm"}],
         "glossary_spans": [{"term_id": 7, "start": 6, "end": 17}],
+        "can_favorite": True,
+        # is_favorite은 로그인했을 때만 온다.
+        **({"is_favorite": False} if token else {}),
     }
+    # 비로그인 조회에는 즐겨찾기 표를 넣지 않는다.
+    assert fake.note_read_users == [MEMBER if token else None]
     # 비공개 노트는 DB에서부터 거른다. 서명 URL은 5분짜리로 한 번에 받는다.
     assert fake.note_reads == [(PUBLIC_NOTE, False)]
     assert fake.sign_calls == [(["notes/11/blk-1.png"], SIGNED_URL_SECONDS)]
@@ -145,6 +150,8 @@ def test_operator_reads_private_note_with_the_same_shape(client, fake):
         "images",
         "glossary_terms",
         "glossary_spans",
+        "can_favorite",
+        "is_favorite",
     }
     assert body["images"]["blk-9"]["alt"] is None
     assert body["glossary_spans"] == [{"term_id": 7, "start": 4, "end": 15}]
@@ -348,3 +355,30 @@ def test_terms_escaped_by_the_notion_import_get_spans_over_http(client, fake, te
     [span] = result["glossary_spans"]
     # 원문 구간은 이스케이프 백슬래시를 포함하고, 이스케이프를 풀면 용어 글자다.
     assert unescape_markdown(body[span["start"] : span["end"]]) == term
+
+
+# --- 노트 즐겨찾기 상태 (MEG-420) ---
+
+
+def test_is_favorite_is_only_my_own_state(client, fake):
+    fake.note_favorites = {(MEMBER, PUBLIC_NOTE)}
+    assert read(client, PUBLIC_NOTE, "member-token").json()["is_favorite"] is True
+    assert read(client, NO_IMAGE_NOTE, "member-token").json()["is_favorite"] is False
+    assert read(client, PUBLIC_NOTE, "operator-token").json()["is_favorite"] is False
+
+
+def test_an_unpublished_note_cannot_be_a_favorite_even_with_a_saved_row(client, fake):
+    fake.note_favorites = {(OPERATOR, PRIVATE_NOTE), (OPERATOR, PUBLIC_NOTE)}
+    private = read(client, PRIVATE_NOTE, "operator-token").json()
+    assert (private["can_favorite"], private["is_favorite"]) == (False, False)
+    assert "is_published" not in private
+    public = read(client, PUBLIC_NOTE, "operator-token").json()
+    assert (public["can_favorite"], public["is_favorite"]) == (True, True)
+
+
+@pytest.mark.parametrize("token", [None, "inactive-operator-token"])
+def test_visitors_and_inactive_accounts_get_no_is_favorite(client, fake, token):
+    fake.note_favorites = {(INACTIVE_OPERATOR, PUBLIC_NOTE)}
+    body = read(client, PUBLIC_NOTE, token).json()
+    assert body["can_favorite"] is True and "is_favorite" not in body
+    assert fake.note_read_users == [None]

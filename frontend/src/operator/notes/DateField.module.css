@@ -1,0 +1,200 @@
+/* 작성일 입력 칸과 달력(MEG-397, 캔버스 F5-1d-date-pc·m·states) */
+.field {
+  position: relative;
+  max-width: 334px;
+}
+
+.input {
+  padding-right: 52px;
+  /* 저장이 막혀 이 칸으로 올 때 위쪽 고정 저장 막대에 가리지 않고 아래 오류 줄까지 보이게 한다 */
+  scroll-margin: 180px 0 64px;
+}
+
+/* 좁은 화면은 저장 막대에 보기 전환 줄이 더해져 더 높다(375px에서 196px, 상태 문구가 두 줄이면 218px, MEG-432) */
+@media (max-width: 767px) {
+  .input {
+    scroll-margin-top: 240px;
+  }
+}
+
+.open {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+/* 누르는 영역은 칸 높이와 같은 44px */
+.open::before {
+  content: '';
+  position: absolute;
+  inset: -1px 0;
+}
+
+.open[aria-expanded='true'] {
+  background: var(--surface-300);
+}
+
+/* 위치(left·top)와 폭은 DateField.tsx가 칸에 맞춰 정한다. 문서 기준으로 두어 화면과 함께 스크롤된다. */
+.dialog {
+  position: absolute;
+  inset: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+}
+
+.dialog::backdrop {
+  background: transparent;
+}
+
+.panel {
+  box-sizing: border-box;
+  padding: var(--space-3);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-md);
+  background: var(--surface-200);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.month {
+  margin: 0;
+  font-size: 16px;
+  line-height: 26px;
+  font-weight: 700;
+}
+
+.nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.grid {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.grid th {
+  height: 32px;
+  padding: 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.grid td {
+  height: 44px;
+  padding: 0;
+}
+
+.day {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 26px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .day:hover,
+  .nav:hover {
+    background: var(--surface-300);
+  }
+}
+
+/* 오늘: 숫자 아래 밑줄 */
+.day[aria-current='date']::after {
+  content: '';
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  width: 16px;
+  height: 2px;
+  margin-left: -8px;
+  background: currentColor;
+}
+
+/* 고른 날: 먹색 바탕과 굵은 글자 */
+.grid td[aria-selected='true'] .day {
+  background: var(--ink);
+  color: var(--surface-100);
+  font-weight: 700;
+}
+
+/* 마우스로 열어도 어느 날짜에 있는지 보이게 :focus로 그린다 */
+.day:focus {
+  z-index: 1;
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.grid td[aria-selected='true'] .day:focus {
+  outline-offset: 2px;
+}
+
+.foot {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--surface-300);
+}
+
+.text {
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
