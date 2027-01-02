@@ -138,6 +138,11 @@ def test_a_follow_up_question_searches_the_previous_topic(question):
     assert {p.source_id for p in found} == {"glossary:3"}
 
 
+def test_a_follow_up_about_a_later_topic_does_not_open_the_first_entry():
+    started = context(origin="wiki", wiki_ref="glossary:3", recent_questions=("DNS가 뭐예요?",))
+    assert {p.source_id for p in search_wiki([DNS, TCP], "그건 왜 그래요?", started)} == {"glossary:2"}
+
+
 def test_a_question_that_names_a_new_topic_does_not_bring_the_old_entry():
     found = search_wiki([DNS, TCP], "그건 알겠고 DNS는 뭐예요?", context(recent_questions=("TCP가 뭐예요?",)))
     assert {p.source_id for p in found} == {"glossary:2"}

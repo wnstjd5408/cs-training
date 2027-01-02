@@ -1449,6 +1449,7 @@ def test_retrieval_gets_the_positions_of_the_selections_in_use(client, fake, ret
     context = retriever.calls[-1][2]
     assert context.selection_spans == ((PUBLIC, 3, 0, 3), (PUBLIC, 3, 4, 9))
     assert len(context.selection_spans) == len(context.selection_texts)
+    assert len(context.asked_selection_texts) == 1 and context.asked_selection_texts[0] in context.selection_texts
 
 
 def test_a_retry_without_a_question_still_goes_through_the_flag_and_reply_checks(client, fake, bedrock, monkeypatch):

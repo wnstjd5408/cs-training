@@ -12,7 +12,7 @@
 - 점수 [제안값]: T3b의 낱말 추출(keywords)과 키워드 점수를 그대로 쓴다. 여기에 개념 가산점을 더한다.
   - 후보는 노트 검색과 같다(search_words): 질문 낱말(후속 질문이면 앞 주제의 낱말)이 하나라도 들어 있는 문단이다. 가산점은
     순서만 바꾼다. 그래야 관계없는 질문이 '근거 없음'(P6)으로 끝날 수 있다.
-  - wiki_ref 항목(위키에서 연 대화): WIKI_REF_BONUS. 예외로, 질문 자체에 주제어가 없을 때("더 쉽게 설명해 주세요")는
+  - wiki_ref 항목(위키에서 연 대화): WIKI_REF_BONUS. 예외로, 질문에도 앞 질문에도 주제어가 없을 때("더 쉽게 설명해 주세요")는
     낱말이 맞지 않아도 그 항목 문단이 후보다. 질문에 주제어가 있는데 맞지 않으면 그 항목도 후보가 아니다.
   - 질문·선택 문맥에 나오는 사전 용어의 항목(E05와 같은 찾기 규칙, find_spans): MENTION_BONUS. 한글 용어는 조사 때문에
     부분 문자열로 찾으므로("리포트" 속 "포트") 후보를 늘리는 데 쓰지 않는다.
@@ -30,10 +30,8 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from app.agent_note_search import (
-    CONTEXT_WEIGHT,
     MAX_CHUNK_CHARS,
     MAX_RESULTS,
-    _score as keyword_score,
     note_chunks,
     search_words,
 )
@@ -177,21 +175,20 @@ def search_entries(entries: Sequence[WikiEntry], question: str, context: Retriev
     candidates: list[_Candidate] = []
     for entry in entries:
         bonus = 0.0
-        if entry.term_id == referenced:
+        # 앞 질문이 말한 주제를 잇는 질문이면 대화를 연 항목을 앞세우지 않는다.
+        if entry.term_id == referenced and (words.opening or not words.earlier):
             bonus += WIKI_REF_BONUS
         if entry.term_id in mentioned:
             bonus += MENTION_BONUS
-        # 질문에 주제어가 없을 때만 wiki_ref 항목은 낱말이 맞지 않아도 후보다(모듈 설명).
-        open_entry = entry.term_id == referenced and not words.named
-        if not words.main and not open_entry:
-            continue
+        # 질문에도 앞 질문에도 주제어가 없을 때만 wiki_ref 항목은 낱말이 맞지 않아도 후보다(모듈 설명).
+        open_entry = entry.term_id == referenced and words.opening
         for index, chunk in enumerate(note_chunks(entry.body)):
             body = chunk.text.lower()
             head = f"{entry.label}\n{chunk.section or ''}".lower()
-            main = keyword_score(words.main, body, head)
+            main, total = words.score(body, head)
             if main <= 0 and not open_entry:
                 continue
-            total = main + CONTEXT_WEIGHT * keyword_score(words.around, body, head) + bonus
+            total += bonus
             paragraph = Paragraph(
                 source_kind=SOURCE_KIND,
                 source_id=wiki_source_id(entry.term_id),

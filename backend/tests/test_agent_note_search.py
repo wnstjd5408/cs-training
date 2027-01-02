@@ -210,14 +210,44 @@ def test_a_chain_of_follow_ups_goes_back_to_the_question_that_named_the_topic():
 @pytest.mark.parametrize(
     "question", ["그럼 인덱스는요?", "인덱스가 뭐예요?", "그건 알겠고 인덱스는 뭐예요?", "이 노트에서 인덱스는 왜 나와요?",
                  "이 말이 맞는지 봐줘. 인덱스는 공짜다",
-                 "인덱스를 만들면, 그걸 어디에 둬요?"]
+                 "인덱스를 만들면, 그걸 어디에 둬요?", "그거 말고 인덱스 알려 주세요", "그건 알겠어요 인덱스는 뭐예요?",
+                 "이 문제 말고 인덱스는 어떻게 동작해요?", "인덱스와 캐시 둘 중 뭐가 좋아요?", "인덱스 두 개의 차이는요?",
+                 "두 개의 인덱스가 있으면 어떻게 돼요?"]
 )
 def test_a_question_that_names_a_new_topic_does_not_bring_the_old_one(question):
     assert sources(question, recent_questions=ASKED, topic_label="TCP") == ["3"]
 
 
-def test_a_follow_up_that_also_names_something_new_searches_both():
-    assert sources("그거랑 인덱스는 무슨 관계예요?", recent_questions=ASKED) == ["1", "3"]
+@pytest.mark.parametrize(
+    "question", ["그거랑 인덱스는 무슨 관계예요?", "그거하고 인덱스는 무슨 관계예요?", "인덱스.js는 그거랑 뭐가 달라요?"]
+)
+def test_a_follow_up_that_also_names_something_new_searches_both(question):
+    assert sources(question, recent_questions=ASKED) == ["1", "3"]
+
+
+def test_many_earlier_paragraphs_do_not_push_out_the_new_word():
+    many = [note(n, "# TCP\nTCP와 UDP 이야기", "TCP UDP") for n in range(11, 18)]
+    found = search_notes([*many, *FOLLOW_NOTES], "그거랑 인덱스는 무슨 관계예요?", context(recent_questions=ASKED))
+    assert "3" in {p.source_id for p in found}
+
+
+@pytest.mark.parametrize("word", ["쓰기", "한도", "해지", "하한", "역할", "사용자", "구조체"])
+def test_short_cs_words_are_topics_of_their_own(word):
+    notes = [*FOLLOW_NOTES, note(8, f"# {word}\n{word} 문단", "다른 노트")]
+    for question in (f"{word}는 뭐예요?", f"그럼 {word}는요?"):
+        assert {p.source_id for p in search_notes(notes, question, context(recent_questions=ASKED))} == {"8"}
+
+
+def test_thanks_between_questions_do_not_cut_the_topic():
+    assert sources("그건 왜 그래요?", recent_questions=(*ASKED, "감사합니다")) == ["1"]
+
+
+def test_an_old_selection_does_not_take_over_a_later_topic_but_a_new_one_does():
+    picked = {"selection_note_ids": (9,), "selection_texts": ("UDP 데이터그램",)}
+    asked = ("인덱스가 뭐예요?",)
+    assert sources("그건 왜 그래요?", recent_questions=asked, **picked) == ["3"]
+    new = {**picked, "asked_selection_texts": ("UDP 데이터그램",)}
+    assert sources("이게 무슨 뜻이에요?", recent_questions=asked, **new) == ["1"]
 
 
 def test_a_follow_up_without_earlier_questions_uses_the_selection_and_topic():

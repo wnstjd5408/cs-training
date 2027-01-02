@@ -86,6 +86,8 @@ class RetrievalContext:
     selection_note_ids: tuple[int, ...] = ()
     selection_texts: tuple[str, ...] = ()
     recent_questions: tuple[str, ...] = field(default=())
+    # 이 질문에 새로 붙인 선택 문장. selection_texts에도 들어 있다. "이게 무슨 뜻이에요?"가 가리키는 말을 찾는 데 쓴다.
+    asked_selection_texts: tuple[str, ...] = ()
     # 선택 문맥의 위치: (노트 id, 저장한 노트 개정, 시작, 끝). selection_texts와 같은 순서다. 노트 근거 기간에 선택 문장이 든
     # 문단을 위치로 빼는 데 쓴다(MEG-237). 모르면 비워 둔다(그때는 원문 포함 여부로 본다).
     selection_spans: tuple[tuple[int, int, int, int], ...] = ()

@@ -37,7 +37,6 @@ from app.agent_note_search import (
     MAX_CHUNK_CHARS,
     MAX_RESULTS,
     _candidates,
-    _score,
     keywords,
     note_chunks,
     search_notes,
@@ -693,14 +692,11 @@ def keyword_ranking(snapshot: dict[str, Any], case: dict[str, Any], limit: int,
     """
     context = _context(case)
     words = search_words(case["text"] if question is None else question, context)
-    if not words.main:
-        return []
     scored = []
     for candidate in _candidates(snapshot["notes"], {}):
-        main = _score(words.main, candidate.body, candidate.head)
+        main, total = words.score(candidate.body, candidate.head)
         if main <= 0:
             continue
-        total = main + CONTEXT_WEIGHT * _score(words.around, candidate.body, candidate.head)
         scored.append((-total, candidate.note_id, candidate.index))
     scored.sort()
     return [(note_id, index) for _, note_id, index in scored[:limit]]
