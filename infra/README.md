@@ -1574,7 +1574,7 @@ where l.user_id is null and not exists (select from public.profiles p where p.us
 
 앱이 `notes/uploads/*`에 파일을 저장할 수 있게 한다. 바뀌는 자원은 환경마다 태스크 역할의 인라인 정책 `app-images` 하나이고, 추가 요금은 없다. 버킷, 버킷 정책, 이미 저장된 이미지는 바뀌지 않는다. 올리기 API를 배포하기 전에는 이 권한을 쓰는 코드가 없다.
 
-1. 최신 코드와 지금 쓰는 `terraform.tfvars`로 plan한다. 두 환경을 함께 관리하면 stg만 먼저 적용한다.
+1. 최신 코드와 지금 쓰는 `terraform.tfvars`로 plan한다. 두 환경을 함께 관리하면 stg만 먼저 적용한다. PowerShell 7.3 이상에서 실행한다. 더 낮은 버전은 `-target` 안의 따옴표를 빼고 넘길 수 있다.
    ```powershell
    cd infra\app-images
    terraform init "-backend-config=../backend.hcl"
