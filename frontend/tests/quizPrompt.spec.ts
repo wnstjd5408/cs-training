@@ -239,6 +239,17 @@ for (const width of [390, 1440]) {
   })
 }
 
+test('AC-4 즐겨찾기에서는 뜨고, 다시 볼 문제 탭만 보고 나오면 여전히 묻는다', async ({ page }) => {
+  const server = await start(page, show())
+  await page.goto('/quiz?tab=review')
+  await expect(page.getByRole('link', { name: '다시 볼 문제', exact: true })).toHaveAttribute('aria-current', 'page')
+  await page.waitForTimeout(300)
+  await expect(modal(page)).toHaveCount(0)
+  expect(server.count(ASK)).toBe(0)
+  await goInApp(page, '/favorites')
+  await expect(modal(page)).toBeVisible()
+})
+
 // 리뷰에서 나온 경우들
 test('AC-2 밤새 열어 둔 모달에서 나중에를 누르면 오늘 고른 것으로 저장하고 다시 뜨지 않는다', async ({ page }) => {
   const server = await start(page, show())

@@ -23,7 +23,7 @@ const MESSAGES = {
 // 모달을 띄우는 화면. 퀴즈, 운영자, 내 정보, 로그인 화면에서는 띄우지 않는다(시안 메모).
 const SCREENS = [userPaths.noteList, userPaths.noteRead, userPaths.favorites, userPaths.guide]
 
-// askedOn은 답을 받은 때의 퀴즈 날짜(이 PC의 시계)다. 모달을 열어 둔 채 08:30이 지났는지 알아보는 데만 쓴다.
+// askedOn은 물을 때의 퀴즈 날짜(이 PC의 시계)다. 모달을 열어 둔 채 08:30이 지났는지 알아보는 데만 쓴다.
 type Prompt = { quizDate: string; kind: 'new' | 'review'; askedOn: string }
 type Choice = 'start' | 'later'
 
@@ -72,6 +72,7 @@ function PromptGate({ session }: { session: number }) {
     })
     const check = () => {
       if (document.visibilityState !== 'visible' || isPromptSettled(session)) return
+      const askedOn = currentQuizDate()
       requestQuizPrompt(session).then((response: QuizPromptResponse) => {
         // 기다리는 동안 이미 골랐으면 늦게 온 답으로 다시 띄우지 않는다.
         if (!active || isPromptSettled(session, response.quiz_date)) return
@@ -80,7 +81,7 @@ function PromptGate({ session }: { session: number }) {
             unblocked.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] })
             return
           }
-          setPrompt({ quizDate: response.quiz_date, kind: response.kind, askedOn: currentQuizDate() })
+          setPrompt({ quizDate: response.quiz_date, kind: response.kind, askedOn })
           return
         }
         settlePrompt(session, response.quiz_date)
