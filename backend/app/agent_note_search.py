@@ -423,7 +423,7 @@ class SearchWords:
         """(후보인지 정하는 점수, 순서를 정하는 점수, 질문의 낱말이 제목이나 절 이름에 있는가). 앞 점수가 0이면 후보가 아니다."""
         main = _score(self.asked, body, head)
         # 본문에만 든 낱말은 세지 않는다. "그건 어떻게 동작해요?"의 "동작"은 새 주제가 아니다.
-        new = any(_count(word, head) for word in self.asked)
+        new = any(_count(word, head) for word in self.asked if not _COMMON.fullmatch(word))
         if self.earlier:
             # 질문이 새 낱말도 말했으면 앞 주제의 낱말 수가 많다는 이유로 그 낱말을 밀어내지 않게 한다.
             weight = min(1.0, len(self.asked) / len(self.earlier)) if self.asked else 1.0

@@ -262,6 +262,14 @@ def test_a_term_made_of_ordinary_words_stays_whole_through_a_chain():
     assert {p.source_id for p in found} == {"1"}
 
 
+def test_an_ordinary_word_does_not_take_the_place_of_the_compared_topic():
+    notes = [note(n, "# TCP\nTCP TCP TCP", "TCP") for n in range(1, 8)]
+    notes += [note(n, "# 동작 방식\n동작 방식을 본다.", "다른 주제") for n in (20, 21)]
+    notes.append(note(30, "# 인덱스\n인덱스", "DB"))
+    found = search_notes(notes, "그거랑 인덱스는 동작 방식이 뭐가 달라요?", context(recent_questions=("TCP가 뭐예요?",)))
+    assert "30" in {p.source_id for p in found}
+
+
 def test_thanks_between_questions_do_not_cut_the_topic():
     assert sources("그건 왜 그래요?", recent_questions=(*ASKED, "감사합니다")) == ["1"]
 
