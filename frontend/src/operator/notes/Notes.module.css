@@ -275,3 +275,44 @@
   line-height: 18px;
   color: var(--ink-muted);
 }
+
+/* 저장 막대의 보기 전환과 저장·취소(MEG-432) */
+.saveActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+/* 제목과 작성일. 넓은 화면에서는 한 줄에 2:1로 둔다(캔버스 F5-1b-v4-edit-pc) */
+.fields {
+  display: grid;
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.fields[hidden] {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .fields {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+}
+
+/* 미리보기의 제목과 작성일. 학습자 노트 화면(NoteReadPage)의 제목·날짜와 같은 모양 */
+.previewTitle {
+  margin: 0;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 700;
+}
+
+.previewDate {
+  margin: var(--space-2) 0 var(--space-6);
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
