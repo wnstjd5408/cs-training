@@ -6,13 +6,21 @@
 -- 긴 작업이 이 표들을 잡고 있으면 2초 만에 물러난다. 그때는 다시 실행한다.
 set local lock_timeout = '2s';
 
--- 잠금 순서: 노트 -> 초안 -> 이미지(image_key 순서). 정리는 잠긴 행을 기다리지 않고 건너뛴다.
+-- note_delete와 같은 순서(이미지 -> 노트)로 잠그도록 이 변경을 맨 앞에 둔다.
+-- 지금 있는 이미지는 모두 가져온 이미지(import)다. 정리는 올린 이미지(upload)만 지운다.
+-- unused_since: 저장한 본문에서 빠진 시각. 다시 넣으면 비운다.
+alter table public.note_images
+  add column source text not null default 'import' check (source in ('import', 'upload')),
+  add column unused_since timestamptz;
+
+-- 함수의 잠금 순서: 노트 -> 초안 -> 이미지(image_key 순서). 정리는 잠긴 행을 기다리지 않고 건너뛴다.
 
 -- 이미지를 올린 초안 하나. 저장 응답을 잃어도 어느 노트가 됐는지 안다.
+-- 노트를 지워도 초안은 남긴다. 다른 탭에 쓰던 글이 열려 있을 수 있다.
 create table public.note_image_drafts (
   draft_id uuid primary key default gen_random_uuid(),
   owner_id uuid references public.profiles (user_id) on delete set null,
-  note_id bigint references public.notes (id) on delete cascade,
+  note_id bigint references public.notes (id) on delete set null,
   note_revision integer,
   expires_at timestamptz not null
 );
@@ -39,12 +47,6 @@ create table public.note_image_cleanup (
   id boolean primary key default true check (id),
   started_at timestamptz not null
 );
-
--- 지금 있는 이미지는 모두 가져온 이미지(import)다. 정리는 올린 이미지(upload)만 지운다.
--- unused_since: 저장한 본문에서 빠진 시각. 다시 넣으면 비운다.
-alter table public.note_images
-  add column source text not null default 'import' check (source in ('import', 'upload')),
-  add column unused_since timestamptz;
 
 alter table public.note_image_drafts enable row level security;
 alter table public.note_image_uploads enable row level security;
@@ -74,10 +76,9 @@ begin
     if v_draft is null then
       insert into public.note_image_drafts (owner_id, expires_at) values (p_owner_id, now() + interval '1 day') returning draft_id into v_draft;
     else
-      -- 정리된 초안이면 같은 번호로 다시 만든다. 다른 운영자의 초안은 거절한다.
-      insert into public.note_image_drafts (draft_id, owner_id, expires_at) values (v_draft, p_owner_id, now() + interval '1 day')
-      on conflict (draft_id) do nothing;
-      perform 1 from public.note_image_drafts where draft_id = v_draft and owner_id = p_owner_id;
+      -- 정리된 초안이면 같은 번호로 다시 만든다. 있으면 잠그고 기한을 늘려 정리와 겹치지 않게 한다. 다른 운영자의 초안은 거절한다.
+      insert into public.note_image_drafts as d (draft_id, owner_id, expires_at) values (v_draft, p_owner_id, now() + interval '1 day')
+      on conflict (draft_id) do update set expires_at = greatest(d.expires_at, excluded.expires_at) where d.owner_id = excluded.owner_id;
       if not found then return jsonb_build_object('status', 'draft_not_found'); end if;
     end if;
     insert into public.note_image_uploads (image_key, owner_id, request_id, draft_id, storage_path, source_sha256, expires_at)
@@ -93,7 +94,8 @@ create function public.note_image_draft_keep(p_owner_id uuid, p_draft_id uuid, p
 returns setof public.note_image_uploads language plpgsql security invoker set search_path = '' as $$
 begin
   if p_keep_days is null or p_keep_days < 1 then raise exception 'invalid keep days'; end if;
-  update public.note_image_drafts set expires_at = now() + make_interval(days => p_keep_days)
+  -- 저장을 마친 초안의 30일은 줄이지 않는다.
+  update public.note_image_drafts set expires_at = greatest(expires_at, now() + make_interval(days => p_keep_days))
    where draft_id = p_draft_id and owner_id = p_owner_id;
   if not found then return; end if;
   -- 여러 행을 잡는 함수는 모두 image_key 순서로 잠근다.
@@ -111,6 +113,7 @@ begin
     raise exception 'invalid note image finish arguments';
   end if;
   perform 1 from public.note_image_drafts where draft_id = p_draft_id and owner_id = p_owner_id for update;
+  perform 1 from public.note_image_uploads where draft_id = p_draft_id and owner_id = p_owner_id order by image_key for update;
   update public.note_image_uploads set status = 'ready'
    where image_key = p_image_key and owner_id = p_owner_id and draft_id = p_draft_id and storage_path = p_storage_path;
   if found then
@@ -119,6 +122,9 @@ begin
   end if;
   perform 1 from public.note_images where storage_path = p_storage_path;
   if found then return 'attached'; end if;
+  -- 기록이 남아 있는데 번호가 맞지 않으면 부르는 쪽의 잘못이다. 쓰고 있는 파일을 지우지 않는다.
+  perform 1 from public.note_image_uploads where storage_path = p_storage_path;
+  if found then raise exception 'note image upload does not match'; end if;
   insert into public.storage_delete_jobs (bucket, object_path) values (p_bucket, p_storage_path);
   return 'gone';
 end; $$;

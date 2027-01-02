@@ -137,10 +137,11 @@ def unused_for(database, image, days):
     sql(database, f"update public.note_images set unused_since = now() - interval '{days} days' where notion_block_id = '{image['image_key']}';")
 
 
-def during(database, held, other, *, waits):
+def during(database, held, other, *, waits, then=""):
     """held를 실행하고 커밋하지 않은 동안 other를 보낸다. (held의 결과, other의 결과)를 준다.
 
     waits=True면 other가 held를 기다리는 것을 확인한 뒤 커밋한다. False면 other가 기다리지 않고 끝난 뒤에 커밋한다.
+    then은 커밋하기 직전에 held와 같은 트랜잭션에서 실행한다.
     """
     done = (f"exists (select from pg_stat_activity a where pg_backend_pid() = any(pg_blocking_pids(a.pid)))" if waits else
             f"exists (select from pg_locks where locktype = 'advisory' and granted and classid = 0 and objid = {RELEASE} "
@@ -153,7 +154,7 @@ def during(database, held, other, *, waits):
           perform pg_sleep(0.05);
         end loop;
         raise exception 'the other request did not behave as expected';
-      end $$; commit;"""
+      end $$; {then} commit;"""
     with ThreadPoolExecutor(3) as pool:
         first = pool.submit(app, database, hold)
         while not first.done() and sql(database, "select count(*) from pg_locks where locktype = 'advisory' and granted and classid = 0 "
@@ -224,6 +225,15 @@ def test_other_file_types_are_refused(db, owner, extension):
         db, f"select public.note_image_upload_begin('{owner}', gen_random_uuid(), null, repeat('a', 64), '{extension}');")
 
 
+def test_finishing_with_the_wrong_draft_does_not_delete_a_live_file(db, owner):
+    image = upload(db, owner)
+    for wrong in (f"'{uuid.uuid4()}'", "null"):
+        assert "note image upload does not match" in sql_error(
+            db, f"set role service_role; select public.note_image_upload_finish('{owner}', {wrong}, '{image['image_key']}', '{image['storage_path']}', 'bucket', 7);")
+    assert waiting(db, image)
+    assert queued(db, image) == 0
+
+
 # --- 저장과 연결 ---
 
 
@@ -245,6 +255,25 @@ def test_a_lost_create_response_is_recognised(db, owner):
     assert create(db, owner, image["draft_id"], "이미지를 모두 뺀 글") == {
         "status": "already_saved", "id": first["id"], "revision": first["revision"]}
     assert sql(db, "select count(*) from public.notes;") == "1"
+
+
+def test_extending_a_saved_draft_keeps_its_thirty_days(db, owner):
+    image = upload(db, owner)
+    left = upload(db, owner, image["draft_id"])
+    create(db, owner, image["draft_id"], body(image))
+    assert app(db, keep_sql(owner, image["draft_id"])) == left["image_key"]
+    assert finish(db, owner, left) == "ready"
+    assert sql(db, "select expires_at > now() + interval '29 days' from public.note_image_drafts;") == "t"
+
+
+def test_deleting_the_note_keeps_the_draft_that_another_tab_is_using(db, owner):
+    image = upload(db, owner)
+    left = upload(db, owner, image["draft_id"])
+    note = create(db, owner, image["draft_id"], body(image))["id"]
+    app(db, f"select public.note_delete({note}, 'bucket');")
+    assert app(db, keep_sql(owner, image["draft_id"])) == left["image_key"]
+    saved = create(db, owner, image["draft_id"], body(left))
+    assert (saved["status"], saved["missing_images"]) == ("ok", [])
 
 
 def test_another_operator_cannot_use_the_draft_or_its_images(db, owner):
@@ -379,8 +408,34 @@ def test_two_creates_from_one_draft_make_one_note(db, owner):
     assert sql(db, "select count(*) from public.notes;") == "1"
 
 
+@pytest.mark.parametrize("action", ["keep", "finish", "save", "save without a draft id"])
+def test_every_function_locks_images_in_key_order(db, owner, action):
+    """첫 키를 다른 요청이 쥐고 있으면 뒤의 키를 잠그지 않은 채 기다려야 한다. 순서가 어긋난 함수가 있으면 서로 교착한다."""
+    first = upload(db, owner)
+    images = sorted([first] + [upload(db, owner, first["draft_id"]) for _ in range(3)], key=lambda image: image["image_key"])
+    last, draft = images[-1], first["draft_id"]
+    markdown = body(*reversed(images))
+    query = {
+        "keep": f"select to_json(count(*)) from public.note_image_draft_keep('{owner}', '{draft}', 7);",
+        "finish": f"select to_json(public.note_image_upload_finish('{owner}', '{draft}', '{last['image_key']}', '{last['storage_path']}', 'bucket', 7));",
+        "save": create_sql(owner, draft, markdown),
+        "save without a draft id": create_sql(owner, None, markdown, any_draft=True),
+    }[action]
+    lock = "select image_key from public.note_image_uploads where image_key = '{}' for update"
+    others = " ".join(f"{lock.format(image['image_key'])} nowait;" for image in images[1:])
+    during(db, lock.format(images[0]["image_key"]) + ";", query, waits=True, then=others)
+
+
+def test_adding_an_image_to_an_expired_draft_protects_it_from_cleanup(db, owner):
+    draft = upload(db, owner)["draft_id"]
+    sql(db, "delete from public.note_image_uploads; update public.note_image_drafts set expires_at = now() - interval '1 hour';")
+    held, _ = during(db, f"select public.note_image_upload_begin('{owner}', gen_random_uuid(), '{draft}', repeat('a', 64), 'png');", PURGE, waits=False)
+    assert json.loads(held)["draft_id"] == draft
+    assert sql(db, f"select expires_at > now() from public.note_image_drafts where draft_id = '{draft}';") == "t"
+
+
 @pytest.mark.parametrize("any_draft", [False, True])
-def test_extending_a_draft_and_saving_it_do_not_deadlock(db, owner, any_draft):
+def test_extending_a_draft_and_saving_it_both_succeed(db, owner, any_draft):
     images = [upload(db, owner)]
     images += [upload(db, owner, images[0]["draft_id"]) for _ in range(2)]
     draft = None if any_draft else images[0]["draft_id"]
