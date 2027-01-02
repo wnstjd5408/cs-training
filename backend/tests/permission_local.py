@@ -31,6 +31,7 @@ BUCKET = "meg69-glossary"
 NOTE_BUCKET = "meg69-notes"
 PUBLIC_TABLES = (
     "profiles", "subjects", "notes", "note_subjects", "note_sources", "note_images",
+    "note_image_drafts", "note_image_uploads", "note_image_cleanup",
     "terms", "glossary_entries", "glossary_images", "term_views", "favorites",
     "favorite_events", "note_favorites", "note_views", "ai_explanations", "ai_usage_ledger", "quiz_sets",
     "quiz_set_terms", "quiz_items", "quiz_answers", "quiz_followups",

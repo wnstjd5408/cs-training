@@ -139,14 +139,14 @@ class FreezeTest(unittest.TestCase):
     def test_writes_stop_and_come_back(self):
         allowed = self.attempts()
         numbers = int(sql("select count(*) from pg_class where relnamespace = 'public'::regnamespace and relkind = 'S';"))
-        self.assertEqual(allowed, {**dict.fromkeys(("select", "insert", "update", "delete", "truncate"), ("ZZ001", 32)),
+        self.assertEqual(allowed, {**dict.fromkeys(("select", "insert", "update", "delete", "truncate"), ("ZZ001", 35)),
                                    "select nextval": ("ZZ001", numbers)})
         for _ in range(2):  # 두 번 실행해도 원래 권한을 잃지 않는다.
             grants, jobs = sql(FREEZE).split("|")
             self.assertGreater(int(grants), 100)
             self.assertEqual(jobs, "1")
         denied = self.attempts()
-        self.assertEqual(denied["select"], ("ZZ001", 32), "reads must keep working")
+        self.assertEqual(denied["select"], ("ZZ001", 35), "reads must keep working")
         for what in allowed.keys() - {"select"}:
             self.assertEqual(denied[what], ("42501", allowed[what][1]), what)
         self.assertEqual(sql("select count(*) from pg_proc p, pg_roles r where p.pronamespace = 'public'::regnamespace "

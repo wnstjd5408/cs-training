@@ -109,7 +109,7 @@ Aurora로 옮길 스키마는 `db/migrations/`에 따로 있고 아직 원격에
 
 | 영역 | 표 | 역할 |
 |---|---|---|
-| 노트 | `subjects`, `notes`, `note_subjects`, `note_sources`, `note_images` | 노트 본문·과목·출처·가져온 이미지. `notes.is_published`(기본 비공개), `notes.revision`(제목·본문 수정 때 증가) |
+| 노트 | `subjects`, `notes`, `note_subjects`, `note_sources`, `note_images`, `note_image_drafts`, `note_image_uploads`, `note_image_cleanup` | 노트 본문·과목·출처·이미지, 이미지를 올린 초안, 아직 노트에 연결되지 않은 이미지, 마지막 정리 시각(MEG-436, 쓰는 API는 아직 없음). `notes.is_published`(기본 비공개), `notes.revision`(제목·본문 수정 때 증가) |
 | 사용자 | `profiles` | 역할(`operator`·`member`)과 활성 여부. 인증 사용자마다 한 행 |
 | 용어·사전 | `terms`, `glossary_entries`, `glossary_images` | 사전 용어와 AI로 설명한 용어를 한 표(`terms`)에서 관리한다. `terms.key`는 정규화한 용어로 고유하다 |
 | AI 설명 | `ai_explanations` | 용어 단위로 모든 사용자가 같은 설명을 쓰는 공유 캐시. 사용자 정보는 넣지 않는다. 지우지 않고 `invalidated_at`으로 무효화한다 |
