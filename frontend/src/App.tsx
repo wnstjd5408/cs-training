@@ -2,6 +2,7 @@ import { useRoutes } from 'react-router'
 import MaintenancePage from './maintenance/MaintenancePage.tsx'
 import { useMaintenance } from './maintenance/useMaintenance.ts'
 import AccessNotice from './operator/AccessNotice.tsx'
+import { QuizPrompt } from './quiz/QuizPrompt.tsx'
 import { appRoutes } from './routes/index.tsx'
 
 function App() {
@@ -16,6 +17,7 @@ function Screens() {
     <>
       {routes}
       <AccessNotice />
+      <QuizPrompt />
     </>
   )
 }

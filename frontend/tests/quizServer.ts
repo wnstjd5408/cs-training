@@ -1,6 +1,6 @@
 import type { Page, Route } from '@playwright/test'
 
-// 떠올려 보기 퀴즈(E11~E14, E42~E45)의 합성 서버. 실제 백엔드처럼 설명을 보기 전에는 답과 설명을 주지 않는다.
+// 떠올려 보기 퀴즈(E11~E14, E40~E45)의 합성 서버. 실제 백엔드처럼 설명을 보기 전에는 답과 설명을 주지 않는다.
 // 시험은 state를 바꾸거나 fail로 한 요청만 실패시킨다.
 type Item = {
   id: number; kind: 'new' | 'review'; question: string; term: { id: number; label: string; has_entry: boolean } | null
@@ -30,6 +30,8 @@ export async function quizServer(page: Page, options: { items?: Item[]; reviews?
     today: options.today ?? {} as object,
     carriedOver: false,
     date: '2027-01-04',
+    // 모달을 띄울지(E40). 기본은 띄우지 않는다
+    prompt: { show: false, quiz_date: '2027-01-04', kind: null } as object,
     role: options.role ?? 'member' as 'member' | 'visitor',
     calls: [] as string[],
     bodies: [] as unknown[],
@@ -58,6 +60,7 @@ export async function quizServer(page: Page, options: { items?: Item[]; reviews?
     if (path === '/api/notes') return json({ subjects: [], notes: [] })
     if (path === '/api/favorites') return json({ favorites: [] })
     if (path.startsWith('/api/glossary/')) return json({ source: 'glossary', term: { id: 31, key: 'udp', label: 'UDP' }, body_markdown: '합성 용어 설명', images: [], is_favorite: false })
+    if (path === '/api/quiz/prompt') return json(request.method() === 'GET' ? state.prompt : { quiz_date: state.date })
     if (path === '/api/quiz/today') return json('status' in state.today ? state.today : { status: 'ready', quiz_date: state.date, carried_over: state.carriedOver, items: state.items.map(view) })
     if (path === '/api/quiz/reviews') return json({ items: state.reviews })
     const removed = /^\/api\/quiz\/reviews\/(\d+)$/.exec(path)
