@@ -1,25 +1,27 @@
 // 운영자 마크다운 편집기(MEG-316, ADR-225-3). 한 칸에서 서식이 보이게 쓰고, 원문은 그대로 저장한다.
-// 편집기 본체(CodeMirror 6)는 운영자 화면에서만 늦게 불러온다. 학습자 화면과 같은 모양은 「학습자 화면으로 보기」 패널로 본다.
-import { Component, Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from 'react'
+// 편집기 본체(CodeMirror 6)는 운영자 화면에서만 늦게 불러온다. 학습자 화면과 같은 모양은 「미리보기」로 전환해서 본다(MEG-432). 편집기는 전환해도 없애지 않고 숨긴다.
+import { Component, Suspense, lazy, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { NoteReadResponse } from '../../api/types.ts'
 import { cx } from '../../components/cx.ts'
 import { useWideLayout } from '../../components/useWideLayout.ts'
 import { codeLanguage } from '../../notes/codeLanguage.ts'
 import { Preview } from './EditorPreview.tsx'
-import type { LiveEditorHandle, LivePicker, PickerKey } from './LiveEditor.tsx'
+import type { LivePicker, PickerKey } from './LiveEditor.tsx'
 import { CODE_LANGUAGES, fenceAround, isMermaidFence, runCommand } from './textCommands.ts'
 import type { TextState } from './textCommands.ts'
+import type { EditorModeControl } from './useEditorMode.ts'
+import { ViewSwitch } from './ViewSwitch.tsx'
 import styles from './MarkdownEditor.module.css'
 
 // 화면 문구. 캔버스 Version 148 승인본(2026-12-01). 바꿀 때는 이 한 곳만 고친다.
 // 컴포넌트 파일이라 내보내지 않는다(oxlint only-export-components).
 const EDITOR_MESSAGES = {
   tooLong: (max: number) => `최대 ${max.toLocaleString('ko-KR')}자를 넘어서 이 서식을 넣지 못했어요.`,
-  learnerView: '학습자 화면으로 보기',
-  learnerTitle: '학습자 화면',
-  learnerNote: '학습자 노트 화면과 같은 모양이에요. 용어 링크는 저장한 뒤에 보여요.',
-  learnerCompact: '학습자 용어 시트와 같은 간결한 모양이에요.',
+  // 미리보기(MEG-432, 캔버스 F5-1b-v4-preview-*)
+  previewTitle: '미리보기',
+  previewNote: '저장하지 않은 내용까지 보여요. 사전 용어 링크는 나오지 않아서 학습자 화면과 조금 달라요.',
+  previewDrawing: '미리보기를 그리고 있어요.',
   // 서식 버튼 줄은 없앴다(MEG-322, 2026-12-02 캔버스 Version 174 승인). 서식은 기호·/ 메뉴·단축키·고른 글자 서식 메뉴로 넣는다.
   hintWide: '줄 처음에 ## · - · 1. · [] · > 를 치거나 「/」를 눌러 서식을 골라요. 글자를 고르면 서식 메뉴가 떠요. Tab은 들여쓰기예요. Esc를 누른 뒤 Tab을 누르면 편집기에서 나가요.',
   hintNarrow: '줄 처음에 ## · - · [] 를 치거나 「/」를 눌러 서식을 골라요. 글자를 고르면 서식 메뉴가 떠요.',
@@ -93,7 +95,11 @@ export type MarkdownEditorProps = {
   value: string
   onChange: (value: string) => void
   maxLength: number
-  // 학습자 화면 패널 모양. note는 학습자 노트 화면, compact는 학습자 용어 시트와 같다.
+  // 편집 / 미리보기 전환(useEditorMode). 사전 설명은 이름 줄에 전환 버튼을 두고, 노트는 폼이 저장 막대에 둔다.
+  control: EditorModeControl
+  // 미리보기에서 본문 위에 보일 것(노트의 제목과 작성일)
+  previewHead?: ReactNode
+  // 미리보기 모양. note는 학습자 노트 화면, compact는 학습자 용어 시트와 같다.
   previewMode: 'note' | 'compact'
   images?: NoteReadResponse['images']
   required?: boolean
@@ -147,18 +153,24 @@ function Loading() {
 }
 
 export function MarkdownEditor(props: MarkdownEditorProps) {
-  const { label, value, onChange, maxLength, previewMode, images = NO_IMAGES, required, readOnly, hint, error, className } = props
+  const { label, value, onChange, maxLength, control, previewHead, previewMode, images = NO_IMAGES, required, readOnly, hint, error, className } = props
   const id = useId()
   const labelId = `${id}-label`
   const hintId = `${id}-hint`
   const callerHintId = `${id}-caller-hint`
   const errorId = `${id}-error`
   const noticeId = `${id}-notice`
-  const panelId = `${id}-panel`
   const [notice, setNotice] = useState('')
-  const [panelOpen, setPanelOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const editor = useRef<LiveEditorHandle>(null)
+  const { mode, editor, preview, onDrawn } = control
+  const previewing = mode === 'preview'
+  // 긴 본문은 해석만 수백 ms다. 전환부터 보이고 본문은 뒤이어 그린다. 다 그리기 전에는 이전 내용 대신 「그리고 있어요」를 보인다(R5).
+  const target = previewing ? value : null
+  const drawnBody = useDeferredValue(target)
+  const drawn = previewing && drawnBody === value
+  useLayoutEffect(() => {
+    if (drawn) onDrawn()
+  }, [drawn, onDrawn])
   const LiveEditor = EDITORS[attempt]
   const wide = useWideLayout()
   const paneRef = useRef<HTMLDivElement>(null)
@@ -348,106 +360,101 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     )
   }
 
+  const compact = previewMode === 'compact'
   const describedBy = [hintId, hint ? callerHintId : null, error ? errorId : null, notice ? noticeId : null].filter(Boolean).join(' ')
 
-  const toggle = (where: 'wide' | 'narrow') => (
-    <button
-      type="button"
-      className={cx(styles.toggle, where === 'wide' ? styles.onlyWide : styles.onlyNarrow)}
-      aria-expanded={panelOpen}
-      aria-controls={panelId}
-      onClick={() => setPanelOpen((open) => !open)}
-    >
-      {EDITOR_MESSAGES.learnerView}
-    </button>
-  )
-
   return (
-    <div className={cx(styles.root, previewMode === 'compact' && styles.compact, className)}>
+    <div className={cx(styles.root, className)}>
       {/* 편집 칸은 contenteditable이라 label for를 쓸 수 없다. 이름은 aria-labelledby로 잇고, 누르면 편집 칸으로 간다. */}
-      <div className={styles.labelRow}>
-        <span id={labelId} className={styles.label} onClick={() => editor.current?.focus()}>
-          {label}
-        </span>
-        {/* 서식 버튼 줄은 없다(MEG-322). 넓은 화면은 학습자 화면 버튼이 이름 줄 오른쪽, 좁은 화면은 편집 칸 아래에 있다. */}
-        {toggle('wide')}
-      </div>
-      <div className={cx(styles.panes, panelOpen && styles.open)}>
-        <div ref={paneRef} className={styles.pane}>
-          <LoadBoundary
-            onRetry={() => {
-              EDITORS.push(lazy(loadEditor))
-              setAttempt(EDITORS.length - 1)
-            }}
-          >
-            <Suspense fallback={<Loading />}>
-              <LiveEditor
-                handle={editor}
-                value={value}
-                onChange={onChange}
-                maxLength={maxLength}
-                onTooLong={() => {
-                  // 같은 안내를 다시 읽게 비운 뒤 다음 화면에서 다시 넣는다.
-                  setNotice('')
-                  window.requestAnimationFrame(() => setNotice(EDITOR_MESSAGES.tooLong(maxLength)))
-                }}
-                onEdit={() => {
-                  setNotice('')
-                  setAnnounce('')
-                }}
-                onSlashCodeBlock={openSlashPicker}
-                picker={livePicker}
-                onPickerKey={handleSlashPickerKey}
-                // / 메뉴에서 이어진 언어 목록은 커서가 연 자리에서 움직이거나 편집 칸에서 포커스가 빠지면 닫는다.
-                onCaret={(head, empty) => {
-                  if (slashPicker && (head !== slashPicker.at || !empty)) setPicker(null)
-                }}
-                onBlur={() => {
-                  if (slashPicker) setPicker(null)
-                }}
-                onCodeChip={openChipPicker}
-                readOnly={readOnly}
-                labelledBy={labelId}
-                describedBy={describedBy}
-                invalid={Boolean(error)}
-                required={required}
-              />
-            </Suspense>
-          </LoadBoundary>
-          {picker ? renderPicker(picker) : null}
-          <p className={styles.srOnly} aria-live="polite">
-            {slashPicker
-              ? EDITOR_MESSAGES.languageStatus(slashPicker.options[slashPicker.active].label, slashPicker.active, slashPicker.options.length)
-              : announce}
-          </p>
-          {/* 안내 칸은 늘 두고 글자만 바꾼다(처음부터 있던 상태 영역이어야 화면 낭독기가 읽는다). */}
-          <p id={noticeId} role="status" className={notice ? styles.notice : styles.srOnly}>
-            {notice}
-          </p>
-          <p id={hintId} className={styles.hint}>
-            <span className={styles.onlyWide}>{EDITOR_MESSAGES.hintWide}</span>
-            <span className={styles.onlyNarrow}>{EDITOR_MESSAGES.hintNarrow}</span>
-          </p>
-          {hint ? (
-            <p id={callerHintId} className={styles.hint}>
-              {hint}
-            </p>
-          ) : null}
-          {error ? (
-            <p id={errorId} role="alert" className={styles.error}>
-              오류: {error}
-            </p>
-          ) : null}
+      {compact || !previewing ? (
+        <div className={styles.labelRow}>
+          <span id={labelId} className={styles.label} onClick={() => editor.current?.focus()}>
+            {label}
+          </span>
+          {compact ? <ViewSwitch mode={mode} request={control.request} /> : null}
         </div>
-        {toggle('narrow')}
-        <section id={panelId} aria-labelledby={`${panelId}-title`} className={styles.panel} hidden={!panelOpen}>
-          <h3 id={`${panelId}-title`} className={styles.panelTitle}>
-            {EDITOR_MESSAGES.learnerTitle}
-          </h3>
-          <p className={styles.panelNote}>{previewMode === 'compact' ? EDITOR_MESSAGES.learnerCompact : EDITOR_MESSAGES.learnerNote}</p>
-          {/* 닫혀 있을 때는 본문을 해석하지 않는다(키마다 다시 그리지 않게). */}
-          {panelOpen ? <Preview body={value} mode={previewMode} images={images} /> : null}
-        </section>
+      ) : null}
+      {/* 그리는 중 안내는 처음부터 있던 상태 영역이어야 화면 낭독기가 읽는다. */}
+      <p role="status" className={previewing && !drawn ? styles.drawing : styles.srOnly}>
+        {previewing && !drawn ? EDITOR_MESSAGES.previewDrawing : ''}
+      </p>
+      <section ref={preview} aria-label={EDITOR_MESSAGES.previewTitle} aria-busy={previewing && !drawn} className={cx(styles.preview, compact && styles.previewCompact)} hidden={!previewing}>
+        <p className={styles.previewNote}>{EDITOR_MESSAGES.previewNote}</p>
+        {drawn ? (
+          <div className={styles.previewBox}>
+            <div className={styles.previewBody}>
+              {previewHead}
+              <Preview body={value} mode={previewMode} images={images} />
+            </div>
+          </div>
+        ) : null}
+      </section>
+      {/* 미리보기에서도 편집기를 없애지 않고 숨긴다. 커서·선택·되돌리기가 남는다(R4). */}
+      <div ref={paneRef} className={styles.pane} hidden={previewing}>
+        <LoadBoundary
+          onRetry={() => {
+            EDITORS.push(lazy(loadEditor))
+            setAttempt(EDITORS.length - 1)
+          }}
+        >
+          <Suspense fallback={<Loading />}>
+            <LiveEditor
+              handle={editor}
+              value={value}
+              onChange={onChange}
+              maxLength={maxLength}
+              onTooLong={() => {
+                // 같은 안내를 다시 읽게 비운 뒤 다음 화면에서 다시 넣는다.
+                setNotice('')
+                window.requestAnimationFrame(() => setNotice(EDITOR_MESSAGES.tooLong(maxLength)))
+              }}
+              onEdit={() => {
+                setNotice('')
+                setAnnounce('')
+              }}
+              onSlashCodeBlock={openSlashPicker}
+              picker={livePicker}
+              onPickerKey={handleSlashPickerKey}
+              // / 메뉴에서 이어진 언어 목록은 커서가 연 자리에서 움직이거나 편집 칸에서 포커스가 빠지면 닫는다.
+              onCaret={(head, empty) => {
+                if (slashPicker && (head !== slashPicker.at || !empty)) setPicker(null)
+              }}
+              onBlur={() => {
+                if (slashPicker) setPicker(null)
+              }}
+              onCodeChip={openChipPicker}
+              readOnly={readOnly}
+              labelledBy={labelId}
+              describedBy={describedBy}
+              invalid={Boolean(error)}
+              required={required}
+            />
+          </Suspense>
+        </LoadBoundary>
+        {picker ? renderPicker(picker) : null}
+        <p className={styles.srOnly} aria-live="polite">
+          {slashPicker
+            ? EDITOR_MESSAGES.languageStatus(slashPicker.options[slashPicker.active].label, slashPicker.active, slashPicker.options.length)
+            : announce}
+        </p>
+        {/* 안내 칸은 늘 두고 글자만 바꾼다(처음부터 있던 상태 영역이어야 화면 낭독기가 읽는다). */}
+        <p id={noticeId} role="status" className={notice ? styles.notice : styles.srOnly}>
+          {notice}
+        </p>
+        <p id={hintId} className={styles.hint}>
+          <span className={styles.onlyWide}>{EDITOR_MESSAGES.hintWide}</span>
+          <span className={styles.onlyNarrow}>{EDITOR_MESSAGES.hintNarrow}</span>
+        </p>
+        {hint ? (
+          <p id={callerHintId} className={styles.hint}>
+            {hint}
+          </p>
+        ) : null}
+        {error ? (
+          <p id={errorId} role="alert" data-editor-error className={styles.error}>
+            오류: {error}
+          </p>
+        ) : null}
       </div>
     </div>
   )
