@@ -60,6 +60,10 @@ class SqlSupabase:
     def __init__(self, database):
         self.db = database
 
+    def list_quiz_day_reviews(self, user_id, quiz_date):
+        assert sql(self.db, f"select count(*) from public.quiz_day_reviews where user_id = '{uuid.UUID(user_id)}'") == "0"
+        return []
+
     def get_note_for_explain(self, note_id, include_unpublished):
         published = "" if include_unpublished else " and is_published"
         rows = json_rows(self.db, f"select id, revision, is_published, body_markdown from public.notes "
@@ -202,7 +206,7 @@ def test_a_note_term_question_makes_the_term_a_quiz_candidate_the_next_day(datab
         {"study_date": STUDY_DAY.isoformat()}]
 
     # 다음 날 퀴즈(E11): 전날 연 용어가 후보가 되고, 자료는 이 AI 설명이다(사전 설명이 없으므로, D-020·D-036).
-    [candidate] = pick_candidates(supabase, user, STUDY_DAY, STUDY_DAY)
+    [candidate] = pick_candidates(supabase, user, STUDY_DAY)
     assert (candidate.term_id, candidate.label, candidate.reason, candidate.material) == (
         term["id"], TERM, "viewed", EXPLAIN_TEXT)
 

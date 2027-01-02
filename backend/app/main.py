@@ -16,6 +16,7 @@ from app import (
     quiz,
     quiz_answers,
     quiz_followups,
+    quiz_recall,
     reports,
 )
 from app.common import install_common_layer
@@ -35,6 +36,7 @@ app.include_router(admin_reports.router)
 app.include_router(quiz.router)
 app.include_router(quiz_answers.router)
 app.include_router(quiz_followups.router)
+app.include_router(quiz_recall.router)
 app.include_router(reports.router)
 app.include_router(favorites.router)
 app.include_router(recent_notes.router)
