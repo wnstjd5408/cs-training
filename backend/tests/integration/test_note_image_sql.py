@@ -351,6 +351,17 @@ def test_cleanup_deletes_only_old_unused_uploads(db, owner):
     assert attached(db, used) == f"{note} false"
 
 
+def test_cleanup_keeps_an_image_that_the_existing_save_put_back(db, owner):
+    """새 화면을 되돌린 동안 옛 화면으로 되살린 이미지는 빠진 시각이 남아 있어도 지우지 않는다."""
+    image = upload(db, owner)
+    note = create(db, owner, image["draft_id"], body(image))["id"]
+    update(db, note, owner, None, "뺐다")
+    call(db, f"select public.note_update({note}, {text(json.dumps({'body_markdown': body(image)}))}, null);")
+    unused_for(db, image, 31)
+    assert purge(db)["unused"] == 0
+    assert (attached(db, image), queued(db, image)) == (f"{note} false", 0)
+
+
 def test_an_image_in_a_saved_body_is_held_until_it_is_attached(db, owner):
     """새 화면을 되돌린 동안 옛 화면이 저장하면 본문에는 키가 있고 연결은 없다."""
     image = upload(db, owner)
@@ -464,6 +475,18 @@ def test_cleanup_and_note_deletion_queue_the_file_once(db, owner, cleanup_first)
     assert queued(db, image) == 1
 
 
+@pytest.mark.parametrize("save_first", [True, False])
+def test_saving_and_deleting_the_note_do_not_lose_or_leak_the_file(db, owner, save_first):
+    image = upload(db, owner)
+    note = create(db, owner, None, "글")["id"]
+    save = update_sql(note, owner, image["draft_id"], body(image))
+    delete = f"select public.note_delete({note}, 'bucket');"
+    during(db, save if save_first else delete, delete if save_first else save, waits=True)
+    assert sql(db, f"select count(*) from public.notes where id = {note};") == "0"
+    # 저장이 먼저면 노트와 함께 지울 목록에 들어가고, 삭제가 먼저면 저장이 거절돼 초안에 남는다.
+    assert (queued(db, image), waiting(db, image)) == ((1, False) if save_first else (0, True))
+
+
 # --- 권한 ---
 
 
@@ -482,3 +505,12 @@ def test_browser_roles_cannot_use_the_tables_or_functions(db, owner):
 def test_functions_are_not_open_to_every_role(db):
     assert sql(db, "select string_agg(p.proname, ' ') from pg_proc p where p.pronamespace = 'public'::regnamespace "
                    "and p.proname like 'note\\_%image%' and has_function_privilege('public', p.oid, 'execute');") == ""
+
+
+def test_only_the_app_can_change_the_tables(db):
+    """표 주인과 앱 역할 말고는 아무도 쓰지 못한다. Aurora의 백업 역할은 읽기만 한다."""
+    others = sql(db, "select string_agg(distinct coalesce(r.rolname, 'public') || ':' || a.privilege_type, ' ') from pg_class c "
+                     "cross join lateral aclexplode(c.relacl) a left join pg_roles r on r.oid = a.grantee "
+                     f"where c.oid = any(array{[f'public.{table}' for table in TABLES]}::regclass[]) and a.grantee <> c.relowner "
+                     "and coalesce(r.rolname, '') <> 'service_role' and coalesce(r.rolname, '') not like 'cs\\_api\\_%';")
+    assert all(grant.startswith("cs_backup_") and grant.endswith(":SELECT") for grant in others.split())

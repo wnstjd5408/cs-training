@@ -218,8 +218,10 @@ begin
   )
   insert into public.storage_delete_jobs (bucket, object_path) select p_bucket, storage_path from gone;
   get diagnostics v_expired = row_count;
-  select count(*) into v_held from public.note_image_uploads e where e.expires_at < now()
-     and exists (select 1 from public.notes n where strpos(n.body_markdown, 'note-image:' || e.image_key) > 0);
+  select count(*) into v_held from (
+    select 1 from public.note_image_uploads e where e.expires_at < now()
+       and exists (select 1 from public.notes n where strpos(n.body_markdown, 'note-image:' || e.image_key) > 0)
+     limit p_limit) h;
   delete from public.note_image_drafts d where d.draft_id in (
     select e.draft_id from public.note_image_drafts e where e.expires_at < now()
        and not exists (select 1 from public.note_image_uploads u where u.draft_id = e.draft_id)
