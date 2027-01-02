@@ -33,7 +33,7 @@ from app.auth import SessionUser, require_login
 from app.bedrock import AiCallError, AiConfigError, BedrockSettings, make_client
 from app.errors import FIELD_MESSAGES, ApiError
 from app.glossary import glossary_payload, study_date
-from app.glossary_spans import code_mask, hidden_ranges, markup_mask, normalize_key, visible_text
+from app.glossary_spans import code_mask, hidden_ranges, is_escaped, markup_mask, normalize_key, visible_text
 from app.rate_limit import AI_EXPLAIN, RateLimiter, get_rate_limiter
 from app.supabase import SupabaseClient, SupabaseConfigError, SupabaseUnavailable, get_supabase
 
@@ -59,6 +59,7 @@ _UUID_SHAPE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA
 # 문장 끝: 마침표·물음표·느낌표 뒤에 공백이나 끝이 오는 곳, 그리고 줄바꿈. 문장 부호가 없는 목록·제목은 줄 단위다.
 _SENTENCE_BREAK = re.compile(r"[.!?。！？]+(?=\s|$)|\n")
 _SPACES = re.compile(r"\s+")
+_CELL_BREAK = re.compile(r"<br\s*/?>", re.IGNORECASE)
 # 노트에서 고른 용어 끝에 붙어 오는 조사(MEG-272). 두 번 눌러 고르면 어절 전체가 잡힌다. 짧은 것부터 둬서 덜 뗀 후보를 먼저 본다.
 PARTICLES = ("은", "는", "이", "가", "을", "를", "의", "에", "로", "와", "과", "도", "만", "에서", "으로")
 
@@ -147,6 +148,22 @@ def _overlaps_hidden(hidden: list[tuple[int, int]], start: int, end: int) -> boo
     return any(low < end and start < high for low, high in hidden)
 
 
+def _split_cell_breaks(text: str, start: int, end: int, mask: bytearray) -> list[tuple[int, int]]:
+    """선택 범위를 표 칸 안의 <br>에서 나눈다. `|`가 없는 줄은 표의 행이 아니라서 <br>이 글자로 보인다."""
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    if "|" not in text[line_start : line_end if line_end >= 0 else len(text)]:
+        return [(start, end)]
+    ranges: list[tuple[int, int]] = []
+    low = start
+    for match in _CELL_BREAK.finditer(text, start, end):
+        if mask[match.start()] or is_escaped(text, match.start()):
+            continue
+        ranges.append((low, match.start()))
+        low = match.end()
+    return [*ranges, (low, end)]
+
+
 def pick_term_and_sentence(text: str, start: int, end: int) -> Picked | None:
     """저장된 본문에서 선택한 용어와 그 문장(최대 500자)을 서버가 자른다. 클라이언트가 보낸 문장은 쓰지 않는다.
 
@@ -160,7 +177,10 @@ def pick_term_and_sentence(text: str, start: int, end: int) -> Picked | None:
     mask = code_mask(text)
     # 용어는 화면에 보이는 글자로 맞춘다(MEG-272): 인라인 코드의 구분 백틱과 짝이 맞은 `*`는 화면에 없다. 두 번 눌러
     # 고르면 코드 밖의 조사까지 잡혀 "하이퍼바이저 `는"처럼 백틱이 낱말과 조사 사이에 끼기 때문이다.
-    label = unicodedata.normalize("NFC", _collapse(visible_text(text, start, end, mask, hidden, markup_mask(text))))
+    # 표 칸 안의 <br>은 화면에서 줄바꿈이라(MEG-434) 공백으로 읽는다. 코드 안의 <br>은 글자다.
+    markup = markup_mask(text)
+    pieces = [visible_text(text, low, high, mask, hidden, markup) for low, high in _split_cell_breaks(text, start, end, mask)]
+    label = unicodedata.normalize("NFC", _collapse(" ".join(pieces)))
     key = normalize_key(label)
     # 글자나 숫자가 하나도 없는 선택(기호·공백만)은 설명할 용어가 아니다. AI를 부르지 않는다.
     if not key or not any(char.isalnum() for char in label):

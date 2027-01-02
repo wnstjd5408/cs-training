@@ -1200,3 +1200,20 @@ def test_a_particle_after_a_space_is_not_stripped(client, fake, bedrock):
     assert response.status_code == 200, response.text
     assert {key for key, _ in fake.find_calls} == {"하이퍼바이저 는"}
     assert [call["term_key"] for call in fake.store_calls] == ["하이퍼바이저 는"]
+
+
+@pytest.mark.parametrize(
+    ("body", "selected", "label"),
+    [
+        ("| 이름 |\n| - |\n| 로드<br>밸런서 |", "로드<br>밸런서", "로드 밸런서"),
+        ("| 이름 |\n| - |\n| **로드**<BR /> 밸런서 |", "로드**<BR /> 밸런서", "로드 밸런서"),
+        ("| 이름 |\n| - |\n| 가 `a<br>b` 나 |", "a<br>b", "a<br>b"),  # 코드 안은 글자다
+        ("| 이름 |\n| - |\n| 끝\\\\<br>다음 |", "끝\\\\<br>다음", "끝\\ 다음"),  # 역슬래시 글자 뒤의 줄바꿈
+        ("표 밖의 로드<br>밸런서", "로드<br>밸런서", "로드<br>밸런서"),  # 표 밖은 화면에도 글자로 보인다
+    ],
+)
+def test_line_breaks_in_table_cells_are_spaces_in_the_label(body, selected, label):
+    start = body.index(selected)
+    picked = pick_term_and_sentence(body, start, start + len(selected))
+
+    assert picked.label == label

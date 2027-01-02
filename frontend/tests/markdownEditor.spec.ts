@@ -301,7 +301,7 @@ test('AC-6 점검 9 Tab은 들여쓰고 Shift+Tab은 내어쓰며, Esc 다음 Ta
   await page.keyboard.press('Shift+Tab')
   await expect(body(page)).not.toBeFocused()
   expect(await docOf(body(page))).toBe('- 하위')
-  await expect(page.getByText('Esc를 누른 뒤 Tab을 누르면 편집기에서 나가요.', { exact: false })).toBeVisible()
+  await expect(page.getByText('Esc를 누르면 표에서 나가고, 한 번 더 누른 뒤 Tab을 누르면 편집기에서 나가요.', { exact: false })).toBeVisible()
 })
 
 test('MEG-335 번호 목록: Enter·Tab·Shift+Tab·종류 바꾸기가 학습자 화면과 같은 번호와 단계를 만들고 한 번에 되돌아간다', async ({ page }) => {

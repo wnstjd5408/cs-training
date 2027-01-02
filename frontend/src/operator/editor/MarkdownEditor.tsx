@@ -23,8 +23,8 @@ const EDITOR_MESSAGES = {
   previewNote: '저장하지 않은 내용까지 보여요. 사전 용어 링크는 나오지 않아서 학습자 화면과 조금 달라요.',
   previewDrawing: '미리보기를 그리고 있어요.',
   // 서식 버튼 줄은 없앴다(MEG-322, 2026-12-02 캔버스 Version 174 승인). 서식은 기호·/ 메뉴·단축키·고른 글자 서식 메뉴로 넣는다.
-  hintWide: '줄 처음에 ## · - · 1. · [] · > 를 치거나 「/」를 눌러 서식을 골라요. 글자를 고르면 서식 메뉴가 떠요. Tab은 들여쓰기예요. Esc를 누른 뒤 Tab을 누르면 편집기에서 나가요.',
-  hintNarrow: '줄 처음에 ## · - · [] 를 치거나 「/」를 눌러 서식을 골라요. 글자를 고르면 서식 메뉴가 떠요.',
+  hintWide: '줄 처음에 ## · - · 1. · [] · > 를 치거나 「/」를 눌러 서식을 골라요. 글자를 고르면 서식 메뉴가 떠요. 표는 칸을 눌러 바로 고쳐요. Tab은 들여쓰기예요. Esc를 누르면 표에서 나가고, 한 번 더 누른 뒤 Tab을 누르면 편집기에서 나가요.',
+  hintNarrow: '줄 처음에 ## · - · [] 를 치거나 「/」를 눌러 서식을 골라요. 글자를 고르면 서식 메뉴가 떠요. 표는 칸을 눌러 바로 고쳐요.',
   loading: '편집기를 불러오고 있어요.',
   loadFailed: '편집기를 불러오지 못했어요. 저장된 본문은 그대로예요.',
   loadFailedHelp: '다시 시도해도 안 되면 페이지를 새로고침해 주세요.',
@@ -189,6 +189,12 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
     () => (slashActive === undefined ? null : { listId: `${pickerId}-list`, activeId: `${pickerId}-option-${slashActive}`, hintId: `${pickerId}-hint` }),
     [slashActive, pickerId],
   )
+
+  // 같은 안내를 다시 읽게 비운 뒤 다음 화면에서 다시 넣는다.
+  const showNotice = (text: string) => {
+    setNotice('')
+    window.requestAnimationFrame(() => setNotice(text))
+  }
 
   // 칩으로 연 목록은 포커스를 목록으로 옮긴다(aria-activedescendant로 고른 항목을 알린다).
   useEffect(() => {
@@ -403,10 +409,12 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
               value={value}
               onChange={onChange}
               maxLength={maxLength}
-              onTooLong={() => {
-                // 같은 안내를 다시 읽게 비운 뒤 다음 화면에서 다시 넣는다.
-                setNotice('')
-                window.requestAnimationFrame(() => setNotice(EDITOR_MESSAGES.tooLong(maxLength)))
+              onTooLong={() => showNotice(EDITOR_MESSAGES.tooLong(maxLength))}
+              onNotice={showNotice}
+              onAnnounce={setAnnounce}
+              barHeight={() => {
+                const element = control.bar.current
+                return element ? element.offsetHeight + (parseFloat(getComputedStyle(element).top) || 0) : 0
               }}
               onEdit={() => {
                 setNotice('')

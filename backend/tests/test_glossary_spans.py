@@ -492,6 +492,15 @@ def test_terms_in_and_around_bold_with_a_particle_keep_their_positions():
     assert [span.start for span in spans] == [4, 7, 26, 38]
 
 
+
+def test_line_breaks_in_table_cells_do_not_move_term_positions():
+    # 표 칸 안의 <br>은 화면에서만 줄바꿈이다(MEG-434). 서버 위치는 원문 그대로라 앞뒤 용어가 제자리이고, 줄을 넘어 한 용어로 잇지 않는다.
+    body = "😀 표\n\n| 이름 | 일 |\n| - | -- |\n| 해시<br>**TCP/IP**<br/>는 | 해<br>시 |\n\n해시"
+    spans = find_spans(body, TERMS)
+
+    assert cut(body, spans) == [(1, "해시"), (5, "TCP/IP"), (1, "해시")]
+
+
 # --- MEG-272: markup_mask (E09가 고른 용어를 화면 글자로 맞출 때 지우는 표시) ---
 
 

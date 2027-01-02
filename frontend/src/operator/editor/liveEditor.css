@@ -351,3 +351,344 @@
   font-family: var(--font-mono);
   font-size: 14px;
 }
+
+/* 표(MEG-434, 캔버스 F5-1b-v4-table-*, 메모 「너비 규칙」). 도구와 메뉴가 잘리지 않고 창을 따라 붙도록 편집 칸은 넘침을 숨기지 않는다.
+   본문 줄은 늘 접히고(lineWrapping) 넓은 표는 표 안에서만 움직여 가로 스크롤이 필요 없다. */
+.cm-lp-host .cm-scroller {
+  overflow: visible !important;
+}
+
+.cm-lp-host .cm-content {
+  min-width: 0;
+}
+
+/* 줄 높이를 재는 편집기가 틀리지 않게 바깥 간격은 여백(margin) 대신 안쪽 여백으로 둔다. */
+.cm-lp-tablebox {
+  position: relative;
+  padding: var(--space-2) 28px 0 0;
+  cursor: default;
+}
+
+/* 본문 첫 줄의 표는 위에 도구를 놓을 자리가 없어 늘 비워 둔다. */
+.cm-lp-tablebox:first-child {
+  padding-top: 56px;
+}
+
+.cm-lp-tablescroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 36px;
+}
+
+.cm-lp-tablegrid {
+  position: relative;
+}
+
+.cm-lp-tablegrid table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.cm-lp-tablegrid .cm-lp-tablefixed {
+  table-layout: fixed;
+}
+
+.cm-lp-tablegrid th,
+.cm-lp-tablegrid td {
+  min-width: 96px;
+  height: 42px;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--surface-300);
+  vertical-align: top;
+  cursor: text;
+}
+
+.cm-lp-tablegrid th {
+  background: var(--surface-200);
+  font-weight: 700;
+}
+
+.cm-lp-tablegrid code {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-300);
+}
+
+.cm-lp-tablegrid .cm-lp-tablerow > * {
+  background: var(--surface-300);
+}
+
+.cm-lp-tablegrid .cm-lp-tablerow code {
+  background: var(--surface-100);
+}
+
+.cm-lp-tablegrid .cm-lp-tablerow > :has(textarea) {
+  background: var(--surface-200);
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.cm-lp-tablegrid textarea {
+  display: block;
+  /* 위쪽에 붙은 저장 막대와 표 도구(52px)에 가리지 않는 곳까지 움직인다. */
+  scroll-margin: calc(var(--cm-lp-top, 4px) + 60px) 0 24px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  overflow: hidden;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  word-break: inherit;
+  overflow-wrap: inherit;
+}
+
+/* 열 사이 선: 보이는 선 2px, 잡는 폭 24px */
+.cm-lp-tableline {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 24px;
+  margin-left: -12px;
+  cursor: col-resize;
+  touch-action: none;
+  opacity: 0;
+}
+
+.cm-lp-tableline::before {
+  content: '';
+  position: absolute;
+  inset: 0 11px;
+  background: var(--ink);
+}
+
+.cm-lp-tableline span {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: -2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-sm);
+  background: var(--surface-100);
+  color: var(--ink);
+  pointer-events: none;
+}
+
+.cm-lp-tableline:hover,
+.cm-lp-tableline:active {
+  opacity: 1;
+}
+
+.cm-lp-tableadd {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-100);
+  color: var(--ink);
+  font: 600 16px/1 var(--font-sans);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.cm-lp-tableadd-row {
+  inset: calc(100% + 4px) 0 auto;
+  height: 24px;
+}
+
+.cm-lp-tableadd-column {
+  top: var(--space-2);
+  right: 0;
+  bottom: 36px;
+  width: 24px;
+}
+
+.cm-lp-tablebox:first-child .cm-lp-tableadd-column {
+  top: 56px;
+}
+
+.cm-lp-tableactive .cm-lp-tableadd {
+  opacity: 1;
+}
+
+.cm-lp-tableadd:hover {
+  opacity: 1;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--surface-100);
+}
+
+.cm-lp-tabledragging .cm-lp-tableadd,
+.cm-content[contenteditable='false'] .cm-lp-tableadd,
+.cm-content[contenteditable='false'] .cm-lp-tableline {
+  display: none;
+}
+
+/* 도구: 본문을 밀지 않고 표 위에 뜬다. 긴 표에서는 저장 막대 바로 아래에 붙는다. */
+.cm-lp-tabletools {
+  position: absolute;
+  inset: calc(var(--space-2) - 56px) 0 36px;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.cm-lp-tablebox:first-child .cm-lp-tabletools {
+  top: 0;
+}
+
+.cm-lp-tablebar,
+.cm-lp-tablemenu {
+  box-sizing: border-box;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-md);
+  background: var(--surface-200);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  pointer-events: auto;
+}
+
+.cm-lp-tablebar {
+  position: sticky;
+  top: var(--cm-lp-top, 4px);
+  display: inline-flex;
+  gap: var(--space-1);
+  padding: 3px;
+}
+
+/* 메뉴는 도구 줄과 함께 붙어 다닌다. 높이를 차지하지 않게 0으로 두고 넘쳐 그린다. */
+.cm-lp-tablemenu {
+  position: sticky;
+  top: calc(var(--cm-lp-top, 4px) + 56px);
+  width: 220px;
+  margin-top: 4px;
+  margin-bottom: -600px;
+  padding: var(--space-1);
+}
+
+.cm-lp-tablemenu-column {
+  width: 240px;
+  margin-left: 64px;
+}
+
+.cm-lp-tablebtn,
+.cm-lp-tableitem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: 600 14px/22px var(--font-sans);
+  cursor: pointer;
+}
+
+.cm-lp-tableitem {
+  justify-content: space-between;
+  width: 100%;
+  font-weight: 400;
+  text-align: left;
+}
+
+.cm-lp-tablebtn[aria-expanded='true'],
+.cm-lp-tablebtn:hover,
+.cm-lp-tableitem:hover:not([aria-disabled]),
+.cm-lp-tableitem[aria-checked='true'] {
+  background: var(--surface-300);
+}
+
+.cm-lp-tablebtn:focus-visible,
+.cm-lp-tableitem:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+
+.cm-lp-tableitem[aria-disabled] {
+  color: var(--ink-muted);
+  font-weight: 500;
+  cursor: default;
+}
+
+.cm-lp-tablegroup {
+  padding: var(--space-1) var(--space-3) 0;
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.cm-lp-tablemenu .cm-lp-selsep {
+  height: 1px;
+  margin: var(--space-1) 0;
+  background: var(--surface-300);
+}
+
+/* 원문으로 보이는 표 */
+.cm-lp-tabletag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--ink);
+  color: var(--ink-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.cm-lp-tabletag button {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 600 14px/22px var(--font-sans);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cm-lp-host .cm-line.cm-lp-rawtable {
+  border-left: 3px solid var(--ink);
+  padding-left: var(--space-3);
+}
+
+/* 휴대폰: 끌기와 +는 표의 가로 움직임과 겹쳐 두지 않는다. 행과 열은 도구에서 더한다. */
+@media (max-width: 767px) {
+  .cm-lp-tablebox {
+    padding-right: 0;
+  }
+
+  .cm-lp-tablescroll {
+    padding-bottom: var(--space-2);
+  }
+
+  .cm-lp-tabletools {
+    bottom: var(--space-2);
+  }
+
+  .cm-lp-tableadd,
+  .cm-lp-tableline {
+    display: none;
+  }
+
+  .cm-lp-tablemenu-column {
+    margin-left: 0;
+  }
+}
