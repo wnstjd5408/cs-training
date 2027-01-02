@@ -244,11 +244,22 @@ def test_ordinary_words_in_a_follow_up_do_not_bring_unrelated_notes(question):
     assert [p.title for p in found] == ["TCP"] * MAX_RESULTS
 
 
-@pytest.mark.parametrize("word", ["쓰기", "한도", "해지", "하한", "역할", "사용자", "구조체", "비교기", "추천기"])
+@pytest.mark.parametrize("word", ["쓰기", "한도", "해지", "하한", "역할", "사용자", "구조체", "비교기", "추천기", "흐름도"])
 def test_short_cs_words_are_topics_of_their_own(word):
     notes = [*FOLLOW_NOTES, note(8, f"# {word}\n{word} 문단", "다른 노트")]
     for question in (f"{word}는 뭐예요?", f"그럼 {word}는요?"):
         assert {p.source_id for p in search_notes(notes, question, context(recent_questions=ASKED))} == {"8"}
+
+
+def test_a_term_made_of_ordinary_words_stays_whole_through_a_chain():
+    notes = [note(n, f"# {name} 제어\n제어 제어 제어", f"{name} 제어") for n, name in enumerate(("혼잡", "접근", "동시성", "병행", "전송"), 1)]
+    notes.append(note(9, "# 흐름 제어\n흐름 제어", "흐름 제어"))
+    for recent in (("흐름 제어가 뭐예요?",), ("흐름 제어가 뭐예요?", "그건 왜 필요해요?")):
+        assert search_notes(notes, "왜요?", context(recent_questions=recent))[0].source_id == "9"
+    # 후속 질문의 "동작"은 앞 질문에 주제어가 있어도 주제가 아니다.
+    notes = [*FOLLOW_NOTES, note(8, "# 동작 방식\n이름을 주소로 바꾼다.", "DNS")]
+    found = search_notes(notes, "왜요?", context(recent_questions=(*ASKED, "그건 어떻게 동작해요?")))
+    assert {p.source_id for p in found} == {"1"}
 
 
 def test_thanks_between_questions_do_not_cut_the_topic():
