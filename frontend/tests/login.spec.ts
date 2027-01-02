@@ -159,12 +159,12 @@ const headerLogin = (page: Page) => page.getByRole('banner').getByRole('link', {
 const account = (page: Page) => page.getByRole('button', { name: /^내 계정/ })
 const urlPart = (page: Page) => page.evaluate(() => location.pathname + location.search + location.hash)
 
-for (const path of ['/notes/11?view=a%20b#part-2', '/?subject_id=1', '/quiz', '/favorites']) {
+for (const path of ['/notes/11?view=a%20b#part-2', '/?subject_id=1', '/quiz', '/quiz?tab=review', '/favorites']) {
   for (const email of ['member@example.test', 'operator@example.test']) {
     test(`MEG-407 AC-1 ${path}에서 ${email}로 로그인하면 같은 주소로 돌아간다`, async ({ page }) => {
       await page.goto(path)
       // 퀴즈는 방문자에게 로그인 안내 시트를 먼저 연다. 시트를 닫고 헤더의 로그인을 누른다.
-      if (path === '/quiz') {
+      if (path.startsWith('/quiz')) {
         const prompt = page.getByRole('dialog', { name: '로그인이 필요해요' })
         await expect(prompt).toBeVisible()
         await page.keyboard.press('Escape')

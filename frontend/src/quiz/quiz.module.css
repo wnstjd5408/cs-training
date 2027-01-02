@@ -1,0 +1,95 @@
+/* 오늘의 퀴즈 떠올려 보기(승인된 시안 QR2·QR4, MEG-425). 색과 간격은 tokens.css만 쓴다. */
+.srOnly { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.progress { margin: 0 0 var(--space-2); font-size: 14px; line-height: 22px; font-weight: 600; }
+.sub { margin: 0 0 var(--space-4); color: var(--ink-muted); font-size: 14px; line-height: 22px; }
+.bar { display: flex; gap: var(--space-1); margin-bottom: var(--space-4); }
+.bar span { flex: 1; height: 8px; border-radius: var(--radius-pill); background: var(--surface-300); }
+.bar .seen { background: var(--ink); }
+
+.card { padding: var(--space-4); border: 1px solid var(--surface-300); border-radius: var(--radius-md); background: var(--surface-200); }
+/* 카드 안에서 열리는 오류 신고 시트(dialog)에는 닿지 않게 하고, 아래의 클래스가 이기게 :where로 둔다 */
+:where(.card) :where(h2, h3, h4, p):where(:not(dialog *)) { margin: 0; }
+/* 코드가 옮긴 포커스다. 누를 수 있는 것이 아니라 링을 그리지 않는다 */
+.card [data-question]:focus, .card [data-focus]:focus, .state [data-question]:focus, .progress:focus { outline: none; }
+.badges { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
+.again { display: inline-flex; align-items: center; min-height: 26px; padding: 0 var(--space-3); border: 1px solid var(--ink); border-radius: var(--radius-pill); font-size: 13px; line-height: 18px; font-weight: 600; }
+.question { font-size: 18px; line-height: 28px; font-weight: 600; }
+.card .hint { margin-top: var(--space-2); color: var(--ink-muted); font-size: 14px; line-height: 22px; }
+.meta { color: var(--ink-muted); font-size: 13px; line-height: 18px; }
+.field { margin-top: var(--space-4); }
+
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: var(--space-4); }
+.report { margin-left: auto; }
+.quiet { border-color: var(--line-strong); gap: var(--space-1); }
+.link { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 44px; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; line-height: 22px; font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+
+.mine { min-width: 0; margin-top: var(--space-4); }
+.mine h3 { margin-bottom: var(--space-1); font-size: 13px; line-height: 18px; font-weight: 500; }
+.mine p { padding: var(--space-3); border: 1px solid var(--surface-300); border-radius: var(--radius-sm); background: var(--surface-100); font-size: 15px; line-height: 24px; white-space: pre-wrap; }
+
+/* AI가 만든 설명은 연필 점선 상자에 담는다 */
+.ai { margin-top: var(--space-4); padding: var(--space-4); border: 1px dashed var(--pencil); border-radius: var(--radius-sm); }
+.ai h3 { margin-bottom: var(--space-2); font-size: 15px; line-height: 22px; font-weight: 600; }
+.ai p + h3 { margin-top: var(--space-4); }
+.ai h4 { margin: var(--space-3) 0 var(--space-1); color: var(--ink-muted); font-size: 13px; line-height: 20px; font-weight: 600; }
+.ai p { font-size: 15px; line-height: 24px; white-space: pre-wrap; }
+.termRow { margin-top: var(--space-2); }
+
+.rate { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--surface-300); }
+.rate h3 { margin-bottom: var(--space-1); font-size: 15px; line-height: 22px; font-weight: 600; }
+.rate .compare { margin-bottom: var(--space-1); font-size: 14px; line-height: 22px; }
+.rate .meta { margin-bottom: var(--space-3); }
+.options { display: grid; gap: var(--space-2); }
+.option { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; min-height: 56px; padding: var(--space-2) var(--space-4); border: 1px solid var(--ink); border-radius: var(--radius-md); background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.option b { font-size: 15px; line-height: 22px; font-weight: 600; }
+.option span { color: var(--ink-muted); font-size: 13px; line-height: 18px; }
+.option:active { background: var(--surface-300); }
+.option[aria-pressed='true'] { background: var(--ink); color: var(--surface-100); }
+.option[aria-pressed='true'] span { color: inherit; }
+.option[aria-disabled='true'] { cursor: not-allowed; }
+.option[aria-disabled='true'][aria-pressed='false'] { border-color: var(--line-strong); color: var(--ink-muted); }
+
+.followup { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--surface-300); }
+.followup .hint:first-child { margin-top: 0; }
+.followup > .hint + .row { margin-top: var(--space-3); }
+.followupHead { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); }
+.followup > h3 { font-size: 17px; line-height: 26px; font-weight: 600; }
+
+.error { margin-top: var(--space-4); padding: var(--space-3) var(--space-4); border: 2px solid var(--ink); border-radius: var(--radius-md); background: var(--surface-200); font-size: 14px; line-height: 22px; }
+.followup > .error:first-child { margin-top: 0; }
+.move { display: flex; justify-content: space-between; gap: var(--space-3); margin-top: var(--space-4); }
+
+/* 마무리 화면은 제목과 설명을 더 붙인다 */
+.card .endNote { margin-top: var(--space-1); }
+
+/* 안내 상자: 만드는 중, 문제 없음, 만들지 못함 */
+.state { padding: var(--space-6) var(--space-4); border: 1px solid var(--surface-300); border-radius: var(--radius-md); background: var(--surface-200); }
+.state.failed { padding: var(--space-4); border: 2px solid var(--ink); }
+.state h2 { margin: 0; font-size: 18px; line-height: 28px; font-weight: 600; }
+.state.failed h2 { font-size: 17px; line-height: 26px; }
+.state p { margin: var(--space-1) 0 0; color: var(--ink-muted); font-size: 14px; line-height: 22px; }
+.skeleton { height: 16px; margin-top: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-300); }
+
+.openedCard { margin-top: var(--space-2); }
+
+.list { margin: 0; padding: 0; border-top: 1px solid var(--surface-300); list-style: none; }
+.endList { margin-top: var(--space-4); }
+.list > li { padding: var(--space-4) 0; border-bottom: 1px solid var(--surface-300); }
+.list h2, .list .name { margin: 0; font-size: 16px; line-height: 26px; font-weight: 600; }
+.list .meta { margin: var(--space-1) 0 0; }
+.list .row, .list .error { margin-top: var(--space-3); }
+
+@media (min-width: 1024px) {
+  .card { padding: var(--space-6); }
+  .question { font-size: 20px; line-height: 30px; }
+  .row { margin-top: var(--space-6); }
+  .termRow { margin-top: var(--space-2); }
+  .options { grid-template-columns: repeat(3, 1fr); gap: var(--space-3); }
+  .option { min-height: 64px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
+}
+
+.panel:focus {
+  outline: none;
+}

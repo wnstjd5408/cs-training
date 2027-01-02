@@ -1334,6 +1334,7 @@ async function setupQuiz(page: Page, options: { member?: boolean; respond: (n: n
   const calls = { count: 0 }
   await page.route('**/api/me', (route) => route.fulfill({ json: options.member === false ? { authenticated: false } : { authenticated: true, role: 'member', display_name: '합성 사용자' } }))
   await page.route('**/api/notes', (route) => route.fulfill({ json: { subjects: [], notes: [] } }))
+  await page.route('**/api/quiz/reviews', (route) => route.fulfill({ json: { items: [] } }))
   await page.route('**/api/quiz/today', async (route) => {
     calls.count += 1
     const reply = await options.respond(calls.count)
@@ -1344,8 +1345,8 @@ async function setupQuiz(page: Page, options: { member?: boolean; respond: (n: n
 }
 
 const quizItems = [
-  { id: 41, difficulty: '중', question: '합성 질문 1입니다.', answered: false, followups: [], can_request_followup: false },
-  { id: 42, difficulty: '하', question: '합성 질문 2입니다.', answered: true, your_answer: '합성 답변', correct_answer: '합성 정답', explanation: '합성 해설', followups: [], can_request_followup: false },
+  { id: 41, kind: 'new', term: null, difficulty: '중', question: '합성 질문 1입니다.', revealed: false, answered: false, rating: null, next_review_on: null, followups: [], can_request_followup: false },
+  { id: 42, kind: 'new', term: null, difficulty: '하', question: '합성 질문 2입니다.', revealed: true, answered: true, your_answer: '합성 답변', answered_on: '2026-10-23', correct_answer: '합성 정답', explanation: '합성 해설', rating: null, next_review_on: null, followups: [], can_request_followup: false },
 ]
 const ok = (body: unknown): QuizReply => ({ status: 200, json: body })
 const quizRetry = (page: Page) => page.getByRole('button', { name: '다시 시도' })
@@ -1354,19 +1355,19 @@ const quizRecheck = (page: Page) => page.getByRole('button', { name: '다시 확
 // AC-1~3: 여섯 상태는 모두 HTTP 200이고 각각 다른 화면으로 보인다.
 const QUIZ_STATES = [
   ['ready', { status: 'ready', quiz_date: '2026-10-23', items: quizItems }, '합성 질문 1입니다.', false],
-  ['not_open', { status: 'not_open' }, '오늘의 퀴즈는 아침 8시 30분부터 볼 수 있어요', true],
-  ['none', { status: 'none' }, '오늘 풀 퀴즈가 없어요', true],
+  ['not_open', { status: 'not_open' }, '지금 볼 수 있는 문제가 없어요', false],
+  ['none', { status: 'none' }, '오늘 풀 퀴즈가 없어요', false],
   ['generating', { status: 'generating', retry_after_seconds: 30 }, '퀴즈를 만드는 중이에요', false],
   ['failed', { status: 'failed' }, '오늘의 퀴즈를 만들지 못했어요', false],
   ['ai_limit_reached', { status: 'ai_limit_reached' }, '지금은 AI 사용 한도가 차서 퀴즈를 만들 수 없어요', true],
 ] as const
 
 for (const [name, body, text, canRecheck] of QUIZ_STATES) {
-  test(`E11 ${name}는 HTTP 200의 전용 화면으로 보이고 오류나 로그인 안내가 아니다`, async ({ page }) => {
+  test(`E11 ${name}는 HTTP 200의 전용 화면으로 보이고 로그인 안내가 아니다`, async ({ page }) => {
     const calls = await setupQuiz(page, { respond: () => ok(body) })
     await page.goto('/quiz')
     await expect(page.getByRole('heading', { name: text })).toBeVisible()
-    await expect(page.getByRole('alert')).toHaveCount(0) // 오류 안내가 아니다
+    await expect(page.getByRole('alert')).toHaveCount(name === 'failed' ? 1 : 0) // 시안에서 failed만 오류로 알린다(MEG-425)
     await expect(page.getByRole('dialog')).toHaveCount(0) // 로그인 안내가 아니다
     await expect(quizRecheck(page)).toHaveCount(canRecheck ? 1 : 0)
     await expect(quizRetry(page)).toHaveCount(0)
@@ -1382,20 +1383,20 @@ test('여섯 상태의 안내 문구는 서로 모두 다르다', () => {
 test('ready 응답에서 답한 문항의 정답·해설·내 답을 복원한다', async ({ page }) => {
   await setupQuiz(page, { respond: () => ok({ status: 'ready', quiz_date: '2026-10-23', items: quizItems }) })
   await page.goto('/quiz')
+  await page.getByRole('button', { name: '다음 문제' }).click()
   await expect(page.getByRole('heading', { name: '합성 질문 2입니다.' })).toBeVisible()
-  await expect(page.getByText('답함', { exact: true })).toHaveCount(1)
   for (const restored of ['합성 정답', '합성 해설', '합성 답변']) await expect(page.getByText(restored, { exact: true })).toBeVisible()
 })
 
-test('not_open·none에서 다시 확인을 누르면 다시 조회하고 08:30이 되어도 저절로 갱신하지 않는다', async ({ page }) => {
+test('not_open에서 오늘의 퀴즈를 누르면 다시 조회하고 08:30이 되어도 저절로 갱신하지 않는다', async ({ page }) => {
   await page.clock.install()
   const calls = await setupQuiz(page, { respond: (n) => n === 1 ? ok({ status: 'not_open' }) : ok({ status: 'ready', quiz_date: '2026-10-23', items: quizItems }) })
   await page.goto('/quiz')
-  await expect(page.getByRole('heading', { name: '오늘의 퀴즈는 아침 8시 30분부터 볼 수 있어요' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '지금 볼 수 있는 문제가 없어요' })).toBeVisible()
   await page.clock.fastForward(60 * 60 * 1000) // 한 시간이 지나도 저절로 다시 부르지 않는다
   await page.waitForTimeout(200)
   expect(calls.count).toBe(1)
-  await quizRecheck(page).click()
+  await page.getByRole('link', { name: '오늘의 퀴즈', exact: true }).click()
   await expect(page.getByRole('heading', { name: '합성 질문 1입니다.' })).toBeVisible()
   expect(calls.count).toBe(2)
 })
@@ -1470,7 +1471,7 @@ test('다시 확인을 누르면 요청이 하나만 나가고 응답 전에는 
   const held = gate()
   const calls = await setupQuiz(page, {
     respond: async (n) => {
-      if (n === 1) return ok({ status: 'none' })
+      if (n === 1) return ok({ status: 'ai_limit_reached' })
       await held.promise
       return ok({ status: 'ready', quiz_date: '2026-10-23', items: quizItems })
     },
@@ -1575,7 +1576,7 @@ for (const [name, body] of [
     const calls = await setupQuiz(page, { respond: (n) => n === 1 ? ok(body) : ok({ status: 'none' }) })
     await page.goto('/quiz')
     await expect(page.getByRole('alert')).toContainText('퀴즈를 불러오지 못했어요')
-    await expect(page.getByRole('heading', { level: 1, name: '오늘의 퀴즈' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: '퀴즈' })).toBeAttached()
     await quizRetry(page).click()
     await expect(page.getByRole('heading', { name: '오늘 풀 퀴즈가 없어요' })).toBeVisible()
     expect(calls.count).toBe(2)
@@ -1607,13 +1608,12 @@ test('ready의 문항 배열에 null·낯선 값이 섞여도 읽을 수 있는 
   page.on('pageerror', (error) => errors.push(error.message))
   await setupQuiz(page, {
     respond: (n) => n === 1
-      ? ok({ status: 'ready', quiz_date: '2026-10-23', items: [null, 7, { id: 'x' }, { ...quizItems[0], difficulty: 'constructor' }] })
+      ? ok({ status: 'ready', quiz_date: '2026-10-23', items: [null, 7, { id: 'x' }, { ...quizItems[1], followups: null }, quizItems[0]] })
       : ok({ status: 'ready', quiz_date: '2026-10-23', items: [null, {}] }),
   })
   await page.goto('/quiz')
   await expect(page.getByRole('heading', { name: '합성 질문 1입니다.' })).toBeVisible()
-  await expect(page.getByRole('main').getByRole('listitem')).toHaveCount(1)
-  await expect(page.getByText('난이도')).toHaveCount(0) // 모르는 난이도 값은 칩 없이 둔다
+  await expect(page.getByText('1문제 중 1번째')).toBeVisible()
   expect(errors).toEqual([])
   await page.reload() // 두 번째 응답(읽을 수 있는 문항 없음)을 받는다
   await expect(page.getByRole('alert')).toContainText('퀴즈를 불러오지 못했어요')
@@ -1622,13 +1622,13 @@ test('ready의 문항 배열에 null·낯선 값이 섞여도 읽을 수 있는 
 
 test('다시 확인을 누르면 포커스가 사라지지 않고 결과 영역에 남는다', async ({ page }) => {
   const held = gate()
-  await setupQuiz(page, { respond: async (n) => { if (n === 1) return ok({ status: 'none' }); await held.promise; return ok({ status: 'not_open' }) } })
+  await setupQuiz(page, { respond: async (n) => { if (n === 1) return ok({ status: 'ai_limit_reached' }); await held.promise; return ok({ status: 'not_open' }) } })
   await page.goto('/quiz')
   await quizRecheck(page).click()
   await expect(page.getByRole('heading', { name: '오늘의 퀴즈를 불러오는 중이에요' })).toBeVisible()
   await expect(page.locator('main > div[tabindex="-1"]')).toBeFocused()
   held.release()
-  await expect(page.getByRole('heading', { name: '오늘의 퀴즈는 아침 8시 30분부터 볼 수 있어요' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '지금 볼 수 있는 문제가 없어요' })).toBeVisible()
   await expect(page.locator('main > div[tabindex="-1"]')).toBeFocused()
 })
 
@@ -1788,13 +1788,15 @@ test('AC-1 퀴즈 카드에서 신고를 보내면 quiz_item 문항 id와 본문
     return route.fulfill({ status: 201, json: { id: 6, status: 'open' } })
   })
   await page.goto('/quiz')
-  const second = page.getByRole('main').getByRole('listitem').nth(1)
-  await second.getByRole('button', { name: '오류 신고' }).click()
+  await page.getByRole('button', { name: '다음 문제' }).click()
+  const second = page.getByRole('article', { name: '합성 질문 2입니다.' })
+  await second.getByRole('button', { name: '문제 오류 신고' }).click()
   await reportInput(page).fill('질문이 이상해요')
   await reportSubmit(page).click()
   await expect(reportSheet(page)).toBeHidden()
   await expect(second.getByRole('status').filter({ hasText: '신고가 접수됐어요' })).toBeVisible()
-  await expect(page.getByRole('main').getByRole('listitem').first().getByRole('status')).toHaveText('') // 다른 카드에는 안내가 없다
+  await page.getByRole('button', { name: '이전 문제' }).click()
+  await expect(page.getByText('신고가 접수됐어요')).toBeHidden() // 다른 문제에는 안내가 없다
   expect(calls).toEqual([{ target: { type: 'quiz_item', id: 42 }, body: '질문이 이상해요' }])
 })
 

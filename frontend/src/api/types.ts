@@ -112,22 +112,47 @@ export type ReportTarget = { type: 'ai_explanation' | 'quiz_item'; id: number }
 export type ReportRequest = { target: ReportTarget; body: string }
 export type ReportResponse = { id: number; status: string }
 
-// E11 POST /api/quiz/today. 여섯 상태는 모두 HTTP 200이다(6.3). 답하기 전 문항에는 정답·해설이 오지 않는다.
-// 답한 문항에는 your_answer·correct_answer·explanation·followups가 더 온다(재접속 때 진행 상황 복원).
-export type QuizItem = {
-  id: number
-  difficulty: string
-  question: string
-  answered: boolean
-  your_answer?: string
-  correct_answer?: string
-  explanation?: string
-  followups: { seq: number; question: string; answered: boolean }[]
-  can_request_followup: boolean
+// 설명을 본 뒤 스스로 고른 결과(E43)
+export type QuizRating = 'can_explain' | 'confused' | 'review_again'
+export type QuizTerm = { id: number; label: string; has_entry: boolean }
+
+// 설명을 본 문제에만 오는 값(E11·E12·E42). usage_note와 pitfall_note는 값이 있을 때만 온다.
+export type QuizExplanation = {
+  correct_answer: string
+  explanation: string
+  usage_note?: string
+  pitfall_note?: string
+  your_answer?: string | null
+  answered_on?: string | null
 }
 
+// E11 POST /api/quiz/today의 문제 하나. 설명을 보기 전(revealed: false)에는 정답·설명·내 답이 오지 않는다.
+// 난이도(difficulty)도 오지만 화면에 쓰지 않는다.
+export type QuizItem = {
+  id: number
+  // review는 전에 고른 결과 때문에 다시 나온 문제다
+  kind: 'new' | 'review'
+  question: string
+  term: QuizTerm | null
+  revealed: boolean
+  answered: boolean
+  rating: QuizRating | null
+  next_review_on: string | null
+  followups: { seq: number; question: string; answered: boolean }[]
+  can_request_followup: boolean
+} & Partial<QuizExplanation>
+
+// E42 POST /api/quiz/items/{id}/reveal
+export type QuizRevealResponse = { item_id: number; rating: QuizRating | null; next_review_on: string | null } & QuizExplanation
+// E43 PUT /api/quiz/items/{id}/rating
+export type QuizRatingResponse = { item_id: number; rating: QuizRating; next_review_on: string | null }
+
+// E44 GET /api/quiz/reviews. skipped면 다시 나온 날 설명을 봤지만 고르지 않은 문제다.
+export type QuizReview = { id: number; question: string; term: QuizTerm | null; rating: QuizRating; skipped: boolean; next_review_on: string }
+export type QuizReviewsResponse = { items: QuizReview[] }
+
 export type QuizTodayResponse =
-  | { status: 'ready'; quiz_date: string; items: QuizItem[] }
+  | { status: 'ready'; quiz_date: string; carried_over: boolean; items: QuizItem[] }
   | { status: 'not_open' }
   | { status: 'none' }
   | { status: 'generating'; retry_after_seconds?: number }

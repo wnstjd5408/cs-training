@@ -53,3 +53,8 @@ export function guidePath(slug: string): string {
 export function reportCorrectPath(reportId: number | string): string {
   return operatorPaths.reportCorrect.replace(':reportId', String(reportId))
 }
+
+// 퀴즈 화면의 "다시 볼 문제" 목록. itemId를 주면 그 문제를 연다.
+export function quizReviewsPath(itemId?: number): string {
+  return `${userPaths.quiz}?tab=review${itemId === undefined ? '' : `&item=${itemId}`}`
+}
