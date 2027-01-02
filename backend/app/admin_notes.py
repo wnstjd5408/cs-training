@@ -3,7 +3,8 @@
 import logging
 import re
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
@@ -36,6 +37,8 @@ class NoteFields(BaseModel):
     needs_review: StrictBool = False
     memo: StrictStr | None = None
     is_published: StrictBool = False
+    # 노트의 열이 아니다. 올린 이미지를 어느 초안에서 찾을지 정한다(_image_scope).
+    image_draft_id: UUID | None = None
 
     @field_validator("title", "body_markdown", "memo")
     @classmethod
@@ -58,6 +61,19 @@ class NoteFields(BaseModel):
         if value is not None and (not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value)):
             raise PydanticCustomError("date_format", "Expected YYYY-MM-DD")
         return value
+
+
+def _image_scope(body: NoteFields, user: SessionUser) -> dict[str, Any]:
+    """저장하면서 연결할 이미지의 범위(노트 이미지 API spec v0.3 4절).
+
+    번호가 있으면 그 초안의 이미지만, null이면 아무것도 연결하지 않는다. 값이 아예 없으면 초안 번호를 모르는 화면이므로
+    같은 운영자가 올린 이미지를 연결한다. 어느 경우든 본문에 키가 있는 이미지만 연결한다.
+    """
+    return {
+        "owner_id": user.user_id,
+        "draft_id": str(body.image_draft_id) if body.image_draft_id is not None else None,
+        "any_draft": "image_draft_id" not in body.model_fields_set,
+    }
 
 
 class CreateNote(NoteFields):
@@ -112,8 +128,12 @@ def create_note(
     limiter: RateLimiter = Depends(get_rate_limiter),
 ):
     limiter.check(WRITE, f"user:{user.user_id}")
-    saved = supabase.create_note(body.model_dump(mode="json"))
-    return {"id": saved["id"], "revision": saved["revision"]}
+    saved = supabase.create_note(body.model_dump(mode="json", exclude={"image_draft_id"}), **_image_scope(body, user))
+    if saved["status"] == "already_saved":
+        raise ApiError("conflict", "draft_already_saved", stage="db",
+                       saved_note={"note_id": saved["id"], "revision": saved["revision"]})
+    # 본문에 있지만 연결하지 못한 올린 이미지가 있어도 저장은 막지 않고 키만 알린다(T5).
+    return {key: saved[key] for key in ("id", "revision", "missing_images")}
 
 
 @router.patch("/{note_id}", summary="E17 update or publish a note")
@@ -127,12 +147,13 @@ def update_note(
     target = _note_id(note_id)
     # 대상 확인과 쓰기는 하나의 RPC다. 제한을 먼저 세어 DB 호출을 제한한다.
     limiter.check(WRITE, f"user:{user.user_id}")
-    result = supabase.update_note(target, body.model_dump(mode="json", exclude_unset=True, exclude={"expected_revision"}), body.expected_revision)
+    fields = body.model_dump(mode="json", exclude_unset=True, exclude={"expected_revision", "image_draft_id"})
+    result = supabase.update_note(target, fields, body.expected_revision, **_image_scope(body, user))
     if result["status"] == "not_found":
         raise ApiError("not_found", stage="db")
     if result["status"] == "stale_revision":
         raise ApiError("conflict", "stale_revision", stage="db")
-    return {key: result[key] for key in ("id", "revision", "is_published")}
+    return {key: result[key] for key in ("id", "revision", "is_published", "missing_images")}
 
 
 @router.delete("/{note_id}", status_code=204, summary="E18 delete a note")

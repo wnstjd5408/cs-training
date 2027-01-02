@@ -8,6 +8,10 @@ import pytest
 from app.supabase import SupabaseClient, SupabaseConfigError, SupabaseUnavailable
 
 
+OWNER = "00000000-0000-0000-0000-000000000001"
+DRAFT = "00000000-0000-4000-8000-0000000000d1"
+
+
 def client_for(responses, bucket="note-images"):
     seen = []
     def handler(request):
@@ -29,22 +33,25 @@ def test_read_uses_explicit_operator_columns_and_no_published_filter():
     assert "is_published" not in params
 
 
-def test_create_is_one_insert_with_representation():
-    client, seen = client_for([httpx.Response(201, json=[{"id": 7, "revision": 1}])])
-    assert client.create_note({"title": "합성", "is_published": False}) == {"id": 7, "revision": 1}
+def test_create_saves_and_links_images_in_one_rpc():
+    saved = {"status": "ok", "id": 7, "revision": 1, "missing_images": []}
+    client, seen = client_for([httpx.Response(200, json=saved)])
+    fields = {"title": "합성", "is_published": False}
+    assert client.create_note(fields, owner_id=OWNER, draft_id=DRAFT, any_draft=False) == saved
     assert len(seen) == 1
     assert seen[0].method == "POST"
-    assert seen[0].url.path == "/rest/v1/notes"
-    assert seen[0].url.params["select"] == "id,revision"
-    assert seen[0].headers["prefer"] == "return=representation"
-    assert json.loads(seen[0].content)["is_published"] is False
+    assert seen[0].url.path == "/rest/v1/rpc/note_create_with_images"
+    assert json.loads(seen[0].content) == {
+        "p_fields": fields, "p_owner_id": OWNER, "p_draft_id": DRAFT, "p_any_draft": False}
 
 
 def test_update_uses_single_atomic_rpc_with_expected_revision():
     client, seen = client_for([httpx.Response(200, json={"status": "stale_revision"})])
-    assert client.update_note(7, {"title": "new"}, 2) == {"status": "stale_revision"}
-    assert seen[0].url.path == "/rest/v1/rpc/note_update"
-    assert json.loads(seen[0].content) == {"p_note_id": 7, "p_fields": {"title": "new"}, "p_expected_revision": 2}
+    assert client.update_note(7, {"title": "new"}, 2, owner_id=OWNER, draft_id=None, any_draft=True) == {"status": "stale_revision"}
+    assert seen[0].url.path == "/rest/v1/rpc/note_update_with_images"
+    assert json.loads(seen[0].content) == {
+        "p_note_id": 7, "p_fields": {"title": "new"}, "p_expected_revision": 2,
+        "p_owner_id": OWNER, "p_draft_id": None, "p_any_draft": True}
     assert len(seen) == 1
 
 
@@ -160,8 +167,13 @@ def test_empty_retry_does_not_call_storage():
     assert len(seen) == 1
 
 
-@pytest.mark.parametrize("method", ["update", "delete"])
+@pytest.mark.parametrize("method", ["create", "update", "delete"])
 def test_unexpected_rpc_result_fails_closed(method):
     client, _ = client_for([httpx.Response(200, json={"status": "unknown"})])
     with pytest.raises(SupabaseConfigError):
-        client.update_note(1, {}, None) if method == "update" else client.delete_note(1)
+        if method == "create":
+            client.create_note({}, owner_id=OWNER, draft_id=None, any_draft=True)
+        elif method == "update":
+            client.update_note(1, {}, None, owner_id=OWNER, draft_id=None, any_draft=True)
+        else:
+            client.delete_note(1)

@@ -12,6 +12,12 @@ from app.rate_limit import WRITE
 from app.supabase import SupabaseConfigError, SupabaseUnavailable, get_supabase
 from support import FakeSupabase, cookie, origin
 
+OPERATOR = "00000000-0000-0000-0000-000000000001"
+DRAFT = "00000000-0000-4000-8000-0000000000d1"
+MISSING = "up-" + "0" * 32
+# 초안 번호를 보내지 않는 지금 화면의 저장: 같은 운영자가 올린 이미지를 연결한다.
+OLD_SCREEN = {"owner_id": OPERATOR, "draft_id": None, "any_draft": True}
+
 
 @pytest.fixture
 def setup():
@@ -29,8 +35,8 @@ def setup():
         "note_images": [], "notion_page_id": "must-not-leak", "imported_at": "must-not-leak",
     }
     fake.get_admin_note = Mock(return_value=note)
-    fake.create_note = Mock(return_value={"id": 1, "revision": 1})
-    fake.update_note = Mock(return_value={"status": "ok", "id": 1, "revision": 2, "is_published": True})
+    fake.create_note = Mock(return_value={"status": "ok", "id": 1, "revision": 1, "missing_images": []})
+    fake.update_note = Mock(return_value={"status": "ok", "id": 1, "revision": 2, "is_published": True, "missing_images": []})
     fake.delete_note = Mock(return_value={"status": "ok", "jobs": []})
     fake.retry_note_image_deletions = Mock()
     app = FastAPI()
@@ -69,11 +75,11 @@ def test_origin_is_required_before_mutation(setup, method):
     fake.delete_note.assert_not_called()
 
 
-def test_create_defaults_to_private_and_returns_only_id_revision(setup):
+def test_create_defaults_to_private_and_returns_only_the_contract(setup):
     client, fake, _ = setup
     response = request(client, "POST", body={"title": "합성"})
     assert response.status_code == 201
-    assert response.json() == {"id": 1, "revision": 1}
+    assert response.json() == {"id": 1, "revision": 1, "missing_images": []}
     payload = fake.create_note.call_args.args[0]
     assert payload["is_published"] is False
     assert payload["body_markdown"] == ""
@@ -85,16 +91,16 @@ def test_patch_preserves_omitted_fields_and_explicit_null(setup):
     client, fake, _ = setup
     response = request(client, "PATCH", body={"memo": None, "is_published": True, "expected_revision": 1})
     assert response.status_code == 200
-    assert response.json() == {"id": 1, "revision": 2, "is_published": True}
-    fake.update_note.assert_called_once_with(1, {"memo": None, "is_published": True}, 1)
+    assert response.json() == {"id": 1, "revision": 2, "is_published": True, "missing_images": []}
+    fake.update_note.assert_called_once_with(1, {"memo": None, "is_published": True}, 1, **OLD_SCREEN)
 
 
 def test_patch_empty_and_date_payload(setup):
     client, fake, _ = setup
     assert request(client, "PATCH", body={}).status_code == 200
-    fake.update_note.assert_called_with(1, {}, None)
+    fake.update_note.assert_called_with(1, {}, None, **OLD_SCREEN)
     assert request(client, "PATCH", body={"studied_on": "2026-11-03"}).status_code == 200
-    fake.update_note.assert_called_with(1, {"studied_on": "2026-11-03"}, None)
+    fake.update_note.assert_called_with(1, {"studied_on": "2026-11-03"}, None, **OLD_SCREEN)
 
 
 @pytest.mark.parametrize("status,http,detail", [("stale_revision", 409, "stale_revision"), ("not_found", 404, None)])
@@ -124,6 +130,9 @@ def test_patch_maps_rpc_results(setup, status, http, detail):
     ({"studied_on": "2026-02-30"}, "studied_on", "invalid_format"),
     ({"studied_on": 0}, "studied_on", "invalid_format"),
     ({"memo": "x\x00"}, "memo", "invalid_format"),
+    ({"image_draft_id": "not-a-uuid"}, "image_draft_id", "invalid_format"),
+    ({"image_draft_id": ""}, "image_draft_id", "invalid_format"),
+    ({"image_draft_id": 1}, "image_draft_id", "invalid_format"),
 ])
 def test_invalid_create_never_writes(setup, body, name, reason):
     client, fake, _ = setup
@@ -227,3 +236,41 @@ def test_real_app_registers_all_four_routes():
     schema = app.openapi()["paths"]
     assert "post" in schema["/api/admin/notes"]
     assert {"get", "patch", "delete"} <= schema["/api/admin/notes/{note_id}"].keys()
+
+
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+@pytest.mark.parametrize("sent,draft_id,any_draft", [
+    ({"image_draft_id": DRAFT}, DRAFT, False), ({"image_draft_id": None}, None, False), ({}, None, True),
+])
+def test_image_draft_id_decides_which_images_are_linked(setup, method, sent, draft_id, any_draft):
+    client, fake, _ = setup
+    assert request(client, method, body={"title": "합성", **sent}).status_code in (200, 201)
+    call = (fake.create_note if method == "POST" else fake.update_note).call_args
+    assert call.kwargs == {"owner_id": OPERATOR, "draft_id": draft_id, "any_draft": any_draft}
+    # 노트의 열이 아니므로 저장할 필드에는 들어가지 않는다.
+    assert all("image_draft_id" not in arg for arg in call.args if isinstance(arg, dict))
+
+
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+def test_missing_images_do_not_block_saving(setup, method):
+    client, fake, _ = setup
+    (fake.create_note if method == "POST" else fake.update_note).return_value["missing_images"] = [MISSING]
+    response = request(client, method, body={"title": "합성", "body_markdown": f"![](note-image:{MISSING})"})
+    assert response.status_code in (200, 201)
+    assert response.json()["missing_images"] == [MISSING]
+
+
+def test_create_from_a_saved_draft_points_to_the_existing_note(setup):
+    client, fake, _ = setup
+    fake.create_note.return_value = {"status": "already_saved", "id": 7, "revision": 1}
+    response = request(client, "POST", body={"title": "합성", "image_draft_id": DRAFT})
+    assert response.status_code == 409
+    error = response.json()["error"]
+    assert (error["code"], error["detail"], error["note_id"], error["revision"]) == ("conflict", "draft_already_saved", 7, 1)
+
+
+def test_other_conflicts_carry_no_note_reference(setup):
+    client, fake, _ = setup
+    fake.update_note.return_value = {"status": "stale_revision"}
+    error = request(client, "PATCH", body={"title": "x", "expected_revision": 1}).json()["error"]
+    assert "note_id" not in error and "revision" not in error

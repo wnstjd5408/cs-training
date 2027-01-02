@@ -282,21 +282,32 @@ class SupabaseClient:
         })
         return rows[0] if rows else None
 
-    def create_note(self, fields: dict[str, Any]) -> dict[str, Any]:
-        response = self._db_request(
-            "POST", "/notes", params={"select": "id,revision"}, json=fields,
-            headers={**self._db_headers(), "Prefer": "return=representation"},
-        )
-        if response.status_code != 201:
-            raise SupabaseConfigError(f"notes insert status {response.status_code}")
-        return response.json()[0]
+    def create_note(
+        self, fields: dict[str, Any], *, owner_id: str, draft_id: str | None, any_draft: bool
+    ) -> dict[str, Any]:
+        """E16: 노트를 만들고 본문에 있는 올린 이미지를 한 트랜잭션에서 연결한다(MEG-437).
 
-    def update_note(self, note_id: int, fields: dict[str, Any], expected_revision: int | None) -> dict[str, Any]:
-        result = self.rpc("note_update", {
+        draft_id가 있으면 그 초안의 이미지만, any_draft면 owner_id가 올린 이미지를 초안과 상관없이 연결한다.
+        둘 다 아니면 연결하지 않는다. 이미 노트가 된 초안이면 만들지 않고 status already_saved로 그 노트를 준다.
+        """
+        result = self.rpc("note_create_with_images", {
+            "p_fields": fields, "p_owner_id": str(uuid.UUID(owner_id)), "p_draft_id": draft_id, "p_any_draft": any_draft,
+        })
+        if not isinstance(result, dict) or result.get("status") not in ("ok", "already_saved"):
+            raise SupabaseConfigError("unexpected note_create_with_images result")
+        return result
+
+    def update_note(
+        self, note_id: int, fields: dict[str, Any], expected_revision: int | None,
+        *, owner_id: str, draft_id: str | None, any_draft: bool,
+    ) -> dict[str, Any]:
+        """E17: 고치기에 성공했을 때만 이미지를 연결한다. draft_id와 any_draft의 뜻은 create_note와 같다."""
+        result = self.rpc("note_update_with_images", {
             "p_note_id": int(note_id), "p_fields": fields, "p_expected_revision": expected_revision,
+            "p_owner_id": str(uuid.UUID(owner_id)), "p_draft_id": draft_id, "p_any_draft": any_draft,
         })
         if not isinstance(result, dict) or result.get("status") not in ("ok", "not_found", "stale_revision"):
-            raise SupabaseConfigError("unexpected note_update result")
+            raise SupabaseConfigError("unexpected note_update_with_images result")
         return result
 
     def _note_bucket(self) -> str:

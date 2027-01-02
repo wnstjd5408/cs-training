@@ -113,13 +113,14 @@ def read_note(
     if note is None:
         raise ApiError("not_found", stage="db")
 
-    rows = note["note_images"]
+    body = note["body_markdown"]
+    # 본문에서 뺀 이미지는 행이 남아 있어도 주소를 주지 않는다(MEG-437). DB 함수 note_images_attach와 같은 비교다.
+    rows = [row for row in note["note_images"] if f"note-image:{row['notion_block_id']}" in body]
     if rows:
         # 노트 한 번 열기는 이미지 장수와 상관없이 1회로 센다(1.8). 이미지가 없으면 발급하지 않으니 세지 않는다.
         # 속도 제한(6번)은 부작용(사전 조회·서명) 앞이다.
         limiter.check(SIGNED_URL, f"user:{user.user_id}" if user else ip_key)
 
-    body = note["body_markdown"]
     # 사전 용어 전체(id 기준 키셋 페이지네이션, MEG-141). 안전장치 상한에 닿으면 supabase.py가 오류 로그를 남긴다.
     term_rows = supabase.list_glossary_terms()
     terms = {row["id"]: row for row in term_rows}

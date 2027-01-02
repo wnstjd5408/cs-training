@@ -34,6 +34,8 @@ CATALOG: dict[tuple[str, str | None], tuple[int, str]] = {
     ("conflict", "followup_limit_reached"): (409, "The follow-up limit for this question has been reached"),
     ("conflict", "in_progress"): (409, "The same request is already in progress"),
     ("conflict", "stale_revision"): (409, "The note has changed since it was loaded"),
+    # E16(MEG-437): 이 이미지 초안은 이미 노트로 저장됐다. note_id와 만들 때의 revision을 함께 준다.
+    ("conflict", "draft_already_saved"): (409, "This draft has already been saved as a note"),
     ("conflict", "result_unavailable"): (409, "The result is no longer available; send a new request"),
     ("conflict", "email_exists"): (409, "An account with this email already exists"),
     # CS Agent(API spec v0.2 2.1). E31: 이미 끝난 턴은 중단할 수 없다.
@@ -78,6 +80,7 @@ class ApiError(Exception):
         retry_after_seconds: int | None = None,
         stage: str | None = None,
         turn_id: str | None = None,
+        saved_note: dict[str, int] | None = None,
     ):
         if (code, detail) not in CATALOG:
             raise ValueError(f"unknown error: {code}/{detail}")
@@ -90,6 +93,8 @@ class ApiError(Exception):
         self.stage = stage
         # CS Agent E29의 409 in_progress에만 싣는 진행 중 턴 id(CS Agent spec v0.2 2절)
         self.turn_id = turn_id
+        # E16의 409 draft_already_saved에만 싣는 {"note_id", "revision"}(노트 이미지 API spec v0.3 4절)
+        self.saved_note = saved_note
 
 
 def new_request_id() -> str:
@@ -108,6 +113,7 @@ def error_body(
     fields: list[dict[str, str]] | None = None,
     retry_after_seconds: int | None = None,
     turn_id: str | None = None,
+    saved_note: dict[str, int] | None = None,
 ) -> tuple[int, dict, dict[str, str]]:
     """(HTTP 상태, 오류 본문, 헤더). E29 스트림의 error 이벤트도 같은 본문을 쓴다."""
     status, message = CATALOG[(code, detail)]
@@ -123,6 +129,8 @@ def error_body(
         headers["Retry-After"] = str(retry_after_seconds)
     if turn_id is not None:
         error["turn_id"] = turn_id
+    if saved_note is not None:
+        error.update(saved_note)
     return status, {"error": error}, headers
 
 
@@ -134,9 +142,11 @@ def build_error_response(
     fields: list[dict[str, str]] | None = None,
     retry_after_seconds: int | None = None,
     turn_id: str | None = None,
+    saved_note: dict[str, int] | None = None,
 ) -> JSONResponse:
     status, body, headers = error_body(
-        request_id, code, detail, fields=fields, retry_after_seconds=retry_after_seconds, turn_id=turn_id
+        request_id, code, detail, fields=fields, retry_after_seconds=retry_after_seconds, turn_id=turn_id,
+        saved_note=saved_note,
     )
     return JSONResponse(body, status_code=status, headers=headers)
 
@@ -205,6 +215,7 @@ async def handle_api_error(request: Request, exc: ApiError) -> JSONResponse:
         fields=exc.fields,
         retry_after_seconds=exc.retry_after_seconds,
         turn_id=exc.turn_id,
+        saved_note=exc.saved_note,
     )
 
 
