@@ -35,6 +35,7 @@ from app.agent_output import (
     max_prompt_tokens,
     mermaid_allowed,
     parse_output,
+    without_citations,
 )
 from app.agent_retrieval import Paragraph
 from app.ai_ledger import estimate_input_tokens
@@ -262,6 +263,18 @@ def test_parse_answered_inside_json_fence_without_figures():
         ("~~~\nls\n~~~ [1][2].", "~~~\nls\n~~~\n[1][2].", (1, 2)),
         ("- 항목\n  ```\n  ls\n  ``` [1]", "- 항목\n  ```\n  ls\n  ```\n  [1]", (1,)),
         ("```\na\n``` [1]\n글\n```\nb[0]\n``` [2]", "```\na\n```\n[1]\n글\n```\nb[0]\n```\n[2]", (1, 2)),
+        # 쉼표나 괄호로 묶은 인용, 목록 기호와 같은 줄에서 연 블록, 빈 블록.
+        ("```\nls\n``` [1], [2]\n설명 [2]", "```\nls\n```\n[1], [2]\n설명 [2]", (1, 2)),
+        ("```\nls\n``` ([1])\n설명 [2]", "```\nls\n```\n([1])\n설명 [2]", (1, 2)),
+        ("- ```bash\n  ls\n  ``` [1]\n  설명 [2]", "- ```bash\n  ls\n  ```\n  [1]\n  설명 [2]", (1, 2)),
+        ("1. ```bash\n   ls\n   ```\n   설명 [1]", "1. ```bash\n   ls\n   ```\n   설명 [1]", (1,)),
+        ("```\n``` [1]\n설명 [2]", "```\n```\n[1]\n설명 [2]", (1, 2)),
+        # 번호 목록과 구분선이 옮긴 인용에 붙어 뜻이 바뀌지 않게 빈 줄을 넣는다.
+        ("```\nls\n``` [1]\n2. 둘째 [2]", "```\nls\n```\n[1]\n\n2. 둘째 [2]", (1, 2)),
+        ("```\nls\n``` [1]\n---\n글", "```\nls\n```\n[1]\n\n---\n글", (1,)),
+        # 마크다운 예제를 담은 블록과, 기호가 섞인 줄은 중간에서 닫지 않는다.
+        ("```markdown\n```bash\nls\n``` [9]\n```\n설명 [1]", "```markdown\n```bash\nls\n``` [9]\n```\n설명 [1]", (1,)),
+        ("```\nx\n```~~~\na[7]\n```\n설명 [1]", "```\nx\n```~~~\na[7]\n```\n설명 [1]", (1,)),
         # 백틱 네 개로 닫거나 한 줄에서 열고 닫아도 뒤의 인용을 놓치지 않는다. 본문은 그대로 둔다.
         ("````\n```\na[0]\n``` [9]\n````\n설명 [1]", "````\n```\na[0]\n``` [9]\n````\n설명 [1]", (1,)),
         ("```\nls\n````\n설명 [1]", "```\nls\n````\n설명 [1]", (1,)),
@@ -288,6 +301,11 @@ def test_numbers_inside_code_are_still_not_citations(body):
     with pytest.raises(OutputInvalid) as caught:
         _parse({"state": "answered", "sections": [{"body": body}]})
     assert caught.value.reason == "no_citation"
+
+
+def test_removing_citations_keeps_code_and_covers_the_closing_fence_line():
+    text = "```\na[1]\n``` [1]\n설명 [1][2] `b[1]`"
+    assert without_citations(text, {1}) == "```\na[1]\n```\n\n설명[2] `b[1]`"
 
 
 def test_a_corrected_sentence_keeps_citations_on_the_closing_fence_line():
