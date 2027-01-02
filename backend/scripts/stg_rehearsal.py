@@ -79,6 +79,9 @@ TRACES = (
     ("favorites", {"user_id": _ALL_USERS}),
     ("favorite_events", {"user_id": _ALL_USERS}),
     ("note_favorites", {"user_id": _ALL_USERS}),
+    # 이 도구는 이미지를 올리지 않으므로 언제나 0이다.
+    ("note_image_drafts", {"owner_id": _ALL_USERS}),
+    ("note_image_uploads", {"owner_id": _ALL_USERS}),
     ("quiz_sets", {"user_id": _ALL_USERS}),
     ("quiz_item_progress", {"user_id": _ALL_USERS}),
     ("quiz_days", {"user_id": _ALL_USERS}),

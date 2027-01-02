@@ -186,18 +186,42 @@ def test_largest_bigint_id_is_looked_up(client, fake):
 
 def test_missing_storage_object_is_left_out_and_logged(client, fake, caplog):
     fake.notes[0]["images"].append({"notion_block_id": "blk-2", "storage_path": "notes/11/gone.png", "alt": None})
+    fake.notes[0]["body_markdown"] += " ![](note-image:blk-2)"
 
     with caplog.at_level(logging.WARNING, logger="app.notes"):
         response = read(client, PUBLIC_NOTE)
 
     assert response.status_code == 200
     assert set(response.json()["images"]) == {"blk-1"}
-    assert response.json()["body_markdown"] == BODY
+    assert response.json()["body_markdown"] == fake.notes[0]["body_markdown"]
     assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
         ("WARNING", "stage=storage note_id=11 unsigned_images=1 of 2")
     ]
     # 로그에 저장 경로를 남기지 않는다.
     assert "gone.png" not in caplog.text
+
+
+@pytest.mark.parametrize("token", [None, "member-token", "operator-token"])
+def test_images_removed_from_the_body_get_no_url_and_no_warning(client, fake, caplog, token):
+    fake.notes[0]["images"] += [
+        {"notion_block_id": "blk-2", "storage_path": "notes/11/blk-2.png", "alt": None},
+        {"notion_block_id": "up-" + "a" * 32, "storage_path": "notes/uploads/gone.png", "alt": None},
+    ]
+    fake.stored_images.add("notes/11/blk-2.png")
+    with caplog.at_level(logging.WARNING):
+        response = read(client, PUBLIC_NOTE, token)
+    assert set(response.json()["images"]) == {"blk-1"}
+    assert fake.sign_calls == [(["notes/11/blk-1.png"], SIGNED_URL_SECONDS)]
+    assert "unsigned_images" not in caplog.text
+
+
+def test_note_whose_images_all_left_the_body_does_not_sign_or_count(client, fake):
+    fake.notes[0]["body_markdown"] = "이미지를 모두 뺐다"
+    for _ in range(SIGNED_URL.limit + 1):
+        response = read(client, PUBLIC_NOTE)
+        assert response.status_code == 200
+        assert response.json()["images"] == {}
+    assert fake.sign_calls == []
 
 
 def test_no_image_signed_at_all_is_logged_as_error(client, fake, caplog):
@@ -234,6 +258,7 @@ def test_db_outage_is_503(client, fake):
 
 def test_images_sharing_one_storage_path_are_signed_once(client, fake):
     fake.notes[0]["images"].append({"notion_block_id": "blk-2", "storage_path": "notes/11/blk-1.png", "alt": None})
+    fake.notes[0]["body_markdown"] += " ![](note-image:blk-2)"
 
     response = read(client, PUBLIC_NOTE)
 
@@ -259,6 +284,7 @@ def test_public_read_limit_is_per_ip_and_counted_before_the_db(client, fake):
 
 def test_signed_url_limit_is_per_user_and_counts_one_per_note_open(client, fake):
     fake.notes[0]["images"].append({"notion_block_id": "blk-2", "storage_path": "notes/11/blk-2.png", "alt": None})
+    fake.notes[0]["body_markdown"] += " ![](note-image:blk-2)"
     for _ in range(SIGNED_URL.limit):
         assert read(client, PUBLIC_NOTE, "member-token").status_code == 200
 

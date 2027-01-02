@@ -25,6 +25,8 @@ SPEC_MESSAGES = [
     ("conflict", "followup_limit_reached", 409, "The follow-up limit for this question has been reached"),
     ("conflict", "in_progress", 409, "The same request is already in progress"),
     ("conflict", "stale_revision", 409, "The note has changed since it was loaded"),
+    # 노트 이미지 API spec v0.3 4절(MEG-437, E16)
+    ("conflict", "draft_already_saved", 409, "This draft has already been saved as a note"),
     ("conflict", "result_unavailable", 409, "The result is no longer available; send a new request"),
     ("conflict", "email_exists", 409, "An account with this email already exists"),
     # CS Agent API spec v0.2 2.1(MEG-234)

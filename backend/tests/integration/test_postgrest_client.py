@@ -325,14 +325,58 @@ def test_note_reads(stack, client):
     assert client.list_published_note_bodies() == [{"id": public, "revision": 1, "title": "공개", "body_markdown": "본문 공개"}]
 
 
+def new_upload(stack, owner, draft, letter):
+    """올리기를 마쳤지만 아직 노트에 연결되지 않은 이미지."""
+    key = "up-" + letter * 32
+    stack.sql(f"insert into public.note_image_drafts (draft_id, owner_id, expires_at) values ('{draft}', '{owner}', now() + interval '7 days') on conflict do nothing;"
+              "insert into public.note_image_uploads (image_key, owner_id, request_id, draft_id, storage_path, source_sha256, status, expires_at) "
+              f"values ('{key}', '{owner}', '{uuid.uuid4()}', '{draft}', 'notes/uploads/{key}.png', '{letter * 64}', 'ready', now() + interval '7 days');")
+    return key
+
+
+def test_note_saves_link_uploaded_images(stack, client):
+    owner, draft, other_draft = new_user(stack, "operator"), str(uuid.uuid4()), str(uuid.uuid4())
+    mine, other = new_upload(stack, owner, draft, "a"), new_upload(stack, owner, other_draft, "b")
+    body = f"![](note-image:{mine}) ![](note-image:{other})"
+    linked = lambda note: sorted(row["notion_block_id"] for row in client.get_note(note, True)["note_images"])
+
+    # null: 연결하지 않고 저장한다.
+    unlinked = client.create_note({"title": "연결 안 함", "body_markdown": body}, owner_id=owner, draft_id=None, any_draft=False)
+    assert unlinked["status"] == "ok" and sorted(unlinked["missing_images"]) == [mine, other]
+    assert linked(unlinked["id"]) == []
+
+    # 번호: 그 초안의 이미지만 연결하고, 같은 초안으로 다시 만들면 기존 노트를 준다.
+    saved = client.create_note({"title": "초안", "body_markdown": body}, owner_id=owner, draft_id=draft, any_draft=False)
+    assert saved["missing_images"] == [other]
+    assert linked(saved["id"]) == [mine]
+    assert client.create_note({"title": "다시"}, owner_id=owner, draft_id=draft, any_draft=False) == {
+        "status": "already_saved", "id": saved["id"], "revision": 1}
+
+    # 고치기: null이면 연결하지 않고, 번호를 주면 그 초안의 이미지를 연결한다.
+    updated = client.update_note(saved["id"], {"title": "null"}, 1, owner_id=owner, draft_id=None, any_draft=False)
+    assert updated["missing_images"] == [other]
+    updated = client.update_note(saved["id"], {"title": "번호"}, None, owner_id=owner, draft_id=other_draft, any_draft=False)
+    assert updated["missing_images"] == []
+    assert linked(saved["id"]) == [mine, other]
+
+    # 값 없음: 초안 번호를 모르는 화면이 저장해도 같은 운영자의 이미지만 연결한다.
+    late = new_upload(stack, owner, draft, "c")
+    foreign = new_upload(stack, new_user(stack, "operator"), str(uuid.uuid4()), "d")
+    fields = {"body_markdown": f"{body} ![](note-image:{late}) ![](note-image:{foreign})"}
+    updated = client.update_note(saved["id"], fields, None, owner_id=owner, draft_id=None, any_draft=True)
+    assert updated["missing_images"] == [foreign]
+    assert linked(saved["id"]) == [mine, other, late]
+
+
 def test_note_writes_and_image_deletion_jobs(stack, client):
-    created = client.create_note({"title": "새 노트", "body_markdown": "처음"})
+    old_screen = {"owner_id": new_user(stack, "operator"), "draft_id": None, "any_draft": True}
+    created = client.create_note({"title": "새 노트", "body_markdown": "처음"}, **old_screen)
     note = created["id"]
-    assert created == {"id": note, "revision": 1}
-    assert client.update_note(note, {"body_markdown": "둘", "is_published": True}, 1) == {
-        "status": "ok", "id": note, "revision": 2, "is_published": True}
-    assert client.update_note(note, {"title": "x"}, 1) == {"status": "stale_revision"}
-    assert client.update_note(note + 100, {"title": "x"}, None) == {"status": "not_found"}
+    assert created == {"status": "ok", "id": note, "revision": 1, "missing_images": []}
+    assert client.update_note(note, {"body_markdown": "둘", "is_published": True}, 1, **old_screen) == {
+        "status": "ok", "id": note, "revision": 2, "is_published": True, "missing_images": []}
+    assert client.update_note(note, {"title": "x"}, 1, **old_screen) == {"status": "stale_revision"}
+    assert client.update_note(note + 100, {"title": "x"}, None, **old_screen) == {"status": "not_found"}
 
     stack.sql("insert into public.note_images (note_id, notion_block_id, storage_path) values "
               f"({note}, 'a', 'n/a.png'), ({note}, 'b', 'n/b.png');")
