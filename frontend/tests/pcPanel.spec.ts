@@ -221,7 +221,7 @@ async function loginAsMember(page: Page) {
   await page.getByLabel('이메일').fill('member@example.test')
   await page.getByLabel('비밀번호').fill('example-password')
   await page.getByRole('button', { name: '로그인' }).click()
-  await expect(page).toHaveURL(/\/quiz$/)
+  await expect(page).toHaveURL(/\/$/)
   // 가짜 로그인 상태는 메모리에만 있어 새로 고치지 않고 앱 안에서 경로를 옮긴다
   await page.evaluate(() => {
     history.pushState({}, '', '/notes/11')
@@ -362,10 +362,10 @@ test.describe('1100px(PC와 태블릿 사이)', () => {
     await page.goto('/notes/11')
     await term(page).click()
     await expect(panel(page)).toBeVisible()
-    const article = await box(page.locator('article'))
     const rect = await box(panel(page))
-    expect(article.x + article.width).toBeLessThanOrEqual(rect.x)
-    expect(Math.round(article.width)).toBeGreaterThan(400)
+    // 사이드바가 0.2초 동안 접히며 본문이 옮겨 간다(MEG-398)
+    await expect.poll(async () => { const article = await box(page.locator('article')); return article.x + article.width }).toBeLessThanOrEqual(rect.x)
+    expect(Math.round((await box(page.locator('article'))).width)).toBeGreaterThan(400)
   })
 })
 

@@ -75,3 +75,14 @@ export const menu = (page: Page) => page.getByRole('listbox')
 // 글자를 고르면 뜨는 서식 메뉴(MEG-322: 서식 버튼 줄 대신). 버튼 이름은 「굵게 (Ctrl+B)」처럼 단축키가 붙는다.
 export const selectionMenu = (page: Page) => page.getByRole('toolbar', { name: '고른 글자 서식' })
 export const tool = (page: Page, name: string) => selectionMenu(page).getByRole('button', { name: new RegExp(`^${name} \\(`) })
+
+// 「편집 / 미리보기」 전환(MEG-432). 미리보기에서는 편집 칸이 숨겨지므로, 확인한 뒤 편집으로 돌아와 이어서 친다.
+export const previewOf = (page: Page) => page.getByRole('region', { name: '미리보기', exact: true })
+export const switchTo = (page: Page, name: '편집' | '미리보기') =>
+  page.getByRole('radiogroup', { name: '보기', exact: true }).getByRole('radio', { name, exact: true }).check()
+export async function inPreview(page: Page, check: (preview: Locator) => Promise<void>, name = '본문') {
+  await switchTo(page, '미리보기')
+  await check(previewOf(page))
+  await switchTo(page, '편집')
+  await withView(editor(page, name), (view) => view.focus())
+}

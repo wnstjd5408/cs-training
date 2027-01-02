@@ -80,7 +80,7 @@ DB 조회 엔드포인트가 아직 없으면 실제 연결 검증은 미완료�
 
 ## 배포와 운영 반영
 
-staging의 CI 이후 배포 구성·활성화 설정·전환/실패 절차는 [staging CD](staging-cd.md)를 따른다. 해당 구성은 `main`과 `staging`의 Git 자동 배포를 끄며, 활성화 변수와 Environment를 준비하기 전에는 새 staging 배포를 만들지 않는다. Production 및 PR Preview와 구분한다.
+stg와 운영은 AWS(ECS)에서 돌고, 배포 방법은 [AWS 앱 배포](app-deploy.md)를 따른다. Vercel은 2026-12-29에 운영을 AWS로 옮긴 뒤 새로 배포하지 않는다(MEG-369). Vercel staging 배포 job은 2026-12-30에 지웠다(MEG-385). 아래 Vercel 설정은 운영을 되돌릴 때를 위해 남겨 두었다.
 
 루트 [`vercel.json`](../vercel.json)은 Services(Beta)로 `frontend/`의 Vite와 `backend/`의 FastAPI를 함께 배포한다. 함수 지역 설정값은 `hnd1`이며 실제 실행 지역은 배포·런타임 정보로 별도 확인한다. `/api/*` 경로는 그대로 백엔드에 전달한다. `/health`도 백엔드로, 나머지는 프론트로 연결한다. 프론트의 깊은 경로는 `index.html`로 연결한다.
 
@@ -127,7 +127,7 @@ DB를 옮기는 날처럼 앱의 모든 쓰기와 DB 호출을 멈춰야 할 때
 1. **Settings → Environment Variables**에서 대상 환경에 `MAINTENANCE_MODE`를 `1`로 등록한다. 타입은 Config다. 운영은 **Production**, 스테이징은 **Preview**의 Git Branch `staging`이다.
 2. 그 환경의 새 배포를 만든다.
    - Production: 지금 운영 중인 배포와 같은 커밋으로 다시 배포한다.
-   - **staging: `staging`에 새 커밋이 병합돼야 한다.** CD는 같은 커밋의 배포가 이미 있으면 새로 만들지 않고 그 배포를 다시 쓴다(`.github/scripts/staging_cd.py`). 환경변수만 바꾸고 CD를 다시 실행하면 성공으로 끝나도 점검 모드는 켜지지 않는다.
+   - staging: Vercel staging은 더 배포하지 않는다(MEG-385). AWS stg는 아래 ECS 절차를 따른다.
 
 **ECS**
 
@@ -210,7 +210,7 @@ Vercel의 옛 배포는 고유 주소로 계속 열려 있다. 그 주소로 들
 2. 막을 환경을 고른다. 운영은 **Production**, 스테이징은 **Preview**의 Git Branch `staging`이다. 두 환경은 따로 켜고 끈다. Preview 공통값만 바꾸면 운영에는 반영되지 않는다.
 3. 그 환경의 새 배포를 만든다. 환경변수 변경은 기존 배포에 소급 적용되지 않는다(위 "환경변수 설정" 4번).
    - Production: 지금 운영 중인 배포와 같은 커밋으로 다시 배포한다.
-   - staging: 배포는 [staging CD](staging-cd.md)의 규칙을 따른다. 대시보드에서 수동으로 만든 배포는 CD가 사람 확인 대상으로 본다(같은 문서 "실행 계약").
+   - AWS(stg·운영): `CS_AGENT_DISABLED`는 `infra/app/terraform.tfvars`의 `app_settings`에, `VITE_CS_AGENT_DISABLED`는 GitHub Environment `app-deploy-<env>`의 변수에 넣는다. Terraform을 적용한 뒤 앱을 다시 배포한다([AWS 앱 배포](app-deploy.md)). Vercel staging은 더 배포하지 않는다(MEG-385).
 4. 아래 "적용 확인"을 한다.
 5. 환경, 시각, 배포 ID, 확인 결과를 내부 배포 기록에 남긴다. 값과 쿠키는 기록하지 않는다.
 

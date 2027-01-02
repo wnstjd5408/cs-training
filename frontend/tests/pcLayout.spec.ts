@@ -19,7 +19,8 @@ async function box(locator: Locator) {
 test.describe('1280px(PC)', () => {
   test.use({ viewport: PC })
 
-  test('AC-1 노트 읽기: 본문 열이 최대 640px로 용어 설명 자리(오른쪽 480px)를 뺀 영역의 가운데에 놓인다(MEG-372)', async ({ page }) => {
+  test('AC-1 노트 읽기: 본문 열이 최대 640px로 용어 설명 자리(오른쪽 480px)를 뺀 영역의 가운데에 놓인다(MEG-372, 사이드바를 접었을 때)', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('note-list.sidebar', 'closed'))
     await page.goto('/notes/11')
     const article = page.locator('article')
     await expect(article).toBeVisible()
@@ -34,29 +35,13 @@ test.describe('1280px(PC)', () => {
     await expect(backLink(page)).toBeVisible()
     const header = await box(page.getByRole('banner'))
     expect(Math.round(header.width)).toBe(await clientWidth(page))
-    expect(Math.round((await box(appName(page))).x)).toBeLessThan(40)
+    expect((await box(appName(page))).x).toBeLessThan(100) // 왼쪽에는 사이드바 버튼(44px)만 있다(MEG-398)
     // 앱 이름이 "목록"보다 왼쪽에 있다
     expect((await box(appName(page))).x).toBeLessThan((await box(backLink(page))).x)
     await expect(page.getByRole('banner').getByRole('link', { name: '로그인' })).toBeVisible()
   })
 
-  // 1200px부터는 왼쪽 사이드바 배치다(MEG-374, noteListSidebar.spec.ts).
-  test('노트 목록(1200px 미만): 헤더는 앱 이름만, 본문 열은 720px 가운데이고 과목 칩과 "오늘의 퀴즈"가 한 줄에 있다', async ({ page }) => {
-    await page.setViewportSize({ width: 1199, height: 800 })
-    await page.goto('/')
-    await expect(page.getByRole('heading', { level: 1, name: '과목' })).toBeVisible()
-    await expect(appName(page)).toBeVisible()
-    await expect(backLink(page)).toHaveCount(0)
-    const header = await box(page.getByRole('banner'))
-    expect(Math.round(header.width)).toBe(await clientWidth(page))
-    const column = await box(page.getByRole('main'))
-    expect(Math.round(column.width)).toBeLessThanOrEqual(720)
-    expect(Math.abs(column.x - ((await clientWidth(page)) - column.width) / 2)).toBeLessThanOrEqual(2)
-    const chip = await box(page.getByRole('group', { name: '과목 선택' }).getByRole('button', { name: '전체' }))
-    const quiz = await box(page.getByRole('button', { name: '오늘의 퀴즈' }).or(page.getByRole('link', { name: '오늘의 퀴즈' })).first())
-    expect(Math.abs((chip.y + chip.height / 2) - (quiz.y + quiz.height / 2))).toBeLessThanOrEqual(6) // 같은 줄
-    expect(quiz.x).toBeGreaterThan(chip.x + chip.width) // 오른쪽 끝 쪽
-  })
+  // 노트 목록의 배치(사이드바, 1024px 미만의 과목 칩)는 noteListSidebar.spec.ts가 본다(MEG-374·MEG-398).
 })
 
 test.describe('1023px(모바일 경계)와 1024px(PC 시작)', () => {

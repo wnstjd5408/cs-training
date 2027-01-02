@@ -11,10 +11,6 @@ import pytest
 from app.supabase import SupabaseClient, SupabaseConfigError, SupabaseUnavailable
 
 USER_ID = "00000000-0000-4000-8000-00000000000a"
-ITEM_FK = {
-    "code": "23503",
-    "message": 'insert or update on table "quiz_answers" violates foreign key constraint "quiz_answers_item_id_fkey"',
-}
 
 
 def recording_client(responses):
@@ -41,7 +37,7 @@ def test_the_item_is_read_through_an_inner_join_on_the_users_own_set():
     assert params["id"] == "eq.7"
     assert params["quiz_sets.user_id"] == f"eq.{USER_ID}"
     assert "quiz_sets!inner(user_id)" in params["select"]
-    assert "quiz_answers(user_answer)" in params["select"]
+    assert "quiz_answers(user_answer,answered_at)" in params["select"]
     assert "quiz_followups(seq,question,user_answer)" in params["select"]
     assert params["quiz_followups.order"] == "seq.asc"
     assert params["limit"] == "1"
@@ -62,58 +58,71 @@ def test_the_item_read_rejects_a_malformed_user_id_before_any_request():
 # --- save_quiz_answer ---
 
 
-def test_saving_an_answer_inserts_ignoring_a_duplicate_primary_key_and_returns_the_row():
-    client, seen = recording_client([httpx.Response(201, json=[{"user_answer": "내 답"}])])
-    assert client.save_quiz_answer(7, "내 답") == "내 답"
+@pytest.mark.parametrize("outcome", ["stored", "same", "already_answered", "already_revealed", "not_found"])
+def test_saving_an_answer_calls_the_function_with_the_owner_and_returns_its_outcome(outcome):
+    client, seen = recording_client([httpx.Response(200, json=outcome)])
+    assert client.save_quiz_answer(USER_ID, 7, "내 답") == outcome
     request = seen[0]
-    assert request.method == "POST" and request.url.path == "/rest/v1/quiz_answers"
-    assert request.headers["prefer"] == "resolution=ignore-duplicates,return=representation"
-    assert dict(request.url.params) == {"select": "user_answer"}
-    assert json.loads(request.content) == {"item_id": 7, "user_answer": "내 답"}
-    assert len(seen) == 1
-
-
-def test_a_duplicate_is_ignored_and_the_stored_answer_is_read_back():
-    client, seen = recording_client([httpx.Response(201, json=[]), httpx.Response(200, json=[{"user_answer": "먼저 낸 답"}])])
-    assert client.save_quiz_answer(7, "내 답") == "먼저 낸 답"
-    read = seen[1]
-    assert read.method == "GET" and read.url.path == "/rest/v1/quiz_answers"
-    assert dict(read.url.params) == {"item_id": "eq.7", "select": "user_answer", "limit": "1"}
-
-
-def test_an_ignored_duplicate_whose_row_vanished_is_none():
-    client, _ = recording_client([httpx.Response(201, json=[]), httpx.Response(200, json=[])])
-    assert client.save_quiz_answer(7, "내 답") is None
-
-
-def test_a_missing_item_foreign_key_is_none():
-    client, seen = recording_client([httpx.Response(409, json=ITEM_FK)])
-    assert client.save_quiz_answer(7, "내 답") is None
+    assert request.method == "POST" and request.url.path == "/rest/v1/rpc/quiz_answer_item"
+    assert json.loads(request.content) == {"p_user_id": USER_ID, "p_item_id": 7, "p_answer": "내 답"}
     assert len(seen) == 1
 
 
 @pytest.mark.parametrize(
     "response",
     [
-        httpx.Response(409, json={"code": "23503", "message": "other foreign key"}),
-        httpx.Response(409, json={"code": "23505", "message": "duplicate key"}),
-        httpx.Response(409, json={"code": "23514", "message": "quiz_answers_user_answer_length_check"}),
+        httpx.Response(200, json="unexpected"),
+        httpx.Response(200, json=None),
         httpx.Response(401, json={"message": "secret-detail"}),
-        httpx.Response(403),
+        httpx.Response(404, json={"message": "no such function"}),
         httpx.Response(400, json={"message": "bad"}),
     ],
 )
-def test_other_save_rejections_are_configuration_errors_without_the_server_message(response):
+def test_other_save_responses_are_configuration_errors_without_the_server_message(response):
     client, _ = recording_client([response])
     with pytest.raises(SupabaseConfigError) as raised:
-        client.save_quiz_answer(7, "내 답")
+        client.save_quiz_answer(USER_ID, 7, "내 답")
     assert "secret-detail" not in str(raised.value)
 
 
 def test_a_server_outage_while_saving_is_unavailable():
     client, _ = recording_client([httpx.Response(503)])
     with pytest.raises(SupabaseUnavailable):
-        client.save_quiz_answer(7, "내 답")
+        client.save_quiz_answer(USER_ID, 7, "내 답")
+
+
+# --- 떠올려 보기(MEG-424) ---
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda c: c.reveal_quiz_item(USER_ID, 7, "2027-01-04"),
+        lambda c: c.rate_quiz_item(USER_ID, 7, "confused", "2027-01-04", "2027-01-04"),
+        lambda c: c.remove_quiz_review(USER_ID, 7, "2027-01-04"),
+    ],
+)
+@pytest.mark.parametrize("body", ["unexpected", None, [], [{"outcome": "unexpected", "next_review_on": None}]])
+def test_unexpected_recall_function_results_are_configuration_errors(call, body):
+    client, _ = recording_client([httpx.Response(200, json=body)])
+    with pytest.raises(SupabaseConfigError):
+        call(client)
+
+
+def test_the_prompt_choice_only_fills_an_empty_row_when_the_day_already_exists():
+    client, seen = recording_client([httpx.Response(201, json=[]), httpx.Response(204)])
+    client.save_quiz_prompt(USER_ID, "2027-01-04", "later", "2027-01-04T00:00:00+00:00")
+    assert seen[0].headers["prefer"] == "resolution=ignore-duplicates,return=representation"
+    assert seen[1].method == "PATCH"
+    assert dict(seen[1].url.params) == {
+        "user_id": f"eq.{USER_ID}", "quiz_date": "eq.2027-01-04", "prompt_closed_at": "is.null"}
+
+
+@pytest.mark.parametrize("responses", [[httpx.Response(401)], [httpx.Response(201, json=[]), httpx.Response(401)]])
+def test_a_rejected_prompt_choice_is_a_configuration_error(responses):
+    client, _ = recording_client(responses)
+    with pytest.raises(SupabaseConfigError):
+        client.save_quiz_prompt(USER_ID, "2027-01-04", "later", "2027-01-04T00:00:00+00:00")
 
 
 # --- save_followup_answer ---

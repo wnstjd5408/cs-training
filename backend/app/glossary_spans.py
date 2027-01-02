@@ -19,6 +19,8 @@
   (left/right-flanking, 열고 닫는 짝 맞추기, 3의 배수 규칙) 중 `*`만 따라 짝이 맞은 구분 문자를 숨김으로 표시한다.
   그래서 `**A**`에서 용어 `A*`는 일치하지 않고 짧은 용어 `A`가 일치한다. 짝이 없는 `*`(`2 * 3`, `A* 설명`),
   백슬래시로 이스케이프된 `*`, 코드 안의 `*`는 화면에 보이는 글자라 그대로 찾는다.
+- 별이 두세 개면 `**출처(Origin)**는`처럼 안쪽이 문장부호이고 바깥에 한글이 붙어도 강조로 본다(MEG-430).
+  CommonMark에 더한 규칙이며 화면(frontend/src/notes/hangulStrong.ts)과 같아야 한다. 함께 고친다.
 - 한계: `_` 강조는 다루지 않는다. 강조는 줄 단위로 짝을 맞춘다(줄바꿈 하나로도 블록이 바뀐다는 위 규칙과 같다). 줄을 넘는
   강조(`**A` 줄바꿈 `B**`)는 짝이 맞지 않아 글자로 남는다. 링크 글자 안의 중첩·`<em>` 같은 HTML은 다루지 않는다.
   한 줄에서 짝을 찾는 거꾸로 훑기는 가까운 여는 묶음 100개까지만 본다(그보다 먼 짝은 글자로 남는다).
@@ -341,8 +343,13 @@ def _is_space(char: str) -> bool:
 
 
 def _is_punctuation(char: str) -> bool:
-    # CommonMark 0.31: 유니코드 P(문장부호)·S(기호) 범주.
-    return char != "" and unicodedata.category(char)[0] in "PS"
+    # CommonMark 0.31: 유니코드 P(문장부호)·S(기호) 범주. 이모지처럼 UTF-16으로 두 칸인 글자는 화면의 파서가 반쪽씩 읽어
+    # 문장부호로 보지 않으므로 똑같이 뺀다.
+    return char != "" and char <= "\uffff" and unicodedata.category(char)[0] in "PS"
+
+
+# 한글. 화면의 hangulStrong.ts와 같은 범위다.
+_HANGUL = re.compile("[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
 
 
 def _emphasis_delimiters(text: str, skip) -> list[int]:
@@ -381,6 +388,9 @@ def _line_emphasis_delimiters(text: str, start: int, end: int, skip) -> list[int
         after_space, after_punct = _is_space(after), _is_punctuation(after)
         left = not after_space and (not after_punct or before_space or before_punct)
         right = not before_space and (not before_punct or after_space or after_punct)
+        if run_end - index in (2, 3):
+            left = left or bool(after_punct and _HANGUL.match(before))
+            right = right or bool(before_punct and _HANGUL.match(after))
         runs.append([index, run_end - index, run_end - index, left, right, 0, 0])
         index = run_end
 

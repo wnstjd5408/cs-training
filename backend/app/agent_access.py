@@ -14,6 +14,7 @@ E28~E32와 E29 재생·스트림은 모두 이 모듈로 권한을 확인하고 
   노트는 근거로 쓰지 않으므로 같은 기준이다. 위키 출처(source_kind wiki, `glossary:{term_id}`)는 그 사전 항목이 지금 있어야
   보인다(설계 3.2: glossary_entries 행이 있고 terms.source = 'glossary'). 항목을 지우면 회수이고, 다시 등록하면 다시 보인다
   (가림은 저장하지 않으므로). 위키 출처의 판정은 위키 플래그와 관계없다. 모르는 종류와 모양이 틀린 source_id는 보이지 않는다.
+  웹 출처(source_kind web, MEG-389)는 외부의 공개 문서라 회수를 확인하지 않고 언제나 보인다. 웹 플래그를 꺼도 같다.
 - 실행 만료(spec 3.1): 읽을 때 lease_expires_at이 지난 running 턴을 failed(interrupted)로 바꾼다(expire_running_turns).
 
 로그에는 턴 id·단계·오류 코드만 남긴다. 질문·답변·노트 원문은 남기지 않는다.
@@ -25,9 +26,11 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from app import session
 from app.agent_retrieval import wiki_enabled
+from app.agent_web_search import web_search_enabled
 from app.agent_wiki_search import parse_wiki_ref
 from app.auth import SessionUser
 from app.errors import ApiError
@@ -45,6 +48,8 @@ SELECTION_PREVIEW_CHARS = 100
 TURN_POLL_SECONDS = 2
 # 실행 만료 판정의 여유(초). 만료 시각은 DB 시계로 쓰이고 비교는 앱 시계로 하므로 두 시계 차이를 흡수한다. 제안값이다.
 EXPIRY_GRACE_SECONDS = 5
+# 웹 발췌를 응답에 싣는 기간(초). DB의 정리 작업은 하루 한 번이라 그 사이에도 여기서 뺀다(웹 근거 답변 API spec v0.3 7절).
+WEB_EXCERPT_SECONDS = 30 * 86_400
 
 
 def path_uuid(value: str) -> str:
@@ -223,12 +228,14 @@ def source_checker(
     """출처 한 개가 지금 보이는지 판정하는 함수를 만든다. notes는 출처 노트의 지금 상태(get_note_states), wiki는 출처 사전
     항목의 지금 상태(get_wiki_entry_states, 있는 항목만)다.
 
-    노트 출처는 공개이고 존재할 때만 보인다(역할 무관). 위키 출처는 그 사전 항목이 지금 있을 때만 보인다. 모르는 종류는
-    보이지 않는다.
+    노트 출처는 공개이고 존재할 때만 보인다(역할 무관). 위키 출처는 그 사전 항목이 지금 있을 때만 보인다. 웹 출처는 언제나
+    보인다. 모르는 종류는 보이지 않는다.
     """
     wiki = wiki or {}
 
     def visible(source: dict[str, Any]) -> bool:
+        if source.get("source_kind") == "web":
+            return True
         if source.get("source_kind") == "wiki":
             term_id = wiki_source_term(source)
             return term_id is not None and term_id in wiki
@@ -339,6 +346,11 @@ def turn_payload(turn: dict[str, Any], hidden: Hidden | None) -> dict[str, Any]:
         payload["step"] = turn["step"]
     if turn.get("finished_at") is not None:
         payload["finished_at"] = turn["finished_at"]
+    if turn.get("web_requested"):
+        payload["web"] = web_payload(turn)
+    elif web_search_enabled():
+        # 웹 검색을 켜지 않은 질문. 플래그가 꺼진 배포의 응답은 웹 검색이 생기기 전과 같게 둔다(MEG-389 AC-7).
+        payload["web"] = None
     if hidden is not None:
         payload["hidden"] = hidden.payload()
     elif turn["status"] == "completed" and isinstance(turn.get("result"), dict):
@@ -346,11 +358,49 @@ def turn_payload(turn: dict[str, Any], hidden: Hidden | None) -> dict[str, Any]:
         result = {key: value for key, value in turn["result"].items() if key != "sources"}
         sources = turn.get("ai_turn_sources") or []
         if sources:
-            result["sources"] = [source_payload(source) for source in sorted(sources, key=lambda s: s["ref"])]
+            show_web_excerpt = not _web_excerpt_expired(turn)
+            result["sources"] = [
+                web_source_payload(source, show_web_excerpt) if source["source_kind"] == "web" else source_payload(source)
+                for source in sorted(sources, key=lambda s: s["ref"])
+            ]
         payload["result"] = result
     elif turn["status"] == "completed":
         # 저장한 결과의 모양이 틀렸다. 대화 전체를 500으로 만들지 않고 그 턴의 결과만 뺀다.
         logger.error("stage=read turn_id=%s invalid_result", turn["id"])
+    return payload
+
+
+def web_payload(turn: dict[str, Any]) -> dict[str, Any] | None:
+    """웹 검색을 켠 턴의 web(웹 근거 답변 API spec v0.3 3.1절). 상태는 턴이 끝날 때 저장한다.
+
+    저장한 상태가 없으면 실행 중일 때만 searching이다. 중단되거나 실패한 턴은 null이다.
+    """
+    if turn.get("web_status") is not None:
+        return {"status": turn["web_status"], "reason": turn.get("web_reason")}
+    return {"status": "searching", "reason": None} if turn["status"] == "running" else None
+
+
+def _web_excerpt_expired(turn: dict[str, Any]) -> bool:
+    """턴이 끝난 지 30일이 지났는가. 시각을 읽지 못하면 지난 것으로 본다(보관 기간을 넘겨 보이지 않는 쪽)."""
+    try:
+        finished = datetime.fromisoformat(str(turn["finished_at"]).replace("Z", "+00:00")).timestamp()
+    except (KeyError, ValueError):
+        return True
+    return finished + WEB_EXCERPT_SECONDS < session.now()
+
+
+def web_source_payload(source: dict[str, Any], show_excerpt: bool) -> dict[str, Any]:
+    """웹 출처 객체(웹 근거 답변 API spec v0.3 3.2절). 링크와 발췌가 여기에 있어 E32를 쓰지 않는다."""
+    payload = {
+        "ref": source["ref"],
+        "source_kind": "web",
+        "title": source["title"],
+        "url": source["url"],
+        "site": urlsplit(source["url"]).hostname,
+        "retrieved_at": source["cited_revision"],
+    }
+    if show_excerpt and source.get("excerpt") is not None:
+        payload["excerpt"] = source["excerpt"]
     return payload
 
 

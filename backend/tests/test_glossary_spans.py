@@ -3,13 +3,16 @@
 본문은 모두 합성 데이터다. 위치는 파이썬 문자열 인덱스(= 유니코드 코드포인트)로 자른다.
 """
 
+import json
+import re
 import time
 import unicodedata
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
-from app.glossary_spans import Span, find_spans, markup_mask, normalize_key
+from app.glossary_spans import Span, code_mask, find_spans, hidden_ranges, markup_mask, normalize_key, visible_text
 from scripts.notion_content import convert
 from support import unescape_markdown
 
@@ -467,6 +470,26 @@ def test_emphasis_delimiters_match_the_real_markdown_parser(source, delimiters):
     from app.glossary_spans import _emphasis_delimiters
 
     assert sorted(set(_emphasis_delimiters(source, lambda index: False))) == delimiters
+
+
+# ---- MEG-430: `**출처(Origin)**는`처럼 문장부호로 끝나는 굵은 글자에 한글이 붙는 경우 ----
+# 화면 시험(frontend/tests/hangulStrong.spec.ts)과 같은 문장을 쓴다. 기대값의 <>는 굵게, {}는 기울임이다.
+HANGUL_STRONG = json.loads((Path(__file__).parent / "hangul_strong_cases.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("body,shown", HANGUL_STRONG["changed"] + HANGUL_STRONG["same"])
+def test_the_server_hides_the_same_bold_stars_as_the_screen(body, shown):
+    text = visible_text(body, 0, len(body), code_mask(body), hidden_ranges(body), markup_mask(body))
+
+    assert text == re.sub("[<>{}`]", "", shown)
+
+
+def test_terms_in_and_around_bold_with_a_particle_keep_their_positions():
+    body = "😀 **출처(Origin)**는 😀 이것은**(출처)** 입니다 😀 출처"
+    spans = find_spans(body, [(1, "출처"), (2, "Origin"), (3, "**는"), (4, "은**")])
+
+    assert cut(body, spans) == [(1, "출처"), (2, "Origin"), (1, "출처"), (1, "출처")]
+    assert [span.start for span in spans] == [4, 7, 26, 38]
 
 
 # --- MEG-272: markup_mask (E09가 고른 용어를 화면 글자로 맞출 때 지우는 표시) ---

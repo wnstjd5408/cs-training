@@ -12,7 +12,7 @@ async function setup(page: Page, bodyMarkdown: string) {
   } }))
 }
 
-const preview = (page: Page) => page.getByRole('region', { name: '학습자 화면' })
+const preview = (page: Page) => page.getByRole('region', { name: '미리보기', exact: true })
 const body = (page: Page) => page.getByRole('textbox', { name: '본문', exact: true })
 
 test('NFR 27,463자 본문에서 입력 반응 시간이 200ms 이하다', async ({ page }) => {
@@ -37,9 +37,19 @@ test('NFR 27,463자 본문에서 입력 반응 시간이 200ms 이하다', async
   await page.waitForTimeout(1_200)
   const durations = await page.evaluate(() => (window as unknown as { __durations: number[] }).__durations)
   expect(Math.max(0, ...durations)).toBeLessThanOrEqual(200)
-  // NFR: 1만 자가 넘는 본문은 입력을 멈춘 뒤 2초 안에 학습자 화면 패널에 반영한다(2026-11-30 사용자 결정 A안).
-  await page.getByRole('button', { name: '학습자 화면으로 보기' }).filter({ visible: true }).click()
+  console.log(`입력 반응 최댓값: ${Math.max(0, ...durations)}ms`)
+  // 전환 시간은 입력 반응과 따로 잰다(MEG-432 AC-6). 누른 때부터 본문이 그려진 화면이 나올 때까지다. 반영 목표는 2초(2026-11-30 사용자 결정 A안).
   await body(page).focus()
   await page.keyboard.type('\n## 반영 확인\n')
-  await expect(preview(page).getByRole('heading', { name: '반영 확인' })).toBeVisible({ timeout: 2_000 })
+  const radios = page.getByRole('radiogroup', { name: '보기', exact: true })
+  for (const round of [1, 2, 3]) {
+    const started = Date.now()
+    await radios.getByRole('radio', { name: '미리보기', exact: true }).check()
+    await expect(preview(page).getByRole('heading', { name: '반영 확인' })).toBeVisible({ timeout: 2_000 })
+    const shown = Date.now() - started
+    const back = Date.now()
+    await radios.getByRole('radio', { name: '편집', exact: true }).check()
+    await expect(body(page)).toBeVisible()
+    console.log(`전환 ${round}회: 미리보기 ${shown}ms, 편집 ${Date.now() - back}ms`)
+  }
 })

@@ -1,5 +1,5 @@
 // 지도 아이콘 모양. Material Symbols Outlined 24px(viewBox 0 -960 960 960)의 공식 SVG path다.
-// 출처: https://github.com/google/material-design-icons · 라이선스: Apache License 2.0 (고지는 MEG-291)
+// 출처: https://github.com/google/material-design-icons · 라이선스: Apache License 2.0 (고지: 저장소 루트의 NOTICE)
 import type { GuideIcon } from './types.ts'
 
 // 가이드 아이콘 이름 → [Material Symbols 이름, path]

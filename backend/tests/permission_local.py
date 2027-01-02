@@ -32,8 +32,9 @@ NOTE_BUCKET = "meg69-notes"
 PUBLIC_TABLES = (
     "profiles", "subjects", "notes", "note_subjects", "note_sources", "note_images",
     "terms", "glossary_entries", "glossary_images", "term_views", "favorites",
-    "favorite_events", "ai_explanations", "ai_usage_ledger", "quiz_sets",
-    "quiz_set_terms", "quiz_items", "quiz_answers", "quiz_followups", "reports",
+    "favorite_events", "note_favorites", "note_views", "ai_explanations", "ai_usage_ledger", "quiz_sets",
+    "quiz_set_terms", "quiz_items", "quiz_answers", "quiz_followups",
+    "quiz_item_progress", "quiz_days", "quiz_day_reviews", "reports",
     "storage_delete_jobs",
 )
 
@@ -201,7 +202,7 @@ class LocalMatrix:
         headers = {**ORIGIN, "Idempotency-Key": str(uuid4())}
         body = {
             "E01": {"email": user["email"], "password": self.password},
-            "E07": {"term_id": TERM}, "E08": {"favorited": True},
+            "E07": {"term_id": TERM}, "E08": {"favorited": True}, "E36": {"favorited": True},
             "E09": {"note_id": note, "note_revision": 1, "selection": {"start": 0, "end": 10}},
             "E10": {"target": {"type": "quiz_item", "id": item}, "body": "Synthetic report"},
             "E12": {"answer": "Synthetic answer"}, "E14": {"answer": "Synthetic followup answer"},
@@ -211,9 +212,17 @@ class LocalMatrix:
             "E24": {"email": f"meg69-issued-{uuid4().hex}@example.com", "display_name": "Synthetic issued",
                     "initial_password": secrets.token_urlsafe(24)},
             "E26": {"status": "resolved", "invalidate_explanation": True},
+            "E41": {"quiz_date": "2026-11-03", "choice": "later"}, "E43": {"rating": "confused"},
         }.get(endpoint.id)
-        if endpoint.id in ("E13", "E14"):
+        if endpoint.id in ("E13", "E14", "E43"):
             self.sql(f"insert into quiz_answers(item_id,user_answer) values ({item},'Synthetic answer');")
+        if endpoint.id in ("E44", "E45"):
+            # 모든 사용자에게 다시 볼 문제를 하나씩 둔다. 남의 것이 보이거나 지워지면 드러난다.
+            self.sql("""
+              insert into quiz_item_progress(item_id,user_id,revealed_at,rating,rated_at,next_review_on)
+                select i.id,s.user_id,now(),'confused',now(),'2026-11-10'
+                from quiz_items i join quiz_sets s on s.id = i.set_id where i.id between 69101 and 69103;
+            """)
         kwargs = {"headers": headers}
         if body is not None:
             kwargs["json"] = body
@@ -221,11 +230,11 @@ class LocalMatrix:
             kwargs["files"] = {"file": ("synthetic.png", png(), "image/png")}
         return path, kwargs
 
-    def assert_no_effect(self, before, call_offset):
+    def assert_no_effect(self, before, call_offset, *, owner_checked_rpcs=()):
         assert self.snapshot() == before, "Denied request changed application/Auth-user/Storage data"
         # Session revocation for inactive accounts is intentional; counters are not business writes.
         allowed = {"/auth/v1/logout", "/auth/v1/token", "/rest/v1/rpc/rate_limit_hit",
-                   "/rest/v1/rpc/rate_limit_release"}
+                   "/rest/v1/rpc/rate_limit_release", *(f"/rest/v1/rpc/{name}" for name in owner_checked_rpcs)}
         writes = [(method, path) for method, path in self.calls[call_offset:]
                   if method not in ("GET", "HEAD") and path not in allowed]
         assert not writes, f"Denied request attempted a mutation: {writes}"

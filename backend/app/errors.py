@@ -27,6 +27,9 @@ CATALOG: dict[tuple[str, str | None], tuple[int, str]] = {
     ("origin_not_allowed", None): (403, "Request origin is not allowed"),
     ("not_found", None): (404, "Resource not found"),
     ("conflict", "already_answered"): (409, "This question has already been answered"),
+    # 떠올려 보기(MEG-424): 설명을 먼저 본 문항에는 답을 저장하지 않고, 설명을 보기 전에는 고를 수 없다.
+    ("conflict", "already_revealed"): (409, "The explanation of this question has already been shown"),
+    ("conflict", "reveal_first"): (409, "View the explanation before rating the question"),
     ("conflict", "answer_first"): (409, "Answer the question before requesting a follow-up"),
     ("conflict", "followup_limit_reached"): (409, "The follow-up limit for this question has been reached"),
     ("conflict", "in_progress"): (409, "The same request is already in progress"),

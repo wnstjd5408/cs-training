@@ -46,7 +46,7 @@ for (const [device, viewport] of [['PC', PC], ['모바일', MOBILE]] as const) {
     await page.getByLabel('이메일').fill('member@example.test')
     await page.getByLabel('비밀번호').fill('example-password')
     await page.getByRole('button', { name: '로그인' }).click()
-    await expect(page).toHaveURL(/\/quiz$/)
+    await expect(page).toHaveURL(/\/$/)
     await goInApp(page, '/notes/11')
     await expect(page.getByRole('heading', { level: 1, name: 'Example Note' })).toBeVisible()
     await selectText(page, 'UnknownWord')

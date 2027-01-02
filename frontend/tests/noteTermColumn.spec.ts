@@ -21,6 +21,8 @@ const styleOf = (locator: Locator) => locator.evaluate((element) => {
 for (const width of [1200, 1280, 1440, 1920]) {
   test(`AC-1 ${width}px: 용어를 열고 닫아도 본문 위치와 폭이 같고 640px를 넘지 않는다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 })
+    // 1360px보다 좁으면 사이드바를 접었을 때만 자리를 비워 둔다(MEG-398). 펼쳤을 때는 noteReadSidebar.spec.ts가 본다.
+    if (width < 1360) await page.addInitScript(() => localStorage.setItem('note-list.sidebar', 'closed'))
     await page.goto('/notes/12')
     await expect(hint(page)).toBeVisible()
     const before = await columnOf(page)
@@ -40,7 +42,7 @@ for (const width of [1200, 1280, 1440, 1920]) {
 }
 
 test('AC-1 안내 문구는 패널이 열릴 자리 안에 있고 본문과 겹치지 않는다', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.setViewportSize({ width: 1400, height: 800 })
   await page.goto('/notes/12')
   const text = (await hint(page).boundingBox())!
   const column = await columnOf(page)
@@ -52,8 +54,9 @@ test('AC-1 안내 문구는 패널이 열릴 자리 안에 있고 본문과 겹�
 })
 
 for (const width of [1024, 1199]) {
-  test(`AC-2 ${width}px: 여백과 안내가 없고 용어를 열 때 본문이 패널 옆으로 옮겨 간다`, async ({ page }) => {
+  test(`AC-2 ${width}px 사이드바를 접었을 때: 여백과 안내가 없고 용어를 열 때 본문이 패널 옆으로 옮겨 간다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 })
+    await page.addInitScript(() => localStorage.setItem('note-list.sidebar', 'closed'))
     await page.goto('/notes/12')
     await expect(page.locator('article')).toBeVisible()
     await expect(hint(page)).toBeHidden()
@@ -144,7 +147,7 @@ test('AC-5 언어 이름표를 지나 선택해도 원문 위치가 맞고, 이�
 })
 
 test('AC-1 안내가 보일 때 마지막 문단을 세 번 눌러 골라도 AI 설명 버튼이 나온다', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.setViewportSize({ width: 1400, height: 800 })
   await page.goto('/notes/12')
   await expect(hint(page)).toBeVisible()
   await page.getByText('끝 줄입니다.', { exact: true }).click({ clickCount: 3 })
@@ -153,7 +156,7 @@ test('AC-1 안내가 보일 때 마지막 문단을 세 번 눌러 골라도 AI 
 })
 
 test('AC-1 로그인 안내 패널이 열려도 본문은 그대로이고 안내 문구를 숨긴다', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.setViewportSize({ width: 1400, height: 800 })
   await page.goto('/notes/12')
   await expect(hint(page)).toBeVisible()
   const before = await columnOf(page)

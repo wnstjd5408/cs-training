@@ -57,3 +57,27 @@ test('질문 없는 위키 대화에서 노트 문장을 고르면 origin note �
   expect(bodies.map((body) => body.origin)).toEqual(['note', 'wiki', 'note'])
   expect(bodies.at(-1).selection).toBeDefined()
 })
+
+test('MEG-390 AC-5 웹 검색을 쓸 수 있어도 위키에서 연 대화에는 + 버튼이 없고, web_search를 보내지 않는다', async ({ page }) => {
+  await login(page)
+  await page.evaluate(async () => {
+    const m = await import(/* @vite-ignore */ '/src/api/mocks/agent.ts')
+    m.setAgentMockWeb({ status: 'available' })
+  })
+  const panel = await answeredFromWiki(page)
+  const plus = panelOf(page).getByRole('button', { name: '질문 옵션' })
+  await expect(plus).toBeVisible()
+  await panel.getByRole('button', { name: '[1] ExampleTerm · 정의' }).click()
+  await page.getByRole('article', { name: '출처 1' }).getByRole('button', { name: '용어 시트 열기' }).click()
+  await sheetOf(page).getByRole('button', { name: 'AI에게 질문' }).click()
+  await expect(panelOf(page).getByText('현재 주제: ExampleTerm')).toBeVisible()
+  await expect(plus).toHaveCount(0)
+  await input(panelOf(page)).fill('이건 뭐야?')
+  await send(panelOf(page)).click()
+  await expect(panelOf(page).getByText('합성 답변 첫 절입니다')).toBeVisible({ timeout: 10_000 })
+  const asked = await page.evaluate(async () => {
+    const m = await import(/* @vite-ignore */ '/src/api/mocks/agent.ts')
+    return m.agentMockRequests().filter((r) => r.path.endsWith('/turns')).map((r) => (r.body as { web_search?: boolean }).web_search ?? null)
+  })
+  expect(asked).toEqual([false, null])
+})

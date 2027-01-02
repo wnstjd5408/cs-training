@@ -27,6 +27,9 @@
   --ink-muted: #566474; /* 보조 설명, 캡션, 자리표시 글자 */
   --highlight: #ffe066; /* 형광펜. 사전 용어 */
   --highlight-open: #9ccfff; /* 지금 패널에 열린 사전 용어(MEG-372). "강조 색 없음" 규칙의 예외로 2026-12-28 승인 */
+  /* 즐겨찾기한 별(MEG-411). 별이 놓인 바탕으로 고른다. 밝은 바탕은 #b88100, 어두운 바탕은 #ffc21a. "강조 색 없음" 규칙의 예외로 2027-01-01 승인 */
+  --favorite: #b88100; /* 페이지·시트 바탕 위의 별 */
+  --favorite-on-ink: #ffc21a; /* 먹색(--ink)으로 채운 버튼 안의 별 */
   --pencil: #4a586a; /* 연필. AI가 만든 내용의 점선 상자·배지 */
   --red-pen: #c8352b; /* 빨간펜. 틀림 신고 */
   --diff-low: #e4e8ee; /* 난이도 하 */
@@ -49,6 +52,8 @@
   --ink-muted: #a9b4c2;
   --highlight: #806a00;
   --highlight-open: #1f5f99;
+  --favorite: #ffc21a;
+  --favorite-on-ink: #b88100;
   --pencil: #b4bfcd;
   --red-pen: #ff8a80;
   --diff-low: #232b38;

@@ -238,19 +238,23 @@ class TurnFake(AgentFake):
             row["topic_label"] = topic_label
 
 
-@pytest.fixture
-def fake(monkeypatch):
+def make_fake(monkeypatch, cls=TurnFake):
     monkeypatch.delenv(agent.DISABLE_ENV, raising=False)
     for name in ("VERCEL", "VERCEL_ENV", "VERCEL_TARGET_ENV", "VERCEL_GIT_COMMIT_REF"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(session, "now", lambda: NOW + 0.5)
-    fake = TurnFake(now=NOW + 0.5)
+    fake = cls(now=NOW + 0.5)
     fake.add_user("a-token", A)
     fake.add_user("b-token", B)
     fake.note(PUBLIC)
     fake.note(PRIVATE, published=False)
     fake.note(SOURCE_NOTE)
     return fake
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    return make_fake(monkeypatch)
 
 
 @pytest.fixture

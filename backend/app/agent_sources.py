@@ -7,6 +7,7 @@ GET /api/ai/turns/{turn_id}/sources/{ref} — 그 턴이 인용한 문단을 인
 2. 그 턴이 가려지지 않았다(visible_turns, E28·E30과 같은 가림 함수). 완료된 턴이고 그 번호의 출처가 있다.
 3. 노트 출처(D1)는 역할과 관계없이 그 노트가 지금 공개이고 존재한다. 위키 출처(MEG-252)는 그 사전 항목이 지금 있다
    (설계 3.2: glossary_entries 행 + terms.source = 'glossary'). 사전은 모두 공개다(W5).
+4. 웹 출처(MEG-389)는 404다. 발췌와 링크가 이미 턴의 sources[]에 있다.
 
 응답: {ref, source_kind, source_id, title, section, cited_revision, paragraph_text, highlight, changed_since_cited}. 노트와 위키가 같은 모양이다.
 - source_id는 출처 원본 식별자다(노트 ID 문자열, 위키는 `glossary:{term_id}`). 화면이 위키 출처에서 용어 시트(E06)를 열 때 쓴다(MEG-254).
