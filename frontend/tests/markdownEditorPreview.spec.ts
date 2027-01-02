@@ -294,10 +294,47 @@ test('MEG-432 R6 한글을 조합하는 중에 바꾸면 글자를 확정한 뒤
   await caretAt(page, '')
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Input.imeSetComposition', { text: '한', selectionStart: 1, selectionEnd: 1 })
-  await openPreview(page)
+  // 마우스로 누르면 포커스가 먼저 빠져 조합이 끝난다. 조합이 남은 채 전환이 불리도록 포커스를 옮기지 않고 누른다.
+  const preserved = await page.getByRole('radio', { name: '미리보기', exact: true }).evaluate((radio: HTMLInputElement) => {
+    radio.click()
+    return document.querySelector('section[aria-label="미리보기"]')!.hasAttribute('hidden')
+  })
+  expect(preserved).toBe(true)
   await expect(preview(page).getByText('앞한', { exact: true })).toBeVisible()
   await switchTo(page, '편집')
   await expectDoc(page, '앞한')
+})
+
+test('MEG-432 R4 다이어그램이 늦게 그려져도 미리보기는 마지막으로 보던 자리를 지킨다', async ({ page }) => {
+  await setup(page, { body: `${LONG}\n\n\`\`\`mermaid\ngraph TD; A-->B; B-->C; C-->D; D-->E; E-->F\n\`\`\`\n\n## 끝 머리\n\n끝 문단` })
+  await openNote(page)
+  await openPreview(page)
+  const end = preview(page).getByRole('heading', { name: '끝 머리', exact: true })
+  await expect(preview(page).locator('img')).toHaveCount(1, { timeout: 10_000 })
+  await page.keyboard.press('Shift')
+  await end.evaluate((element) => element.scrollIntoView({ block: 'end' }))
+  const top = (await end.boundingBox())!.y
+  await switchTo(page, '편집')
+  await openPreview(page)
+  await expect(preview(page).locator('img')).toHaveCount(1, { timeout: 10_000 })
+  await expect.poll(async () => Math.abs((await end.boundingBox())!.y - top)).toBeLessThanOrEqual(2)
+})
+
+test('MEG-432 R8 사전 설명을 서버가 거절하면 편집이든 미리보기든 설명 칸에 포커스를 두고 안내를 보인다', async ({ page }) => {
+  await setup(page)
+  await page.route('**/api/admin/glossary?**', (route) => route.fulfill({ json: { terms: [{ id: 7, key: 'exampleterm', label: 'ExampleTerm' }], next_cursor: null } }))
+  await page.route('**/api/glossary/7', (route) => route.fulfill({ json: { term: { id: 7, key: 'exampleterm', label: 'ExampleTerm' }, body_markdown: LONG, images: [] } }))
+  await page.route('**/api/admin/glossary', (route) => route.fulfill({ status: 422, json: { error: { code: 'validation_failed', message: '합성 오류', fields: [{ name: 'body_markdown', reason: 'invalid_format' }] } } }))
+  await page.setViewportSize(PC)
+  await page.goto('/admin/glossary/7')
+  const description = editor(page, '설명')
+  await expect(description).toBeVisible()
+  for (const mode of ['편집', '미리보기'] as const) {
+    await switchTo(page, mode)
+    await page.getByRole('button', { name: '저장', exact: true }).click()
+    await expect(description).toBeFocused()
+    await expect(page.locator('[data-editor-error]')).toBeInViewport()
+  }
 })
 
 test('MEG-432 R5 그리는 동안 이전 내용 대신 그리고 있다고 알린다', async ({ page }) => {

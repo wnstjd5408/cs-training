@@ -137,6 +137,9 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
   const [label, setLabel] = useState(term?.label ?? '')
   const [description, setDescription] = useState(detail.description)
   const view = useEditorMode()
+  const { toEdit, editor } = view
+  const formRef = useRef<HTMLFormElement>(null)
+  const fixDescription = useRef(false)
   // 새로 고른 이미지(저장 전). 고른 즉시 미리 보고, 저장할 때 올린다.
   const [upload, setUpload] = useState<Upload | null>(null)
   // 저장할 때 지울 기존 이미지. 누르면 화면에서 바로 사라지고, 새 이미지를 올린 뒤(없으면 바로) 서버에서 지운다.
@@ -226,8 +229,7 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
             ...(classified.fields.label ? { label: fieldMessage('label', classified.fields.label) } : {}),
             ...(classified.fields.description ? { description: fieldMessage('description', classified.fields.description) } : {}),
           })
-          // 설명의 안내는 편집 칸 아래에 있다. 미리보기였다면 편집으로 돌아가 보인다.
-          if (classified.fields.description) view.toEdit(() => view.editor.current?.focus())
+          fixDescription.current = Boolean(classified.fields.description)
         } else {
           setError(MESSAGES.saveFailed)
         }
@@ -237,6 +239,16 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
       setBusy(false)
     }
   }
+
+  // 서버가 설명을 거절했으면 편집으로 돌아가 설명 칸과 그 아래 안내를 보인다. 저장하는 동안은 칸이 잠겨 포커스를 받지 못하므로 잠금이 풀린 뒤에 한다.
+  useEffect(() => {
+    if (busy || !fixDescription.current) return
+    fixDescription.current = false
+    toEdit(() => {
+      editor.current?.focus()
+      formRef.current?.querySelector('[data-editor-error]')?.scrollIntoView({ block: 'nearest' })
+    })
+  }, [busy, toEdit, editor])
 
   async function handleDelete() {
     if (!term || busy) return
@@ -254,7 +266,7 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
   }
 
   return (
-    <form className={styles.card} onSubmit={handleSubmit}>
+    <form ref={formRef} className={styles.card} onSubmit={handleSubmit}>
       <h2 className={styles.formTitle}>{creating ? '새 용어' : '용어 수정'}</h2>
       {/* 저장하는 동안은 입력을 잠가, 응답을 기다리며 쓴 내용이 응답 뒤에 폼이 다시 그려지면서 사라지지 않게 한다. */}
       <TextField

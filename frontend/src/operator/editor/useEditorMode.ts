@@ -1,6 +1,6 @@
 // 편집 / 미리보기 전환(MEG-432, PRD v0.4 R4·R6·R8). 편집기는 없애지 않고 숨기므로 커서·선택·되돌리기는 편집기가 그대로 갖고 있다.
 // 여기서는 지금 보는 쪽과, 두 화면에서 보던 자리(창 스크롤)를 기억했다가 되살린다.
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { SRC_ATTR } from '../../notes/selection.ts'
 import type { LiveEditorHandle } from './LiveEditor.tsx'
@@ -44,6 +44,21 @@ function pieceAt(root: HTMLElement, at: number): Element | null {
   return found
 }
 
+// 자리를 맞춘 뒤에도 다이어그램이나 그림이 늦게 그려지면 높이가 달라진다. 사람이 움직이기 전까지, 길어도 5초 동안 다시 맞춘다.
+const USER_MOVES = ['wheel', 'touchmove', 'mousedown', 'keydown'] as const
+function keepAligned(root: HTMLElement, align: () => void): () => void {
+  const observer = new ResizeObserver(align)
+  const stop = () => {
+    observer.disconnect()
+    window.clearTimeout(timer)
+    for (const name of USER_MOVES) window.removeEventListener(name, stop)
+  }
+  const timer = window.setTimeout(stop, 5_000)
+  for (const name of USER_MOVES) window.addEventListener(name, stop, { passive: true })
+  observer.observe(root)
+  return stop
+}
+
 export function useEditorMode(): EditorModeControl {
   const [mode, setMode] = useState<EditorMode>('edit')
   const editor = useRef<LiveEditorHandle>(null)
@@ -56,8 +71,11 @@ export function useEditorMode(): EditorModeControl {
   const cursor = useRef(0)
   const placed = useRef(true)
   const then = useRef<(() => void) | null>(null)
+  const stopAligning = useRef(() => {})
+  useEffect(() => () => stopAligning.current(), [])
 
   const change = useCallback((next: EditorMode) => {
+    stopAligning.current()
     const line = bar.current ? Math.max(0, bar.current.getBoundingClientRect().bottom) : 0
     if (next === 'preview') {
       const top = editor.current?.topPlace(line) ?? null
@@ -115,19 +133,23 @@ export function useEditorMode(): EditorModeControl {
     if (placed.current || !root) return
     placed.current = true
     const place = previewPlace.current
-    if (place) {
-      scrollToY(place.y)
-      const piece = place.at === null ? null : pieceAt(root, place.at)
-      if (piece) scrollByY(piece.getBoundingClientRect().top - place.top)
-      return
+    const align = () => {
+      if (place) {
+        scrollToY(place.y)
+        const piece = place.at === null ? null : pieceAt(root, place.at)
+        if (piece) scrollByY(piece.getBoundingClientRect().top - place.top)
+        return
+      }
+      // 처음 열 때: 커서가 있던 문단이 보이지 않으면 화면 위쪽 3분의 1 자리로 옮긴다.
+      scrollToY(editPlace.current?.y ?? 0)
+      const piece = pieceAt(root, cursor.current)
+      if (!piece) return
+      const box = piece.getBoundingClientRect()
+      const line = bar.current ? Math.max(0, bar.current.getBoundingClientRect().bottom) : 0
+      if (box.top < line || box.bottom > window.innerHeight) scrollByY(box.top - Math.max(line, window.innerHeight / 3))
     }
-    // 처음 열 때: 커서가 있던 문단이 보이지 않으면 화면 위쪽 3분의 1 자리로 옮긴다.
-    scrollToY(editPlace.current?.y ?? 0)
-    const piece = pieceAt(root, cursor.current)
-    if (!piece) return
-    const box = piece.getBoundingClientRect()
-    const line = bar.current ? Math.max(0, bar.current.getBoundingClientRect().bottom) : 0
-    if (box.top < line || box.bottom > window.innerHeight) scrollByY(box.top - Math.max(line, window.innerHeight / 3))
+    align()
+    stopAligning.current = keepAligned(root, align)
   }, [])
 
   return useMemo(() => ({ mode, request, toEdit, onDrawn, editor, preview, bar }), [mode, request, toEdit, onDrawn])

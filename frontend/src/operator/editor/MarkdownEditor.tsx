@@ -451,7 +451,7 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
           </p>
         ) : null}
         {error ? (
-          <p id={errorId} role="alert" className={styles.error}>
+          <p id={errorId} role="alert" data-editor-error className={styles.error}>
             오류: {error}
           </p>
         ) : null}
