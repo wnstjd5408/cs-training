@@ -1,6 +1,6 @@
 # WRAG-DEV 무과금 위키 검색 평가
 
-CS Agent 위키 검색(`WikiRetriever`, `wiki-keyword-v1`)을 고정한 사전 스냅숏에 돌려 E1~E6을 잰다(MEG-251, 내부 위키 우선 RAG 설계 v0.3 5~7절). 모델·DB·네트워크를 부르지 않는다. 목표값은 아직 없으므로(MEG-163 W8) 결과는 언제나 `MEASURED`·`NOT_JUDGED`다. **측정값이 좋다는 것은 위키 플래그를 켜도 된다는 뜻이 아니다.** 켤지는 T4d(MEG-253)에서 사람이 정한다.
+CS Agent 위키 검색(`WikiRetriever`, `wiki-keyword-v2`)을 고정한 사전 스냅숏에 돌려 E1~E6을 잰다(MEG-251, 내부 위키 우선 RAG 설계 v0.3 5~7절). 모델·DB·네트워크를 부르지 않는다. 목표값은 아직 없으므로(MEG-163 W8) 결과는 언제나 `MEASURED`·`NOT_JUDGED`다. **측정값이 좋다는 것은 위키 플래그를 켜도 된다는 뜻이 아니다.** 켤지는 T4d(MEG-253)에서 사람이 정한다.
 
 ## 실행 (backend에서 PowerShell)
 

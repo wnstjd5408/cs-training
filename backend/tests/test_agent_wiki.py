@@ -214,7 +214,7 @@ def test_flag_off_the_app_retriever_is_the_note_search(fake):
 def test_flag_off_e29_answers_from_notes(client, fake):
     cid = fake.conversation(A)
     result, parsed = asked(client, cid)
-    assert fake.finishes[-1]["p_retrieval_version"] == "note-keyword-v1"
+    assert fake.finishes[-1]["p_retrieval_version"] == "note-keyword-v2"
     assert {s["source_kind"] for s in result["result"]["sources"]} == {"note"}
     assert "list_wiki_entries" not in fake.calls
 
@@ -346,7 +346,7 @@ def test_flag_on_every_cited_source_is_a_wiki_paragraph(client, fake, bedrock, w
     sources = result["result"]["sources"]
     assert sources and {s["source_kind"] for s in sources} == {"wiki"}
     finish = fake.finishes[-1]
-    assert finish["p_retrieval_version"] == "wiki-keyword-v1"
+    assert finish["p_retrieval_version"] == "wiki-keyword-v2"
     assert all(s["source_id"].startswith("glossary:") for s in finish["p_sources"])
     assert {s["cited_revision"] for s in finish["p_sources"]} == {"1"}
     steps = [data for name, data in parsed if name == "step"]

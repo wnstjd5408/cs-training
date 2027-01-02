@@ -4,7 +4,7 @@ CS Agent 노트 검색에 의미 검색을 더할 가치가 있는지, Knowledge
 
 | 줄 | 방식 |
 | --- | --- |
-| `keyword` | 지금 앱 검색 `note-keyword-v1`(`app.agent_note_search`). 앱 코드를 그대로 쓴다 |
+| `keyword` | 지금 앱 검색 `note-keyword-v2`(`app.agent_note_search`). 앱 코드를 그대로 쓴다 |
 | `semantic` | Titan Text Embeddings V2 벡터의 코사인 유사도. KB를 거치지 않는다 |
 | `hybrid` | 두 줄의 상위 20을 RRF(k=60)로 합친 결과 |
 

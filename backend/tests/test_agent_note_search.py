@@ -174,6 +174,121 @@ def test_context_words_only_reorder_and_are_used_when_the_question_has_none():
     assert "3" not in [p.source_id for p in found]
 
 
+# --- 앞말을 가리키는 후속 질문 (MEG-444) ---
+
+
+FOLLOW_NOTES = [
+    note(1, "# TCP\nTCP는 연결을 맺고 순서를 지킨다.\n\n# UDP\nUDP는 연결 없이 보낸다.", "전송 계층"),
+    note(2, "# 저장 방식\n이 방식은 언제 써도 되는지 요약한다. 단점과 이유를 적는다. 둘 중 빨라요.", "스토리지"),
+    note(3, "# 인덱스\n인덱스는 조회를 빠르게 한다.", "데이터베이스"),
+]
+ASKED = ("TCP와 UDP의 차이가 뭐예요?",)
+
+
+def sources(question: str, **overrides) -> list[str]:
+    return sorted({p.source_id for p in search_notes(FOLLOW_NOTES, question, context(**overrides))})
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "그건 왜 그래요?", "왜요?", "그럼 단점은요?", "둘 중 뭐가 더 빨라요?", "그 방식은 언제 써요?",
+        "좀 더 짧게 요약해 줘", "왜 그쪽이 더 좋아요?", "이해하기 쉽게 설명해 주세요",
+        "그럼 사용하기 좋아요?", "그 두 개는 뭐가 달라요?", "이게 무슨 뜻이에요?", "방금 설명을 더 쉽게 설명해 주세요.",
+    ],
+)
+def test_a_follow_up_question_searches_the_previous_topic(question):
+    assert sources(question, recent_questions=ASKED) == ["1"]
+
+
+def test_a_chain_of_follow_ups_goes_back_to_the_question_that_named_the_topic():
+    assert sources("그럼 단점은요?", recent_questions=(*ASKED, "그건 왜 그래요?", "왜요?")) == ["1"]
+    # 대화 중에 주제가 바뀌었으면 처음 주제가 아니라 마지막에 말한 주제를 잇는다.
+    recent = (*ASKED, "인덱스가 뭐예요?")
+    assert sources("그건 왜 그래요?", recent_questions=recent, topic_label="TCP와 UDP의 차이가 뭐예요?") == ["3"]
+
+
+@pytest.mark.parametrize(
+    "question", ["그럼 인덱스는요?", "인덱스가 뭐예요?", "그건 알겠고 인덱스는 뭐예요?", "이 노트에서 인덱스는 왜 나와요?",
+                 "이 말이 맞는지 봐줘. 인덱스는 공짜다",
+                 "인덱스를 만들면, 그걸 어디에 둬요?", "그거 말고 인덱스 알려 주세요", "그건 알겠어요 인덱스는 뭐예요?",
+                 "이 문제 말고 인덱스는 어떻게 동작해요?", "인덱스와 캐시 둘 중 뭐가 좋아요?", "인덱스 두 개의 차이는요?",
+                 "두 개의 인덱스가 있으면 어떻게 돼요?", "저게 아니라 인덱스는요?", "그거랑 별개로 인덱스는 뭐예요?"]
+)
+def test_a_question_that_names_a_new_topic_does_not_bring_the_old_one(question):
+    assert sources(question, recent_questions=ASKED, topic_label="TCP") == ["3"]
+
+
+@pytest.mark.parametrize(
+    "question", ["그거랑 인덱스는 무슨 관계예요?", "그거하고 인덱스는 무슨 관계예요?", "인덱스.js는 그거랑 뭐가 달라요?"]
+)
+def test_a_follow_up_that_also_names_something_new_searches_both(question):
+    assert sources(question, recent_questions=ASKED) == ["1", "3"]
+
+
+def test_many_earlier_paragraphs_do_not_push_out_the_new_word():
+    many = [note(n, "# TCP\nTCP와 UDP 이야기", "TCP UDP") for n in range(11, 18)]
+    many += [note(n, "# TCP UDP\n" + "TCP UDP " * 5, "TCP UDP") for n in range(21, 28)]
+    for question in ("그거랑 인덱스는 무슨 관계예요?", "그게 인덱스랑 뭐가 달라요?", "그런 인덱스는 언제 써요?"):
+        found = search_notes([*many, *FOLLOW_NOTES], question, context(recent_questions=ASKED))
+        assert len(found) == MAX_RESULTS and {"3", "21"} <= {p.source_id for p in found}
+
+
+@pytest.mark.parametrize("question", ["그건 어떻게 동작해요?", "그건 실무에서 언제 써요?", "그 전체 흐름은요?", "그건 핵심이 뭐예요?"])
+def test_ordinary_words_in_a_follow_up_do_not_bring_unrelated_notes(question):
+    tcp = [note(n, "# TCP\nTCP TCP TCP", "TCP") for n in range(1, 8)]
+    other = [note(20, "# 세탁기\n세탁기가 동작한다.", "가전"), note(21, "# 회의\n실무 회의를 한다.", "회사"),
+             note(22, "# 동작 방식\n이름을 주소로 바꾼다.", "DNS"), note(23, "# 실무 핵심\n캐시를 둔다.", "캐시"),
+             note(24, "# 전체 흐름\n동작 원리를 본다.", "TLS")]
+    found = search_notes([*tcp, *other], question, context(recent_questions=("TCP가 뭐예요?",)))
+    assert [p.title for p in found] == ["TCP"] * MAX_RESULTS
+
+
+@pytest.mark.parametrize("word", ["쓰기", "한도", "해지", "하한", "역할", "사용자", "구조체", "비교기", "추천기", "흐름도"])
+def test_short_cs_words_are_topics_of_their_own(word):
+    notes = [*FOLLOW_NOTES, note(8, f"# {word}\n{word} 문단", "다른 노트")]
+    for question in (f"{word}는 뭐예요?", f"그럼 {word}는요?"):
+        assert {p.source_id for p in search_notes(notes, question, context(recent_questions=ASKED))} == {"8"}
+
+
+def test_a_term_made_of_ordinary_words_stays_whole_through_a_chain():
+    notes = [note(n, f"# {name} 제어\n제어 제어 제어", f"{name} 제어") for n, name in enumerate(("혼잡", "접근", "동시성", "병행", "전송"), 1)]
+    notes.append(note(9, "# 흐름 제어\n흐름 제어", "흐름 제어"))
+    for recent in (("흐름 제어가 뭐예요?",), ("흐름 제어가 뭐예요?", "그건 왜 필요해요?")):
+        assert search_notes(notes, "왜요?", context(recent_questions=recent))[0].source_id == "9"
+    # 후속 질문의 "동작"은 앞 질문에 주제어가 있어도 주제가 아니다.
+    notes = [*FOLLOW_NOTES, note(8, "# 동작 방식\n이름을 주소로 바꾼다.", "DNS")]
+    found = search_notes(notes, "왜요?", context(recent_questions=(*ASKED, "그건 어떻게 동작해요?")))
+    assert {p.source_id for p in found} == {"1"}
+
+
+def test_an_ordinary_word_does_not_take_the_place_of_the_compared_topic():
+    notes = [note(n, "# TCP\nTCP TCP TCP", "TCP") for n in range(1, 8)]
+    notes += [note(n, "# 동작 방식\n동작 방식을 본다.", "다른 주제") for n in (20, 21)]
+    notes.append(note(30, "# 인덱스\n인덱스", "DB"))
+    found = search_notes(notes, "그거랑 인덱스는 동작 방식이 뭐가 달라요?", context(recent_questions=("TCP가 뭐예요?",)))
+    assert "30" in {p.source_id for p in found}
+
+
+def test_thanks_between_questions_do_not_cut_the_topic():
+    assert sources("그건 왜 그래요?", recent_questions=(*ASKED, "감사합니다")) == ["1"]
+
+
+def test_an_old_selection_does_not_take_over_a_later_topic_but_a_new_one_does():
+    picked = {"selection_note_ids": (9,), "selection_texts": ("UDP 데이터그램",)}
+    asked = ("인덱스가 뭐예요?",)
+    assert sources("그건 왜 그래요?", recent_questions=asked, **picked) == ["3"]
+    new = {**picked, "asked_selection_texts": ("UDP 데이터그램",)}
+    assert sources("이게 무슨 뜻이에요?", recent_questions=asked, **new) == ["1"]
+
+
+def test_a_follow_up_without_earlier_questions_uses_the_selection_and_topic():
+    assert sources("이게 무슨 뜻이에요?", topic_label="인덱스") == ["3"]
+    picked = {"selection_note_ids": (9,), "selection_texts": ("UDP 데이터그램",)}
+    assert sources("이건 왜 그래요?", **picked) == ["1"]
+    assert sources("이건 왜 그래요?") == []
+
+
 def test_results_are_capped_and_fit_the_saved_shape():
     notes = [note(n, f"# 절 {n}\n멱등성 문단 {n}") for n in range(1, 10)]
     found = search_notes(notes, "멱등성", context())
@@ -203,7 +318,7 @@ def test_the_retriever_reads_only_published_note_bodies_and_reports_its_kind():
     retriever = NoteRetriever(store)
     user = SessionUser(user_id="u", role="operator")
     assert [p.source_id for p in retriever.retrieve(user, "멱등성", context())] == ["1", "2"]
-    assert store.calls == 1 and retriever.source_kind == "note" and retriever.version == "note-keyword-v1"
+    assert store.calls == 1 and retriever.source_kind == "note" and retriever.version == "note-keyword-v2"
 
 
 # --- 리뷰 지적 재현 (code-review high, 2026-11-18) ---

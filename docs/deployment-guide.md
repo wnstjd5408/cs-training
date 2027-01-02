@@ -259,7 +259,7 @@ CS Agent "AI에게 질문"의 근거를 노트 임시 검색(D1)에서 위키(�
 | 대상 | 꺼짐(기본) | 켜짐 |
 |---|---|---|
 | E27 `origin: wiki` | 422 `origin` `invalid_value` | `wiki_ref`가 `glossary:{term_id}`이고 그 항목이 지금 있으면 대화를 만든다. 형식·필드 조합이 틀리면 422, 항목이 없으면 404 |
-| E29 근거 검색 | 공개 노트 임시 검색(`note-keyword-v1`) | 위키 검색(`wiki-keyword-v1`). 모든 대화(`note`·`wiki`·`none`)에 적용한다. 노트는 질문 문맥으로만 쓴다(W2) |
+| E29 근거 검색 | 공개 노트 임시 검색(`note-keyword-v2`) | 위키 검색(`wiki-keyword-v2`). 모든 대화(`note`·`wiki`·`none`)에 적용한다. 노트는 질문 문맥으로만 쓴다(W2) |
 | 위키에서 연 대화(`origin: wiki`)의 E28~E32 | 404(대화 전체를 닫는다) | 그 항목이 지금 있으면 열린다. 항목을 지우면 404 |
 | 위키 출처(`source_kind: "wiki"`)의 가림·E32 | 플래그와 관계없이 항목이 지금 있으면 보인다 | 같다 |
 | 용어 시트의 'AI에게 질문' 진입점(화면) | 보이지 않는다 | MEG-254에서 같은 플래그를 따르게 만든다(이 PR 범위 밖) |
@@ -309,7 +309,7 @@ console.log(r.status, (await r.json()).error.fields.map((f) => f.name))
 
 ## CS Agent 노트 의미 검색 플래그 (MEG-306)
 
-CS Agent "AI에게 질문"의 노트 근거 검색을 키워드(`note-keyword-v1`)에서 하이브리드(`note-hybrid-v1`, 키워드 + Aurora 의미 검색)로 바꾸는 환경변수 `CS_AGENT_NOTE_HYBRID_ENABLED`다. **기본은 꺼짐이고, 꺼진 동안은 지금 동작 그대로다.** 화면과 E27~E32 응답 모양은 바뀌지 않는다(CS Agent 근거 확장 PRD v0.4 14·15절, MEG-306 Aurora 아키텍처 설계 v0.3 4.1절).
+CS Agent "AI에게 질문"의 노트 근거 검색을 키워드(`note-keyword-v2`)에서 하이브리드(`note-hybrid-v1`, 키워드 + Aurora 의미 검색)로 바꾸는 환경변수 `CS_AGENT_NOTE_HYBRID_ENABLED`다. **기본은 꺼짐이고, 꺼진 동안은 지금 동작 그대로다.** 화면과 E27~E32 응답 모양은 바뀌지 않는다(CS Agent 근거 확장 PRD v0.4 14·15절, MEG-306 Aurora 아키텍처 설계 v0.3 4.1절).
 
 - **켤지 정하는 곳:** MEG-306. 스테이징은 동기화와 확인 순서를 따라 켜고, 운영은 L1 평가와 G-PR 뒤에 사람이 정한다(PRD 6.3절).
 - **바꾸는 사람:** Vercel 프로젝트의 환경변수를 바꾸고 새 배포를 만들 수 있는 사람.
@@ -329,10 +329,10 @@ CS Agent "AI에게 질문"의 노트 근거 검색을 키워드(`note-keyword-v1
 
 | 대상 | 꺼짐(기본) | 켜짐 |
 |---|---|---|
-| E29 노트 근거 검색 | 키워드(`note-keyword-v1`) | 질문 원문만 서울 Titan V2로 임베딩해 Aurora에서 가까운 문단 20개를 받고, 키워드 상위 20과 합쳐 상위 5를 고른다(`note-hybrid-v1`). 코사인 유사도 0.35 미만인 의미 후보는 버린다 |
+| E29 노트 근거 검색 | 키워드(`note-keyword-v2`) | 질문 원문만 서울 Titan V2로 임베딩해 Aurora에서 가까운 문단 20개를 받고, 키워드 상위 20과 합쳐 상위 5를 고른다(`note-hybrid-v1`). 코사인 유사도 0.35 미만인 의미 후보는 버린다 |
 | 모델에 보내는 문단 원문 | Supabase의 지금 공개 노트 문단 | 같다. Aurora에는 원문이 없다. 의미 후보의 `(note_id, text_hash)`가 지금 문단과 맞지 않으면 버린다 |
 | 의미 검색 실패(3초 초과, 스로틀링, 권한·설정 누락, 빈 인덱스) | 해당 없음 | 키워드 결과로 답한다. 턴은 실패하지 않고 `note-hybrid-v1:fallback`이 기록된다 |
-| 턴 실행 기록 `ai_turns.retrieval_version` | `note-keyword-v1` | `note-hybrid-v1` 또는 `note-hybrid-v1:fallback` |
+| 턴 실행 기록 `ai_turns.retrieval_version` | `note-keyword-v2` | `note-hybrid-v1` 또는 `note-hybrid-v1:fallback` |
 | 응답(E27~E32)과 화면 | 변화 없음 | 변화 없음 |
 
 - 위키 플래그 `CS_AGENT_WIKI_ENABLED`가 켜져 있으면 위키 검색이 이긴다. 이 플래그는 무시하고 로그에 `note_hybrid_flag=ignored`를 남긴다(기술 검토 T7).

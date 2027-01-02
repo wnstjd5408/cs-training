@@ -647,6 +647,7 @@ def _execute(
         selection_texts=tuple(text for _, text in checked.selections),
         selection_spans=tuple(checked.selection_spans),
         recent_questions=tuple(question for question, _ in checked.recent),
+        asked_selection_texts=tuple(selection["text_snapshot"] for selection in checked.new_selections),
         # 위키에서 연 대화의 사전 항목. 위키 검색이 그 항목 문단에 가산점을 준다(MEG-251·MEG-252). 노트 검색은 쓰지 않는다.
         wiki_ref=conversation.get("wiki_ref"),
     )

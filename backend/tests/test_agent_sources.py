@@ -151,7 +151,7 @@ def test_the_app_default_retriever_is_the_note_search(fake):
     from app.agent_retrieval import get_retriever
 
     retriever = get_retriever(fake)
-    assert isinstance(retriever, NoteRetriever) and retriever.version == "note-keyword-v1"
+    assert isinstance(retriever, NoteRetriever) and retriever.version == "note-keyword-v2"
 
 
 def test_a_question_answered_from_notes_cites_note_paragraphs(client, fake, bedrock):
@@ -165,7 +165,7 @@ def test_a_question_answered_from_notes_cites_note_paragraphs(client, fake, bedr
          "cited_revision": "3"}
     ]
     [finish] = fake.finishes
-    assert finish["p_retrieval_version"] == "note-keyword-v1"
+    assert finish["p_retrieval_version"] == "note-keyword-v2"
     assert finish["p_sources"][0]["source_id"] == str(SOURCE_NOTE)
     assert finish["p_sources"][0]["paragraph_snapshot"] == DEFINITION
 

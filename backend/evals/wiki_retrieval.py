@@ -1,6 +1,6 @@
 """WRAG-DEV no-cost wiki retrieval evaluation (MEG-251, wiki RAG design v0.3 sections 5-7).
 
-Runs the app's WikiRetriever (wiki-keyword-v1) over a frozen dictionary snapshot and measures E1-E6
+Runs the app's WikiRetriever (wiki-keyword-v2) over a frozen dictionary snapshot and measures E1-E6
 without any model, DB or network call. Targets are not set yet (MEG-163 W8), so every result is
 MEASURED / NOT_JUDGED. Errors print only line numbers and fixed codes, never case text.
 See WIKI_RETRIEVAL.md for the file formats and metric definitions.

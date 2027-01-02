@@ -1,7 +1,7 @@
 """NRAG-DEV note retrieval pre-measurement (MEG-306 PRD v0.2 step 1.5, tech review v0.2 sections 1.2-1.4, 2.3, 5).
 
 Compares three rankings of public note paragraphs over a frozen snapshot:
-  keyword  - the app's note-keyword-v1 ranking (app.agent_note_search), unchanged
+  keyword  - the app's note-keyword-v2 ranking (app.agent_note_search), unchanged
   semantic - cosine similarity of Titan Text Embeddings V2 vectors (no Knowledge Base)
   hybrid   - reciprocal rank fusion (RRF, k=60) of the keyword and semantic top 20
 
@@ -37,10 +37,10 @@ from app.agent_note_search import (
     MAX_CHUNK_CHARS,
     MAX_RESULTS,
     _candidates,
-    _score,
     keywords,
     note_chunks,
     search_notes,
+    search_words,
 )
 from app.agent_note_search import (
     RETRIEVAL_VERSION as KEYWORD_VERSION,
@@ -684,29 +684,22 @@ def _context(case: dict[str, Any]) -> RetrievalContext:
 
 def keyword_ranking(snapshot: dict[str, Any], case: dict[str, Any], limit: int,
                     question: str | None = None) -> list[tuple[int, int]]:
-    """(note_id, chunk index) of the note-keyword-v1 ranking, up to `limit`.
+    """(note_id, chunk index) of the note-keyword-v2 ranking, up to `limit`.
 
     search_notes stops at 5, so this repeats its scoring loop with the app's own helpers to get the top 20.
     rank_keyword checks that its first 5 equal search_notes, so a change in the app is caught, not hidden.
     `question` replaces the case text (the alias format searches with the expanded question).
     """
     context = _context(case)
-    asked = keywords(case["text"] if question is None else question)
-    context_text = "\n".join([*context.selection_texts, context.topic_label, *context.recent_questions[-1:]])
-    around = [word for word in keywords(context_text) if word not in asked]
-    if not asked:
-        asked, around = around, []
-    if not asked:
-        return []
+    words = search_words(case["text"] if question is None else question, context)
     scored = []
     for candidate in _candidates(snapshot["notes"], {}):
-        main = _score(asked, candidate.body, candidate.head)
+        main, total, new = words.score(candidate.body, candidate.head)
         if main <= 0:
             continue
-        total = main + CONTEXT_WEIGHT * _score(around, candidate.body, candidate.head)
-        scored.append((-total, candidate.note_id, candidate.index))
+        scored.append((-total, candidate.note_id, candidate.index, new))
     scored.sort()
-    return [(note_id, index) for _, note_id, index in scored[:limit]]
+    return words.keep_new([((note_id, index), new) for _, note_id, index, new in scored])[:limit]
 
 
 def _same_paragraphs(left: Iterable[Paragraph], right: Iterable[Paragraph]) -> bool:

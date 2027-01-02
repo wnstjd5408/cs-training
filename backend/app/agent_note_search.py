@@ -15,6 +15,8 @@
 - 검색 [제안]: 백엔드가 공개 노트를 모두 읽어 Python에서 키워드로 점수를 매긴다. 새 SQL 함수는 없다. 노트가 늘면 T4에서
   다시 정한다. 질문의 낱말이 하나라도 들어 있는 문단만 후보다. 선택 문맥·주제·직전 질문의 낱말은 순서를 정하는 데만
   쓴다. 질문에 낱말이 없으면(빠른 질문 칩 등) 문맥 낱말로 찾는다.
+- 후속 질문 [제안, MEG-444]: 앞말을 가리키거나("그건 왜 그래요?") 주제어가 없는 질문("그럼 단점은요?")은 주제를 말한 앞
+  질문의 낱말로 찾는다. 규칙은 search_words에 있고 위키 검색과 평가 도구가 함께 쓴다.
 
 로그에는 단계와 개수만 남긴다. 질문·노트 원문은 남기지 않는다(spec 8절).
 """
@@ -34,7 +36,7 @@ from app.supabase import SupabaseClient
 logger = logging.getLogger("app.agent")
 
 SOURCE_KIND = "note"
-RETRIEVAL_VERSION = "note-keyword-v1"
+RETRIEVAL_VERSION = "note-keyword-v2"
 # 문단 상한(코드포인트, Q4 임시값). 저장 전 거르기(usable_paragraphs)와 같은 값이어야 문단이 잘리지 않고, E32가 지금
 # 문단과 인용 당시 원문을 비교할 수 있다. 그래서 agent_output의 값을 그대로 쓴다.
 MAX_CHUNK_CHARS = MAX_PARAGRAPH_CHARS
@@ -44,6 +46,8 @@ MAX_RESULTS = MAX_PARAGRAPHS
 MIN_SELECTION_LINE_CHARS = 10
 # 문맥(선택 문장·주제·직전 질문) 낱말의 가중치. 질문 낱말은 1이다. 제안값이다.
 CONTEXT_WEIGHT = 0.3
+# 앞 주제와 새 낱말을 함께 말한 후속 질문에서, 새 낱말이 든 문단에 남겨 두는 자리 수. 제안값이다.
+NEW_TOPIC_RESULTS = 2
 # 제목·절 이름에 낱말이 있을 때 더하는 점수, 본문에서 셀 최대 횟수. 제안값이다.
 TITLE_BONUS = 2
 MAX_COUNT = 3
@@ -72,7 +76,7 @@ _STOPWORDS = frozenset(
 _SUFFIXES = tuple(
     sorted(
         {
-            "이란", "란", "이라는", "라는", "이라고", "라고", "에서는", "에서", "에게", "으로는", "으로", "로는", "로",
+            "은요", "는요", "이란", "란", "이라는", "라는", "이라고", "라고", "에서는", "에서", "에게", "으로는", "으로", "로는", "로",
             "은", "는", "이", "가", "을", "를", "의", "와", "과", "도", "만", "까지", "부터", "보다", "처럼", "이야",
             "야", "이에요", "예요", "인가요", "인가", "일까요", "일까", "이고", "하고", "하는", "하면", "해서", "해줘",
             "해주세요", "해요", "해", "하나요", "한다", "이다", "에는", "에", "께서", "이나", "나", "랑", "이랑",
@@ -327,6 +331,147 @@ def keywords(text: str) -> list[str]:
     return out
 
 
+# 혼자서는 주제를 알 수 없는 말. 이런 말만 있는 질문은 후속 질문으로 본다. 낱말 전체가 맞을 때만 센다("사용자", "구조체"는
+# 주제어다). 제안값이다.
+_GENERIC_NOUNS = (
+    "차이|차이점|공통점|장점|단점|장단점|특징|방식|방법|원리|구조|종류|문제|문제점|이유|원인|결과|과정|순서|"
+    "개념|기능|용도|상황|부분|요약|비교|추천|사용|필요|이해|예시|예제|사례|관계|둘|중|무슨|어느|어떤|얼마나|각각|전부|"
+    "모두|가장|제일|정말|진짜|보통|실제|실제로|먼저|마지막|하나|가지|그중|그때|아까|방금|앞|위|여기|거기|근데|그런데|"
+    "그러니까|혹시|그냥|이제|그건|그게|그거|이건|이게|이거|저건|저게|그것|이것|이런|그런|저런|아니라|별개|별개로|개|감사|감사합니다|감사해요|고마워요|고맙습니다|안녕하세요|그렇군요|오케이|왜요|왜죠|왜|뭐|뭘|뭔|뭐부터|거|거죠|거예요|쪽"
+)
+_GENERIC_STEMS = (
+    "그렇|그래|그러|이렇|이래|빠르|빨라|빠른|느리|느려|느린|좋|나쁘|나빠|쓰|써|쓸|쓴|다르|달라|다른|중요|어렵|어려|쉽|쉬|"
+    "짧|길|간단|자세|말|보여|알려|알겠|알|궁금|비슷|같|생기|생겨|일어나|맞|모르|몰라|해|하|할|한|했|되|돼|된|될|됐|있|없|"
+    "사용|필요|이해|비교|요약|추천|설명|정리"
+)
+_GENERIC = re.compile(
+    # 한 글자 어간과 어미가 우연히 만든 CS 낱말은 주제어다.
+    r"(?!(?:쓰기|해지|하한|한도|말단|거점|비교기|추천기|요약기)(?:은|는|이|가|을|를|도|의)?$)(?:"
+    rf"(?:{_GENERIC_NOUNS})(?:이에요|예요|인가요|이죠|이랑|랑|하고|부터|까지|보다|처럼|마다|은|는|이|가|을|를|도|만|의|에|로|으로|"
+    rf"와|과|요|이요|은요|는요|이나|나|에서|에서는|에는|점)?"
+    rf"|(?:{_GENERIC_STEMS})(?:하|되|해|돼|했|됐|한|할|된|될|시켜|었|았|였|겠|아|어|여|는|은|을|ㄹ)*"
+    rf"(?:게|고|지|지만|면|니까|서|도|야|려면|기|는데|은데|데|줘|주세요|줄래요|줄|나|까|까요|나요|가요|죠|지요|요|다|거|건|걸|거예요|"
+    rf"건가요|건데|뜻|뜻이에요|래요|래|세요|습니다|네요|던|으면|으니까|져요|지나요)?)"
+)
+# 어느 노트에나 나오는 말. 다른 주제어와 함께 쓰면 용어의 일부라 남긴다("흐름 제어"). 제안값이다.
+_COMMON = re.compile(
+    r"(?:흐름|전체|핵심|실무|주의점)(?:이에요|예요|은|는|이|가|을|를|만|의|에|에서|에서는|으로)?"
+    r"|(?:동작|작동)(?:은|는|이|을|의|하|해|한|할|했|되|돼)*(?:나요|까요|가요|죠|지|요|다|고|면|는지|는데|기)?"
+)
+# 앞말을 가리키는 말. "이 노트"처럼 주제가 아니라 화면을 가리키는 말과 "두 개의 스레드"의 "두 개"는 넣지 않는다. 제안값이다.
+_REFERENCE = re.compile(
+    r"(?<![가-힣])(?:"
+    r"[그이저](?:건|게|거|것|걸|렇게)(?![가-힣])"
+    r"|[그이저](?:거|것)(?:은|는|이|가|을|를|도|만|의|로|으로|랑|이랑|하고|와|과|보다|처럼|부터|까지|에|에서)(?![가-힣])"
+    r"|[그이저] ?(?:둘|방식|방법|개념|기술|기능|과정|구조|상황|경우|문제|차이|부분|특징|원리|단계|중에|중에서)"
+    r"|그 ?(?:쪽|때|말)|[그이저]런 ?(?:건|게|거|것|걸)|그런(?![가-힣])"
+    r"|(?:앞에서|앞서|위에서|거기서|거기)(?![가-힣])|(?:방금|아까) ?(?:말|설명|얘기|이야기|답)"
+    r")"
+)
+# "둘"은 같은 질문 안의 말을 가리킬 수 있다("프로세스와 스레드 둘 중 뭐가 빨라요?"). 앞에 주제어가 없을 때만 앞말로 본다.
+_PAIR = re.compile(r"(?<![가-힣])둘 ?(?:중|다|은|의|이|을|사이)")
+# 한 질문을 절로 나누는 자리. 앞 주제를 끊는 말("그거 말고", "그건 알겠어요") 뒤에서도 나눈다.
+_CLAUSES = re.compile(
+    r"[?!,;\n]+|\.(?=\s|$)"
+    r"|(?<=겠고|했고|었고|았고|됐고|되고|있고|없고|는데|은데|한데|된데|인데|지만|말고|빼고)\s+"
+    r"|(?<=아니라|별개로|겠어요|했어요|됐어요|았어요|었어요|마워요|합니다|습니다)\s+"
+)
+
+
+def topic_words(text: str) -> list[str]:
+    """주제를 알 수 있는 낱말만. 어느 주제에나 쓰는 말(단점, 방식, 빨라요)은 뺀다."""
+    words = [word for word in keywords(text) if not _GENERIC.fullmatch(word)]
+    return [] if all(_COMMON.fullmatch(word) for word in words) else words
+
+
+def _refers_back(question: str) -> bool:
+    """앞 질문을 봐야 주제를 알 수 있는 질문인가."""
+    # 주제어가 처음 나온 절만 본다. 그 절에 가리키는 말이 없으면 새 주제를 말한 것이다("그건 알겠고 인덱스는 뭐예요?").
+    # 그 뒤에 나온 가리키는 말은 이 질문 안의 말을 가리킨다("인덱스를 만들면, 그걸 언제 써요?").
+    for clause in _CLAUSES.split(question):
+        if topic_words(clause):
+            pair = _PAIR.search(clause)
+            return bool(_REFERENCE.search(clause)) or (pair is not None and not topic_words(clause[: pair.start()]))
+    return True
+
+
+def _recent_topic(questions: Sequence[str]) -> list[str]:
+    """주제를 말한 가장 가까운 앞 질문의 낱말. 그 사이의 후속 질문에 나온 낱말도 함께 쓴다."""
+    words: list[str] = []
+    for question in reversed(questions):
+        # 질문마다 고른다. 합쳐서 고르면 후속 질문의 "동작"이 앞 질문의 주제어 덕에 남는다.
+        words += topic_words(question)
+        if not _refers_back(question):
+            break
+    return list(dict.fromkeys(words))
+
+
+@dataclass(frozen=True)
+class SearchWords:
+    """질문과 대화 문맥에서 고른 검색 낱말.
+
+    asked나 earlier가 하나라도 든 문단만 후보다. earlier는 후속 질문이 가리키는 앞 주제의 낱말이다. around는 순서만 바꾼다.
+    opening은 대화를 연 항목(wiki_ref)을 가리키는 질문인가다: 질문에도 앞 질문에도 주제어가 없다.
+    """
+
+    asked: list[str]
+    earlier: list[str]
+    around: list[str]
+    opening: bool
+
+    def score(self, body: str, head: str) -> tuple[float, float, bool]:
+        """(후보인지 정하는 점수, 순서를 정하는 점수, 질문의 낱말이 제목이나 절 이름에 있는가). 앞 점수가 0이면 후보가 아니다."""
+        main = _score(self.asked, body, head)
+        # 본문에만 든 낱말은 세지 않는다. "그건 어떻게 동작해요?"의 "동작"은 새 주제가 아니다.
+        new = any(_count(word, head) for word in self.asked if not _COMMON.fullmatch(word))
+        if self.earlier:
+            # 질문이 새 낱말도 말했으면 앞 주제의 낱말 수가 많다는 이유로 그 낱말을 밀어내지 않게 한다.
+            weight = min(1.0, len(self.asked) / len(self.earlier)) if self.asked else 1.0
+            main += weight * _score(self.earlier, body, head)
+        return main, main + CONTEXT_WEIGHT * _score(self.around, body, head), new
+
+    def keep_new[T](self, ranked: list[tuple[T, bool]]) -> list[T]:
+        """점수 순 결과의 앞 MAX_RESULTS자리에 질문의 새 낱말을 다루는 문단을 NEW_TOPIC_RESULTS개까지 남긴다.
+
+        앞 주제의 문단이 많아도 "그거랑 인덱스는 뭐가 달라요?"의 인덱스 근거가 밀려나지 않게 한다. ranked는 (값, 질문의
+        낱말이 제목이나 절 이름에 있는가)다. 상한이 달라도 앞자리 순서가 같도록 전체 순서를 바꾼다.
+        """
+        top, rest = ranked[:MAX_RESULTS], ranked[MAX_RESULTS:]
+        if self.asked and self.earlier:
+            missing = NEW_TOPIC_RESULTS - sum(new for _, new in top)
+            moved = [index for index, (_, new) in enumerate(rest) if new][: max(missing, 0)]
+            if moved:
+                old = [index for index, (_, new) in enumerate(top) if not new][-len(moved):]
+                out = [top[index] for index in old]
+                top = [row for index, row in enumerate(top) if index not in old] + [rest[index] for index in moved]
+                rest = out + [row for index, row in enumerate(rest) if index not in moved]
+        return [value for value, _ in [*top, *rest]]
+
+
+def search_words(question: str, context: RetrievalContext) -> SearchWords:
+    """검색 낱말을 고른다. 노트·위키 검색과 평가 도구가 함께 쓴다."""
+    asked = keywords(question)
+    named = topic_words(question)
+    context_words = keywords(
+        "\n".join([*context.selection_texts, context.topic_label, *context.recent_questions[-1:]])
+    )
+    earlier: list[str] = []
+    recent: list[str] = []
+    if _refers_back(question):
+        # 이 질문에 붙인 선택 문장 → 앞 질문이 말한 주제 → 대화의 선택 문장 → 주제 이름 순서로 가리키는 말을 찾는다.
+        attached = topic_words("\n".join(context.asked_selection_texts))
+        recent = [] if attached else _recent_topic(context.recent_questions)
+        found = attached or recent or topic_words("\n".join(context.selection_texts)) or topic_words(context.topic_label)
+        if found:
+            asked, earlier = named, [word for word in found if word not in named]
+    if not asked and not earlier:
+        # 질문에도 앞 대화에도 주제어가 없으면 문맥 낱말로 찾는다.
+        asked = context_words
+    main = {*asked, *earlier}
+    around = [word for word in dict.fromkeys([*keywords(question), *context_words]) if word not in main]
+    return SearchWords(asked, earlier, around, not named and not recent)
+
+
 def _count(word: str, text: str) -> int:
     """text에 word가 나온 횟수. 영문·숫자 낱말은 낱말 단위로 센다(put이 output 안에서 세지지 않게). 한글은 조사가 붙으므로
     부분 문자열로 센다."""
@@ -405,26 +550,17 @@ def selections_by_note(context: RetrievalContext) -> dict[int, list[_Selection]]
 def rank_candidates(
     candidates: Iterable[_Candidate], question: str, context: RetrievalContext, limit: int
 ) -> list[_Candidate]:
-    """후보 문단을 키워드 점수 순으로 최대 limit개 고른다(note-keyword-v1의 점수 규칙)."""
-    asked = keywords(question)
-    context_text = "\n".join([*context.selection_texts, context.topic_label, *context.recent_questions[-1:]])
-    around = [word for word in keywords(context_text) if word not in asked]
-    if not asked:
-        # 빠른 질문 칩처럼 질문에 낱말이 없으면 문맥 낱말로 찾는다.
-        asked, around = around, []
-    if not asked:
-        return []
-
+    """후보 문단을 키워드 점수 순으로 최대 limit개 고른다(note-keyword-v2의 점수 규칙)."""
+    words = search_words(question, context)
     scored = []
     for candidate in candidates:
-        main = _score(asked, candidate.body, candidate.head)
+        main, total, new = words.score(candidate.body, candidate.head)
         if main <= 0:
             continue
-        total = main + CONTEXT_WEIGHT * _score(around, candidate.body, candidate.head)
-        scored.append((-total, candidate.note_id, candidate.index, candidate))
+        scored.append((-total, candidate.note_id, candidate.index, candidate, new))
     # 점수가 같으면 노트 id, 문단 순서로 정한다(같은 입력이면 같은 결과).
     scored.sort(key=lambda row: row[:3])
-    return [row[3] for row in scored[:limit]]
+    return words.keep_new([(row[3], row[4]) for row in scored])[:limit]
 
 
 def search_notes(notes: Iterable[dict[str, Any]], question: str, context: RetrievalContext) -> list[Paragraph]:
