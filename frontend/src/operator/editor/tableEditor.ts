@@ -528,8 +528,11 @@ export class TableEditor {
       const placed = this.tableAt(this.view.posAtDOM(box.dom))
       if (!placed || !this.view.state.facet(EditorView.editable)) return
       const { table } = placed
+      const { lock } = box
       if (kind === 'column') this.resizeLock(box, table.cols, true)
-      if (!this.change(placed, kind === 'row' ? addRow(table, table.rows.length) : addColumn(table, table.cols)) || this.active) return
+      const done = this.change(placed, kind === 'row' ? addRow(table, table.rows.length) : addColumn(table, table.cols))
+      if (!done) box.lock = lock
+      if (!done || this.active) return
       const now = this.tableAt(placed.from)
       if (now) this.open(now, kind === 'row' ? table.rows.length : 0, kind === 'row' ? 0 : table.cols)
     })
@@ -605,8 +608,7 @@ export class TableEditor {
     const change = this.changeOf(cell)
     const changes = [edge?.from === 0 ? edge : null, change, edge?.from === 0 ? null : edge].filter((each) => !!each)
     if (changes.length) this.view.dispatch({ changes, userEvent: 'input.table', annotations: [mine.of(true), isolateHistory.of('full')] })
-    const placed = this.tableAt(cell.at)
-    if (placed && cell.box.dom.isConnected) this.redraw(cell.box.dom, placed.table)
+    if (cell.box.dom.isConnected) this.redraw(cell.box.dom, cell.box.source)
   }
 
   // 표의 구조나 너비를 편집 하나로 바꾼다. 최대 글자 수를 넘으면 아무것도 바꾸지 않고 false다.
@@ -639,7 +641,8 @@ export class TableEditor {
     const room = this.pendingText().length < this.host.maxLength()
     const add = edge && room && (grow || !other)
     this.leave(add ? { from: before ? 0 : length, to: before ? 0 : length, insert: '\n' } : undefined)
-    const placed = this.tableAt(at)
+    // 맨 앞에 줄바꿈을 넣었으면 표가 한 칸 뒤로 밀렸다.
+    const placed = this.tableAt(add && before ? at + 1 : at)
     if (!placed) return
     const up = edge && !add && other ? !before : before
     const pos = up ? placed.from - 1 : placed.to + 1

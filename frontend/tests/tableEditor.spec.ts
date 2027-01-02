@@ -452,6 +452,21 @@ test('본문 끝의 표는 열어 보고 Esc로 나가도 원문이 같고, Tab�
   expect(await docOf(editor(page))).toBe(doc)
 })
 
+test('본문 맨 앞의 표에서 위로 나가면 빈 줄에서 이어 쓰고 입력 칸이 남지 않는다', async ({ page }) => {
+  const doc = '| a |\n| - |\n| 1 |\n\n끝'
+  await open(page, doc)
+  for (const typed of ['', 'b']) {
+    await at(page, 1, 1).click()
+    await page.keyboard.type(typed)
+    await page.keyboard.press('Shift+Tab')
+    await expect(input(page)).toHaveCount(0)
+    await expect(editor(page)).toBeFocused()
+    await page.keyboard.type('앞')
+    expect(await docOf(editor(page))).toBe(`앞\n${doc.replace('| a', `| a${typed}`)}`)
+    await setDoc(editor(page), doc)
+  }
+})
+
 test('원문 보기에서 맨 앞에 쓰거나 열을 더하는 동안 원문 보기가 풀리지 않는다', async ({ page }) => {
   await open(page, 'a | b\n--- | ---\n1 | 2\n\n끝')
   await at(page, 1, 1).click()

@@ -311,7 +311,7 @@ function block(node: RootContent, context: Context): ReactNode {
         const Cell = heading ? 'th' : 'td'
         return <Cell key={index} scope={heading ? 'col' : undefined} style={{ textAlign: node.align?.[index] ?? undefined }}>{inline(cell.children, inCell)}</Cell>
       })
-      // 구분 줄의 - 개수로 너비를 정한 표는 PC에서만 그 비율로 그린다(D-088). 휴대폰은 글 길이에 맞춘다.
+      // 구분 줄의 - 개수로 너비를 정한 표는 PC에서만 그 비율로 그린다(D-089). 휴대폰은 글 길이에 맞춘다.
       return <div className={widths ? `${styles.tableScroll} ${styles.sized}` : styles.tableScroll} style={widths ? { '--table-min': `${widths.minWidth}px` } as CSSProperties : undefined}><table>
         {widths && <colgroup>{widths.shares.map((share, index) => <col key={index} style={{ '--column': `${share * 100}%` } as CSSProperties} />)}</colgroup>}
         {header && <thead><tr>{cells(header, true)}</tr></thead>}

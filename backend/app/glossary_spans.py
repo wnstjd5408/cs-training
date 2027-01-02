@@ -156,7 +156,7 @@ def markup_mask(text: str) -> bytearray:
             hidden[match.start() : match.end()] = b"\x01" * (match.end() - match.start())
         for match in _LINK_DESTINATION.finditer(lowered):
             hidden[match.start(1) : match.end(1)] = b"\x01" * (match.end(1) - match.start(1))
-        for index in _emphasis_delimiters(text, lambda i: bool(hidden[i]) or bool(code[i]) or _is_escaped(text, i)):
+        for index in _emphasis_delimiters(text, lambda i: bool(hidden[i]) or bool(code[i]) or is_escaped(text, i)):
             markup[index] = 1
     return markup
 
@@ -219,7 +219,7 @@ def _nfc_with_offsets(body: str) -> tuple[str, list[int], list[bool]]:
     return "".join(pieces), offsets, boundary
 
 
-def _is_escaped(text: str, index: int) -> bool:
+def is_escaped(text: str, index: int) -> bool:
     """text[index] 바로 앞 백슬래시가 홀수 개면 그 글자는 이스케이프됐다."""
     count = 0
     while index - count > 0 and text[index - count - 1] == "\\":
@@ -315,7 +315,7 @@ def _mask_code_spans(text: str, mask: bytearray, spans: list[tuple[int, int, int
     while index < len(runs):
         opener_start, opener_end = runs[index]
         index += 1
-        if _is_escaped(text, opener_start):
+        if is_escaped(text, opener_start):
             opener_start += 1
             if opener_start == opener_end:
                 continue
@@ -467,7 +467,7 @@ def _search_text(text: str) -> tuple[str, list[int], bytearray]:
     if "*" in collapsed:
         code = _code_mask(text)
         for index in _emphasis_delimiters(
-            collapsed, lambda i: bool(hidden[i]) or bool(code[positions[i]]) or _is_escaped(collapsed, i)
+            collapsed, lambda i: bool(hidden[i]) or bool(code[positions[i]]) or is_escaped(collapsed, i)
         ):
             hidden[index] = 1
 

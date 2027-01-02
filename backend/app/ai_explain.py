@@ -33,7 +33,7 @@ from app.auth import SessionUser, require_login
 from app.bedrock import AiCallError, AiConfigError, BedrockSettings, make_client
 from app.errors import FIELD_MESSAGES, ApiError
 from app.glossary import glossary_payload, study_date
-from app.glossary_spans import code_mask, hidden_ranges, markup_mask, normalize_key, visible_text
+from app.glossary_spans import code_mask, hidden_ranges, is_escaped, markup_mask, normalize_key, visible_text
 from app.rate_limit import AI_EXPLAIN, RateLimiter, get_rate_limiter
 from app.supabase import SupabaseClient, SupabaseConfigError, SupabaseUnavailable, get_supabase
 
@@ -157,7 +157,7 @@ def _split_cell_breaks(text: str, start: int, end: int, mask: bytearray) -> list
     ranges: list[tuple[int, int]] = []
     low = start
     for match in _CELL_BREAK.finditer(text, start, end):
-        if mask[match.start()] or text[match.start() - 1 : match.start()] == "\\":
+        if mask[match.start()] or is_escaped(text, match.start()):
             continue
         ranges.append((low, match.start()))
         low = match.end()
