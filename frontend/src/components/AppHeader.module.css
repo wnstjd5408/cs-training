@@ -49,6 +49,10 @@
   margin-right: var(--space-4);
 }
 
+.titleKept {
+  margin-right: var(--space-4);
+}
+
 @media (min-width: 1024px) {
   .titleBesideBack {
     display: inline;

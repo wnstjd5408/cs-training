@@ -3,7 +3,7 @@
 import type { ApiErrorBody, FieldError, NoteListResponse } from '../types.ts'
 import { getMockSession, setMockSession } from './session.ts'
 import { adminNoteRoutes, readNoteForMock, readNoteList } from './adminNoteMocks.ts'
-import { mockQuizAction, mockQuizItems } from './quiz.ts'
+import { mockQuizAction, mockQuizItems, mockQuizReviews } from './quiz.ts'
 
 import { adminReportRoutes } from './adminReportMocks.ts'
 export type MockRequest = { method: string; path: string; query: URLSearchParams; body: unknown }
@@ -289,6 +289,7 @@ const routes: Route[] = [
         body: {
           status: 'ready',
           quiz_date: '2026-10-23',
+          carried_over: false,
           items: mockQuizItems(),
         },
       }
@@ -421,8 +422,9 @@ const routes: Route[] = [
 
 // 등록되지 않은 엔드포인트는 404 not_found로 답한다. 실제 백엔드에 없는 경로를 부른 것과 같다.
 export function handleMock(request: MockRequest): MockResponse {
-  if (request.path.startsWith('/api/quiz/items/')) {
+  if (/^\/api\/quiz\/(items|reviews)/.test(request.path)) {
     if (getMockSession() === 'visitor') return loginRequired()
+    if (request.method === 'GET' && request.path === '/api/quiz/reviews') return { status: 200, body: { items: mockQuizReviews() } }
     const result = mockQuizAction(request)
     if (result) return result
   }
