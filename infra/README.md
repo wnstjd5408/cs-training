@@ -1542,7 +1542,7 @@ where l.user_id is null and not exists (select from public.profiles p where p.us
 | 태스크 역할 권한 | 노트 버킷 `notes/*` | 사전 버킷 `terms/*` |
 |---|---|---|
 | `s3:GetObject` | 허용 | 허용 |
-| `s3:PutObject` | 없음 | 허용 |
+| `s3:PutObject` | `notes/uploads/*`만 허용(MEG-435) | 허용 |
 | `s3:DeleteObject` | 허용 | 허용 |
 | `s3:ListBucket`, `s3:DeleteObjectVersion` | 없음 | 없음 |
 
@@ -1569,6 +1569,26 @@ where l.user_id is null and not exists (select from public.profiles p where p.us
    terraform output bucket_names
    ```
 3. 관리자가 아닌 자격증명이 있으면 객체 읽기가 거부되는지 확인한다. 없으면 이슈에 미검증으로 남긴다.
+
+**이미 적용한 환경에 노트 이미지 올리기 권한을 더할 때** (MEG-435, 사람이 로컬에서)
+
+앱이 `notes/uploads/*`에 파일을 저장할 수 있게 한다. 바뀌는 자원은 환경마다 태스크 역할의 인라인 정책 `app-images` 하나이고, 추가 요금은 없다. 버킷, 버킷 정책, 이미 저장된 이미지는 바뀌지 않는다. 올리기 API를 배포하기 전에는 이 권한을 쓰는 코드가 없다.
+
+1. 최신 코드와 지금 쓰는 `terraform.tfvars`로 plan한다. 두 환경을 함께 관리하면 stg만 먼저 적용한다.
+   ```powershell
+   cd infra\app-images
+   terraform init "-backend-config=../backend.hcl"
+   terraform plan '-target=aws_iam_role_policy.image["stg"]' "-out=plan.tfplan"
+   ```
+   `0 to add, 1 to change, 0 to destroy`여야 한다. 바뀌는 내용은 `NoteUploads` 문장이 더해지는 것뿐이어야 한다. 다르면 적용하지 않는다.
+2. 적용한다.
+   ```powershell
+   terraform apply plan.tfplan
+   Remove-Item plan.tfplan
+   ```
+3. prd는 따로 승인받은 뒤 `-target` 없이 plan한다. 다시 `0 to add, 1 to change, 0 to destroy`여야 한다. 적용한 뒤 한 번 더 plan해 `No changes.`를 확인한다.
+
+되돌릴 때는 이 변경 앞의 코드로 plan·apply한다. 정책에서 `NoteUploads`만 빠지고, 이미 올린 파일은 남는다.
 
 **앱을 S3로 바꿀 때** (MEG-336 분할안 E, 이 폴더를 적용한 뒤)
 
