@@ -433,6 +433,8 @@
 
 .cm-lp-tablegrid textarea {
   display: block;
+  /* 위쪽에 붙은 저장 막대와 표 도구(52px)에 가리지 않는 곳까지 움직인다. */
+  scroll-margin: calc(var(--cm-lp-top, 4px) + 60px) 0 24px;
   width: 100%;
   min-width: 0;
   margin: 0;

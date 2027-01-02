@@ -100,6 +100,9 @@ class TagWidget extends WidgetType {
   }
 }
 
+// 표의 맨 앞에 글자를 넣어도 표의 시작은 그 줄의 처음이다.
+const lineStart = (state: EditorState, pos: number) => state.doc.lineAt(pos).from
+
 export class TableEditor {
   private view!: EditorView
   private active: Active | null = null
@@ -126,7 +129,7 @@ export class TableEditor {
     this.field = StateField.define<Field>({
       create: (state) => this.build(state, null),
       update: (value, tr) => {
-        let raw = value.raw === null ? null : tr.changes.mapPos(value.raw, 1)
+        let raw = value.raw === null ? null : lineStart(tr.state, tr.changes.mapPos(value.raw, 1))
         for (const effect of tr.effects) if (effect.is(showRaw)) raw = effect.value
         if (raw !== null) {
           // 커서가 표를 떠나면 다시 표로 보인다.
@@ -163,7 +166,7 @@ export class TableEditor {
       }),
       EditorView.updateListener.of((update) => {
         if (this.active) {
-          this.active.at = update.changes.mapPos(this.active.at, 1)
+          this.active.at = lineStart(update.state, update.changes.mapPos(this.active.at, 1))
           this.active.ta.readOnly = !update.state.facet(EditorView.editable)
         }
         if (update.selectionSet || update.docChanged) queueMicrotask(() => this.follow())
@@ -207,19 +210,23 @@ export class TableEditor {
 
   // 바깥에서 본문을 통째로 바꾸기 직전에 부른다. 쓰던 칸은 적용하지 않고 버린다.
   drop() {
-    this.active?.box.tools.dom.remove()
+    const cell = this.active
     this.active = null
     this.pending = null
     this.composing = false
+    if (!cell) return
+    this.closeTools(cell.box)
+    this.redraw(cell.box.dom, cell.box.source)
   }
 
   // 쓰던 칸을 적용하고 닫는다.
-  leave() {
+  // edge는 칸의 글자와 한 번에 되돌아가게 함께 넣을 줄바꿈이다.
+  leave(edge?: Change) {
     const cell = this.active
     if (!cell) return
     this.active = null
     this.closeTools(cell.box)
-    this.apply(cell)
+    this.apply(cell, edge)
   }
 
   // 조합 중이면 글자를 확정한 뒤 run을 부른다.
@@ -242,10 +249,11 @@ export class TableEditor {
 
   // ── 표 찾기와 원문 지키기 ──
 
+  // 원문 보기에서 고치는 범위의 끝. 고치는 동안 잠시 표가 아니어도 이어진 줄이면 원문 보기를 지킨다.
   private tableEnd(state: EditorState, from: number): number {
-    let node = syntaxTree(state).topNode.childAfter(from)
-    while (node && node.name !== 'Table' && state.doc.lineAt(node.from).from <= from) node = node.nextSibling
-    return node?.name === 'Table' && state.doc.lineAt(node.from).from <= from ? state.doc.lineAt(node.to).to : state.doc.lineAt(from).to
+    let line = state.doc.lineAt(from)
+    while (line.number < state.doc.lines && state.doc.line(line.number + 1).text.trim() !== '') line = state.doc.line(line.number + 1)
+    return line.to
   }
 
   private build(state: EditorState, raw: number | null): Field {
@@ -593,9 +601,10 @@ export class TableEditor {
     return { from: placed.from + change.from, to: placed.from + change.to, insert: change.insert }
   }
 
-  private apply(cell: Active) {
+  private apply(cell: Active, edge?: Change) {
     const change = this.changeOf(cell)
-    if (change) this.view.dispatch({ changes: change, userEvent: 'input.table', annotations: [mine.of(true), isolateHistory.of('full')] })
+    const changes = [edge?.from === 0 ? edge : null, change, edge?.from === 0 ? null : edge].filter((each) => !!each)
+    if (changes.length) this.view.dispatch({ changes, userEvent: 'input.table', annotations: [mine.of(true), isolateHistory.of('full')] })
     const placed = this.tableAt(cell.at)
     if (placed && cell.box.dom.isConnected) this.redraw(cell.box.dom, placed.table)
   }
@@ -603,6 +612,12 @@ export class TableEditor {
   // 표의 구조나 너비를 편집 하나로 바꾼다. 최대 글자 수를 넘으면 아무것도 바꾸지 않고 false다.
   private change(placed: Placed, changes: Change[]): boolean {
     if (!changes.length) return false
+    // 쓰고 있는 칸의 글자까지 더해서 본다. 나중에 그 글자가 한도에 막혀 사라지지 않게 한다.
+    const grow = changes.reduce((sum, change) => sum + change.insert.length - (change.to - change.from), 0)
+    if (grow > 0 && this.pendingText().length + grow > this.host.maxLength()) {
+      this.host.tooLong()
+      return false
+    }
     const before = this.view.state.doc
     this.view.dispatch({
       changes: changes.map((change) => ({ from: placed.from + change.from, to: placed.from + change.to, insert: change.insert })),
@@ -612,18 +627,23 @@ export class TableEditor {
     return this.view.state.doc !== before
   }
 
-  private exit(before = false) {
-    const at = this.active?.at ?? 0
-    this.leave()
+  // 표에서 나간다. 본문의 맨 끝(맨 앞)이면 이어 쓸 빈 줄을 만든다.
+  // Esc(grow=false)는 원문을 바꾸지 않게 표의 반대쪽 줄로 나가고, 본문이 표뿐일 때만 빈 줄을 만든다.
+  private exit(before = false, grow = true) {
+    const start = this.active && this.tableAt(this.active.at)
+    if (!this.active || !start) return this.leave()
+    const { at } = this.active
+    const { length } = this.view.state.doc
+    const edge = before ? start.from === 0 : start.to === length
+    const other = before ? start.to < length : start.from > 0
+    const room = this.pendingText().length < this.host.maxLength()
+    const add = edge && room && (grow || !other)
+    this.leave(add ? { from: before ? 0 : length, to: before ? 0 : length, insert: '\n' } : undefined)
     const placed = this.tableAt(at)
     if (!placed) return
-    const edge = before ? placed.from === 0 : placed.to === this.view.state.doc.length
-    const pos = before ? placed.from : placed.to
-    this.view.dispatch({
-      ...(edge ? { changes: { from: pos, insert: '\n' }, annotations: mine.of(true) } : {}),
-      selection: { anchor: before ? Math.max(0, pos - 1) : pos + 1 },
-      scrollIntoView: true,
-    })
+    const up = edge && !add && other ? !before : before
+    const pos = up ? placed.from - 1 : placed.to + 1
+    if (pos >= 0 && pos <= this.view.state.doc.length) this.view.dispatch({ selection: { anchor: pos }, scrollIntoView: true })
     this.view.focus()
   }
 
@@ -664,10 +684,9 @@ export class TableEditor {
     if (!cell || cell.ta.value !== cell.original || (!back && redoDepth(this.view.state) === 0)) return false
     this.active = null
     this.closeTools(cell.box)
-    if (!(back ? undo : redo)(this.view)) {
-      const placed = this.tableAt(cell.at)
-      if (placed) this.redraw(cell.box.dom, placed.table)
-    }
+    ;(back ? undo : redo)(this.view)
+    // 표 밖의 편집을 되돌리면 표는 그대로라, 쓰던 입력 칸을 직접 치운다.
+    this.redraw(cell.box.dom, cell.box.source)
     this.follow(true)
     return true
   }
@@ -708,10 +727,9 @@ export class TableEditor {
       ta.value = cell.last
       ta.setSelectionRange(at, at)
       this.host.tooLong()
-    } else {
-      if (!this.composing) cell.last = ta.value
-      this.host.changed()
-    }
+    } else if (!this.composing) cell.last = ta.value
+    // 조합 중에 넘친 글자를 되돌린 때에도 알려야 폼과 초안에 지운 글자가 남지 않는다.
+    this.host.changed()
     this.fit(ta)
   }
 
@@ -782,7 +800,7 @@ export class TableEditor {
     if (key === 'Escape') {
       // 마우스로 연 메뉴는 포커스가 칸에 남는다. 메뉴부터 닫고, 한 번 더 누르면 표에서 나간다.
       return act(() => {
-        if (!this.active?.box.tools.close()) this.exit()
+        if (!this.active?.box.tools.close()) this.exit(false, false)
       })
     }
     if (key === 'F10' && event.altKey) return act(() => this.active?.box.tools.focus())

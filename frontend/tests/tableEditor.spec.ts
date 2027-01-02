@@ -421,3 +421,86 @@ test('학습자와 같은 화면: 표 칸 안의 <br>만 줄바꿈이고, 정한
   await page.setViewportSize({ width: 375, height: 800 })
   await expect(view.locator('table').first()).toHaveCSS('table-layout', 'auto')
 })
+
+test('표 밖의 편집을 되돌린 뒤 같은 칸을 다시 눌러도 쓴 글이 본문에 들어간다', async ({ page }) => {
+  await open(page)
+  await caretAt(editor(page), 3)
+  await typeText(page, '!')
+  await at(page, 2, 1).click()
+  await page.keyboard.press(`${MOD}+z`)
+  expect(await docOf(editor(page))).toBe(DOC)
+  await expect(input(page)).toHaveCount(0)
+  await at(page, 2, 1).click()
+  await page.keyboard.type('!')
+  await leave(page)
+  expect(await docOf(editor(page))).toBe(DOC.replace('DNS ', 'DNS! '))
+})
+
+test('본문 끝의 표는 열어 보고 Esc로 나가도 원문이 같고, Tab으로 나간 편집은 한 번에 되돌아온다', async ({ page }) => {
+  const doc = '앞 글\n\n| a |\n| - |\n| 1 |'
+  await open(page, doc)
+  await at(page, 2, 1).click()
+  await leave(page)
+  expect(await docOf(editor(page))).toBe(doc)
+  await expect(input(page)).toHaveCount(0)
+  await expect(editor(page)).toBeFocused()
+  await at(page, 2, 1).click()
+  await page.keyboard.type('2')
+  await page.keyboard.press('Tab')
+  expect(await docOf(editor(page))).toBe('앞 글\n\n| a |\n| - |\n| 12 |\n')
+  await page.keyboard.press(`${MOD}+z`)
+  expect(await docOf(editor(page))).toBe(doc)
+})
+
+test('원문 보기에서 맨 앞에 쓰거나 열을 더하는 동안 원문 보기가 풀리지 않는다', async ({ page }) => {
+  await open(page, 'a | b\n--- | ---\n1 | 2\n\n끝')
+  await at(page, 1, 1).click()
+  await tools(page).getByRole('button', { name: '원문 보기' }).click()
+  await caretAt(editor(page), 0)
+  await page.keyboard.type('| ')
+  await expect(box(page)).toHaveCount(0)
+  await page.keyboard.press('End')
+  await page.keyboard.type(' | c |')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('End')
+  await page.keyboard.type(' | --- |')
+  expect(await docOf(editor(page))).toBe('| a | b | c |\n--- | --- | --- |\n1 | 2\n\n끝')
+  await caretAt(editor(page), (await docOf(editor(page))).length)
+  await expect(box(page).locator('tr').first().locator('th')).toHaveCount(3)
+})
+
+test('최대 글자 수에서도 쓰던 글이 사라지지 않고 표에서 나갈 수 있다', async ({ page }) => {
+  const MAX = 200_000
+  const tail = '\n\n| a |\n| - |\n| 1 |'
+  const full = (room: number) => {
+    const line = `${'가'.repeat(99)}\n`
+    return line.repeat(3000).slice(0, MAX - room - tail.length) + tail
+  }
+  await open(page, full(10))
+  await at(page, 2, 1).click()
+  await page.keyboard.type('12345678')
+  // 쓰던 8자와 새 행(5자)을 더하면 넘는다. 행을 더하지 않고 알린다.
+  await page.locator('.cm-lp-tableadd-row').evaluate((button: HTMLElement) => button.click())
+  await expect(box(page).locator('tr')).toHaveCount(2)
+  await leave(page)
+  expect(await docOf(editor(page))).toBe(full(10).replace('| 1 |', '| 112345678 |'))
+  await setDoc(editor(page), full(0))
+  await at(page, 2, 1).click()
+  // 한도에서 조합한 글자는 칸에 남지 않는다.
+  const keys = await ime(page)
+  await keys.compose('하')
+  await keys.commit('하')
+  await expect(input(page)).toHaveValue('1')
+  await page.keyboard.press('Tab')
+  await expect(input(page)).toHaveCount(0)
+  expect(await docOf(editor(page))).toBe(full(0))
+})
+
+test('긴 표를 키보드로 올라가도 고치는 칸이 저장 막대에 가리지 않는다', async ({ page }) => {
+  await open(page, `| a |\n| - |\n${Array.from({ length: 60 }, (_, i) => `| ${i} |`).join('\n')}\n\n끝`)
+  await at(page, 61, 1).click()
+  for (let i = 0; i < 30; i += 1) await page.keyboard.press('Shift+Tab')
+  const top = (await input(page).boundingBox())!.y
+  const bar = (await tools(page).boundingBox())!
+  expect(top).toBeGreaterThanOrEqual(bar.y + bar.height - 1)
+})

@@ -1,4 +1,5 @@
 // 표 원문을 고치는 순수 함수(MEG-434 AC-2·AC-3). 학습자 화면과 같은 파서로 고친 뒤의 표를 읽어 비교한다.
+import { markdownLanguage } from '@codemirror/lang-markdown'
 import { expect, test } from '@playwright/test'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmTableFromMarkdown } from 'mdast-util-gfm-table'
@@ -20,6 +21,11 @@ function parsed(source: string): string[][] | null {
     const [first, last] = [cell.children[0], cell.children.at(-1)]
     return first ? source.slice(first.position!.start.offset, last!.position!.end.offset).trim() : ''
   }))
+}
+// 편집기 파서가 표 하나로 읽는지 본다.
+const drawn = (source: string) => {
+  const { topNode } = markdownLanguage.parser.parse(source)
+  return topNode.firstChild?.name === 'Table' && topNode.firstChild.nextSibling === null
 }
 const grid = (t: Table) => t.rows.map((_, r) => Array.from({ length: t.cols }, (_, c) => rawCell(t, r, c)))
 const padded = (rows: string[][], cols: number) => rows.map((row) => Array.from({ length: cols }, (_, i) => row[i] ?? ''))
@@ -65,11 +71,12 @@ test('무작위 표 3천 개: 칸·행·열을 고쳐도 다른 칸이 그대로
       const after = apply(source, changes)
       same(padded(parsed(after) ?? [], want[0].length), want, `${label}\n${source}\n→\n${after}`)
       same(grid(table(after)), want, `${label}(편집기)\n${source}\n→\n${after}`)
+      if (!drawn(after)) expect(after, `${label}: 편집기가 표로 읽지 않음\n${source}`).toBe('표')
       compared += 1
     }
     const row = next(t.rows.length)
     const col = next(t.cols)
-    const text = ['', '새 글', 'a|b', '줄\n바꿈', '끝\\', 'a\\|b', '끝\\\n다음'][next(7)]
+    const text = ['', '새 글', 'a|b', '줄\n바꿈', '끝\\', 'a\\|b', '끝\\\n다음', '- 항목', '# 제목', '1. 첫째', '> 인용', '```', '<div>', '-', '\n앞뒤 줄\n'][next(15)]
     check([editCell(t, row, col, text)], before.map((cells, r) => cells.map((cell, c) => (r === row && c === col ? writeCell(text) : cell))), `칸 ${row},${col}=${text}`)
     const at = 1 + next(t.rows.length)
     check(addRow(t, at), before.toSpliced(at, 0, before[0].map(() => '')), `행 추가 ${at}`)
@@ -137,4 +144,9 @@ test('너비와 맞춤을 바꾸면 구분 줄만 바뀐다', () => {
   expect(center.split('\n')[1]).toBe('| :---: | ---: |')
   expect(alignOf(table(center), 0)).toBe('center')
   expect(setAlign(t, 1, 'right')).toEqual([])
+})
+
+test('맨 앞과 맨 뒤의 <br>은 칸을 고쳐도 남는다', () => {
+  expect(writeCell(`${showCell('<br>a')}z`)).toBe('<br>az')
+  expect(writeCell('  a\n')).toBe('a<br>')
 })

@@ -21,7 +21,7 @@ const clean = (text: string) => text.replace(/[ \t]*\n[ \t]*/g, '\n').replace(/\
 
 // 글자로 가져온 칸이 마크다운 서식으로 읽히지 않게 한다. 서식이 될 수 있는 자리에만 역슬래시를 붙인다.
 const plain = (text: string) =>
-  text.replace(/\\(?=[!-/:-@[-`{-~])/g, '\\\\').replace(/[`]|\*(?=\S)|(?<=\S)\*|(?<![\p{L}\p{N}])_(?=\S)|(?<=\S)_(?![\p{L}\p{N}])|<(?=[a-z/!?])|\[(?=[^\]]*\]\()/giu, '\\$&')
+  text.replace(/\\(?=[!-/:-@[-`{-~])/g, '\\\\').replace(/[`]|\*(?=\S)|(?<=\S)\*|(?<![\p{L}\p{N}])_(?=\S)|(?<=\S)_(?![\p{L}\p{N}])|<(?=[a-z/!?])|&(?=#?\w+;)|\[(?=[^\]]*\]\()/giu, '\\$&')
 
 function gridOf(table: HTMLTableElement): string[][] {
   const grid: string[][] = []

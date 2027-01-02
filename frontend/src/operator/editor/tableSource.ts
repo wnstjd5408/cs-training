@@ -85,9 +85,9 @@ function breaksToLines(raw: string): string {
 export const showCell = (raw: string) => breaksToLines(raw).replace(/\\\|/g, '|')
 
 // 편집 칸의 글자를 원문으로 바꾼다. `|` 앞 역슬래시가 늘 홀수 개가 되게 해 칸이 갈라지지 않는다.
-// 줄 끝의 역슬래시가 <br>의 `<`를 글자로 만들지 않게 그때만 한 칸 띄운다.
+// 줄 끝의 역슬래시가 <br>의 `<`를 글자로 만들지 않게 그때만 한 칸 띄운다. 맨 앞과 맨 뒤의 줄바꿈은 쓴 대로 남긴다.
 export const writeCell = (text: string) =>
-  text.trim().replace(/(\\*)\|/g, (_, slashes: string) => `${slashes}${slashes.length % 2 === 0 ? '\\' : '\\\\'}|`).replace(/(\\*)[ \t]*\r?\n[ \t]*/g, (_, slashes: string) => `${slashes}${slashes.length % 2 ? ' ' : ''}<br>`)
+  text.replace(/^[^\S\n]+|[^\S\n]+$/g, '').replace(/(\\*)\|/g, (_, slashes: string) => `${slashes}${slashes.length % 2 === 0 ? '\\' : '\\\\'}|`).replace(/(\\*)[ \t]*\r?\n[ \t]*/g, (_, slashes: string) => `${slashes}${slashes.length % 2 ? ' ' : ''}<br>`)
 
 export function editCell(table: Table, row: number, col: number, text: string): Change {
   const line = table.rows[row]
@@ -102,6 +102,9 @@ export function editCell(table: Table, row: number, col: number, text: string): 
   if (insert === '') {
     if (col === 0 && !line.opened) insert = '| '
     if (col === line.cells.length - 1 && !line.closed) insert += ' |'
+  } else if (col === 0 && !line.opened && !/^\p{L}/u.test(insert)) {
+    // 줄이 `- `, `#`, `1.`처럼 시작하면 표가 아니라 목록이나 제목으로 읽힌다.
+    insert = `| ${insert}`
   }
   return { from: cell.from, to: cell.to, insert }
 }
@@ -149,11 +152,14 @@ export function deleteColumn(table: Table, index: number): Change[] {
     const last = index === row.cells.length - 1
     // 바깥쪽 |가 없는 줄은 앞에 |를 더한다. 한 열만 남거나 첫 칸이 비어도 표로 읽힌다.
     const lead = row.opened ? '' : '|'
-    if (index === 0) changes.push({ from: cell.start, to: last && !row.closed ? cell.end : cell.end + 1, insert: lead })
+    const tail = table.cols === 2 && !row.closed ? '|' : ''
+    if (index === 0) changes.push({ from: cell.start, to: last && !row.closed ? cell.end : cell.end + 1, insert: last && !row.closed ? lead + tail : lead })
     else {
       if (lead) changes.push({ from: row.cells[0].start, to: row.cells[0].start, insert: lead })
-      changes.push(last && !row.closed ? { from: cell.start - 1, to: cell.end, insert: '' } : { from: cell.start, to: cell.end + 1, insert: '' })
+      changes.push(last && !row.closed ? { from: cell.start - 1, to: cell.end, insert: tail } : { from: cell.start, to: cell.end + 1, insert: '' })
     }
+    // 한 열만 남는 줄은 끝의 |도 있어야 편집기가 표로 읽는다.
+    if (tail && !last) changes.push({ from: row.to, to: row.to, insert: ` ${tail}` })
   }
   // 정한 너비가 지운 뒤 모두 같아지면, 너비를 정하지 않은 표와 구분되게 하나를 더 쓴다(setShares와 같은 규칙).
   const left = table.rule.cells.filter((_, i) => i !== index)

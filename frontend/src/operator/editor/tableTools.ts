@@ -97,7 +97,6 @@ export class TableTools {
     // 누르는 동안 칸의 포커스와 조합을 지킨다.
     this.dom.addEventListener('mousedown', (event) => event.preventDefault())
     this.dom.addEventListener('keydown', (event) => {
-      event.stopPropagation()
       const inMenu = this.menu?.contains(event.target as Node)
       if (event.key === 'Escape') {
         event.preventDefault()
