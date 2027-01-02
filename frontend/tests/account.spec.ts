@@ -55,7 +55,7 @@ test('메뉴 안에서 화살표·Home·End로 항목을 옮기고 바깥을 누
   await page.keyboard.press('Home')
   await expect(page.getByRole('menuitem', { name: '내 정보' })).toBeFocused()
 
-  await page.getByRole('heading', { level: 2, name: '합성 질문 1입니다.' }).click()
+  await page.getByRole('heading', { level: 1 }).click()
   await expect(page.getByRole('menu')).toHaveCount(0)
 })
 
