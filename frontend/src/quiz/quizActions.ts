@@ -41,7 +41,7 @@ function request<T>(session: number, item: number, action: string, path: string,
 }
 
 const itemPath = (item: number) => `/api/quiz/items/${item}`
-// E39 답 없이 설명 보기
+// E42 답 없이 설명 보기
 export const revealItem = (session: number, item: number) => request<QuizRevealResponse>(session, item, 'reveal', `${itemPath(item)}/reveal`, 'POST')
 // E12 답을 내고 설명 보기
 export const submitAnswer = (session: number, item: number, answer: string) => request<AnswerResult>(session, item, 'submit', `${itemPath(item)}/answer`, 'POST', { answer })
@@ -49,9 +49,9 @@ export const submitAnswer = (session: number, item: number, answer: string) => r
 export const generateFollowup = (session: number, item: number) => request<FollowupResult>(session, item, 'followup', `${itemPath(item)}/followups`, 'POST')
 // E14 꼬리 질문의 답 저장
 export const saveFollowupAnswer = (session: number, item: number, seq: number, answer: string) => request<FollowupAnswerResult>(session, item, 'save', `${itemPath(item)}/followups/${seq}/answer`, 'PUT', { answer })
-// E40 스스로 고른 결과 저장
+// E43 스스로 고른 결과 저장
 export const rateItem = (session: number, item: number, rating: QuizRating) => request<QuizRatingResponse>(session, item, 'rate', `${itemPath(item)}/rating`, 'PUT', { rating })
-// E42 다시 볼 문제에서 빼기
+// E45 다시 볼 문제에서 빼기
 export const removeReview = (session: number, item: number) => request<{ item_id: number }>(session, item, 'remove', `/api/quiz/reviews/${item}`, 'DELETE')
 
 // 승인된 시안의 실패 문구 앞에 덧붙이는 이유. 알려 줄 것이 없으면 null이다. 서버 message는 보여 주지 않는다.

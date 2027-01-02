@@ -99,11 +99,11 @@ export type ReportTarget = { type: 'ai_explanation' | 'quiz_item'; id: number }
 export type ReportRequest = { target: ReportTarget; body: string }
 export type ReportResponse = { id: number; status: string }
 
-// 설명을 본 뒤 스스로 고른 결과(E40)
+// 설명을 본 뒤 스스로 고른 결과(E43)
 export type QuizRating = 'can_explain' | 'confused' | 'review_again'
 export type QuizTerm = { id: number; label: string; has_entry: boolean }
 
-// 설명을 본 문제에만 오는 값(E11·E12·E39). usage_note와 pitfall_note는 값이 있을 때만 온다.
+// 설명을 본 문제에만 오는 값(E11·E12·E42). usage_note와 pitfall_note는 값이 있을 때만 온다.
 export type QuizExplanation = {
   correct_answer: string
   explanation: string
@@ -129,12 +129,12 @@ export type QuizItem = {
   can_request_followup: boolean
 } & Partial<QuizExplanation>
 
-// E39 POST /api/quiz/items/{id}/reveal
+// E42 POST /api/quiz/items/{id}/reveal
 export type QuizRevealResponse = { item_id: number; rating: QuizRating | null; next_review_on: string | null } & QuizExplanation
-// E40 PUT /api/quiz/items/{id}/rating
+// E43 PUT /api/quiz/items/{id}/rating
 export type QuizRatingResponse = { item_id: number; rating: QuizRating; next_review_on: string | null }
 
-// E41 GET /api/quiz/reviews. skipped면 다시 나온 날 설명을 봤지만 고르지 않은 문제다.
+// E44 GET /api/quiz/reviews. skipped면 다시 나온 날 설명을 봤지만 고르지 않은 문제다.
 export type QuizReview = { id: number; question: string; term: QuizTerm | null; rating: QuizRating; skipped: boolean; next_review_on: string }
 export type QuizReviewsResponse = { items: QuizReview[] }
 

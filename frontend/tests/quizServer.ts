@@ -1,6 +1,6 @@
 import type { Page, Route } from '@playwright/test'
 
-// 떠올려 보기 퀴즈(E11~E14, E39~E42)의 합성 서버. 실제 백엔드처럼 설명을 보기 전에는 답과 설명을 주지 않는다.
+// 떠올려 보기 퀴즈(E11~E14, E42~E45)의 합성 서버. 실제 백엔드처럼 설명을 보기 전에는 답과 설명을 주지 않는다.
 // 시험은 state를 바꾸거나 fail로 한 요청만 실패시킨다.
 type Item = {
   id: number; kind: 'new' | 'review'; question: string; term: { id: number; label: string; has_entry: boolean } | null

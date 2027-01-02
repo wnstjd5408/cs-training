@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test, expect } from '@playwright/test'
 import type { Browser, Page } from '@playwright/test'
 
-// 로컬 실제 백엔드·DB·Auth로 E11~E14와 E39~E42를 거치는 화면 시험이다(MEG-207, MEG-425). Bedrock만 시험용 가짜다.
+// 로컬 실제 백엔드·DB·Auth로 E11~E14와 E42~E45를 거치는 화면 시험이다(MEG-207, MEG-425). Bedrock만 시험용 가짜다.
 // 합성 계정과 비밀번호는 backend/scripts/local_backend.py가 만든 .local-backend/.env에 있다. 값은 출력하지 않는다.
 const ITEM_1 = 132101
 const QUESTION_1 = '합성 질문: 스택에서 가장 먼저 꺼내는 값은?'
@@ -36,7 +36,7 @@ async function writeAnswer(page: Page, text: string) {
   await expect(card(page, QUESTION_1).getByText('합성 해설: 후입선출 구조입니다.')).toBeVisible()
 }
 
-test('E11~E14·E39~E42: 답, 설명, 꼬리 질문, 고르기, 이어 풀기, 다시 볼 문제', async ({ page }) => {
+test('E11~E14·E42~E45: 답, 설명, 꼬리 질문, 고르기, 이어 풀기, 다시 볼 문제', async ({ page }) => {
   await login(page, 'member-a')
   await page.goto('/quiz')
   const first = card(page, QUESTION_1)

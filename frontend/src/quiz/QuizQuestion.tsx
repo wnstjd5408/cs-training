@@ -139,7 +139,7 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
   // 답 없이 설명 보기. 쓰던 글이 있으면 설명과 나란히 보여 준다(저장하지 않는다).
   const reveal = () => run('reveal', () => revealItem(session, item.id), (result) => {
     patch(item.id, (value) => ({ ...value, ...result, id: value.id, revealed: true, ...(typeof result.your_answer === 'string' && !value.answered
-      // 저장됐지만 응답을 받지 못했거나 다른 창에서 답한 문제다. E39는 꼬리 질문을 받을 수 있는지 알려 주지 않는다.
+      // 저장됐지만 응답을 받지 못했거나 다른 창에서 답한 문제다. E42는 꼬리 질문을 받을 수 있는지 알려 주지 않는다.
       ? { answered: true, can_request_followup: value.kind === 'new' && value.followups.length === 0 } : {}) }))
     focusOn('explanation')
   })

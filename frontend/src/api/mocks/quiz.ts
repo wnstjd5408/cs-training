@@ -21,12 +21,12 @@ export function mockQuizItems(): QuizItem[] {
 function error(status: number, code: string, detail?: string): MockResponse {
   return { status, body: { error: { code, detail, message: 'Synthetic error', request_id: 'r-mock-quiz' } } }
 }
-// E41. 설명을 본 뒤 "헷갈려요"나 "다시 볼래요"로 고른 문제
+// E44. 설명을 본 뒤 "헷갈려요"나 "다시 볼래요"로 고른 문제
 export function mockQuizReviews(): QuizReview[] {
   return mockQuizItems().flatMap(({ id, question, term, rating, next_review_on }) => rating && next_review_on ? [{ id, question, term, rating, skipped: false, next_review_on }] : [])
     .sort((a, b) => a.next_review_on.localeCompare(b.next_review_on))
 }
-// E39·E40·E42
+// E42·E43·E45
 function mockRecall(request: MockRequest): MockResponse | null {
   const match = /^\/api\/quiz\/(?:items\/(\d+)\/(reveal|rating)|reviews\/(\d+))$/.exec(request.path)
   if (!match) return null

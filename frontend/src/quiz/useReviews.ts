@@ -1,4 +1,4 @@
-// 다시 볼 문제 목록(E41). 계정마다 화면을 새로 만들므로(QuizPage의 key) 다른 계정의 목록이 남지 않는다.
+// 다시 볼 문제 목록(E44). 계정마다 화면을 새로 만들므로(QuizPage의 key) 다른 계정의 목록이 남지 않는다.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiFetch, isApiError } from '../api/client.ts'
 import type { QuizReview, QuizReviewsResponse } from '../api/types.ts'

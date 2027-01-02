@@ -221,7 +221,7 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
       const items = previous.view.items.flatMap((item) => {
         if (item.id !== id) return [item]
         if (change) return [change(item)]
-        // 서버도 아직 설명을 보지 않은 다시 보는 문제는 오늘 퀴즈에서 뺀다(E42)
+        // 서버도 아직 설명을 보지 않은 다시 보는 문제는 오늘 퀴즈에서 뺀다(E45)
         return item.kind === 'review' && !item.revealed ? [] : [{ ...item, rating: null, next_review_on: null }]
       })
       return { ...previous, view: { ...previous.view, items } }
