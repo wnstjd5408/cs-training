@@ -22,6 +22,13 @@ export type LiveEditorHandle = {
   read: () => TextState | null
   // 바뀐 원문과 선택을 편집 하나로 넣는다(되돌리기 한 번에 돌아간다).
   apply: (next: TextState) => void
+  // 커서 위치(원문 기준)
+  cursor: () => number
+  // 화면 높이 line 바로 아래에 보이는 원문 위치와 그 줄의 화면 높이. 편집 칸이 line보다 아래에서 시작하면 null이다(MEG-432).
+  topPlace: (line: number) => { at: number; top: number } | null
+  topOf: (at: number) => number | null
+  // 한글을 조합하는 중이면 글자를 확정한 뒤 done을 부른다. 아니면 바로 부른다.
+  settle: (done: () => void) => void
 }
 
 // / 메뉴에서 이어서 연 코드 블록 언어 목록(MEG-315 D8). 포커스는 편집 칸에 남고, 편집 칸이 목록을 가리킨다.
@@ -174,6 +181,31 @@ export default function LiveEditor(props: LiveEditorProps) {
       if (!current || !current.state.facet(EditorView.editable)) return
       apply(current, current.state.doc.toString(), next, 'input.format')
       current.focus()
+    },
+    cursor: () => view.current?.state.selection.main.head ?? 0,
+    topPlace: (line) => {
+      const current = view.current
+      const box = current?.contentDOM.getBoundingClientRect()
+      if (!current || !box || box.top >= line) return null
+      const at = current.posAtCoords({ x: box.left + 1, y: line + 1 }, false)
+      const top = current.coordsAtPos(at)?.top
+      return top === undefined ? null : { at, top }
+    },
+    topOf: (at) => view.current?.coordsAtPos(at)?.top ?? null,
+    settle: (done) => {
+      const current = view.current
+      if (!current?.compositionStarted) return done()
+      let called = false
+      // 편집기는 조합이 끝나고 50ms 안에 마지막 글자를 원문에 넣는다.
+      const finish = () => {
+        if (called) return
+        called = true
+        window.setTimeout(done, 60)
+      }
+      current.contentDOM.addEventListener('compositionend', finish, { once: true })
+      // 포커스가 빠지면 브라우저가 조합을 확정한다. 끝났다는 알림이 오지 않아도 전환이 멈추지 않게 한다.
+      current.contentDOM.blur()
+      window.setTimeout(finish, 300)
     },
   }), [])
 
