@@ -333,10 +333,38 @@ class ParsedOutput:
     refs: tuple[int, ...]
 
 
-_FENCED = re.compile(r"(^|\n)[ \t]*(```|~~~)[^\n]*\n.*?(\n[ \t]*\2[ \t]*(?=\n|$)|$)", re.DOTALL)
+# 백틱으로 여는 줄에는 백틱이 더 없어야 블록이다(한 줄 안에서 닫으면 인라인 코드). 닫는 줄은 여는 줄보다 길어도 된다.
+_FENCED = re.compile(
+    r"(^|\n)[ \t]*(`{3,}(?=[^`\n]*\n)|~{3,})[^\n]*\n.*?(\n[ \t]*\2[`~]*[ \t]*(?=\n|$)|$)", re.DOTALL
+)
 _INLINE_CODE = re.compile(r"`+[^`\n]*`+")
 _CITATION = re.compile(r"\[(\d{1,3})\]")
 _JSON_FENCE = re.compile(r"\A```(?:json)?[ \t]*\n(.*)\n```\Z", re.DOTALL)
+
+
+_FENCE_OPEN = re.compile(r"[ \t]*(`{3,}(?=[^`]*$)|~{3,})")
+_FENCE_CLOSE = re.compile(r"([ \t]*)(`{3,}|~{3,})[ \t]*((?:(?:\[\d{1,3}\][ \t]*)+[.,]?)?)[ \t]*")
+
+
+def _split_closing_fences(text: str) -> str:
+    """코드 블록을 닫는 줄에 붙은 인용(``` [1])을 다음 줄로 옮긴다(MEG-445).
+
+    마크다운에서 닫는 줄 뒤에 글이 있으면 블록이 닫히지 않아, 뒤의 글과 인용이 모두 코드가 된다. 인용 번호만 붙은 줄을
+    닫는 줄로 본다. 다른 글이 붙은 줄은 코드 안의 글로 두고, 여는 줄과 블록 안은 바꾸지 않는다.
+    """
+    out: list[str] = []
+    fence = ""
+    for line in text.split("\n"):
+        if not fence:
+            opened = _FENCE_OPEN.match(line)
+            fence = opened[1] if opened else ""
+        elif (closed := _FENCE_CLOSE.fullmatch(line)) and closed[2].startswith(fence):
+            fence = ""
+            if "[" in closed[3]:
+                out.append(closed[1] + closed[2])
+                line = closed[1] + closed[3].rstrip()
+        out.append(line)
+    return "\n".join(out)
 
 
 def citations(text: str) -> set[int]:
@@ -391,7 +419,7 @@ def _sections(raw: Any, paragraph_count: int) -> tuple[list[dict[str, str]], set
     for item in raw:
         if not isinstance(item, dict):
             raise OutputInvalid("sections")
-        body = _clean(item.get("body"), MAX_BODY_CHARS, "section_body")
+        body = _split_closing_fences(_clean(item.get("body"), MAX_BODY_CHARS, "section_body"))
         heading = _clean(item.get("heading"), MAX_HEADING_CHARS, "section_heading", required=False)
         section = {"body": body} if heading is None else {"heading": heading, "body": body}
         sections.append(section)
@@ -550,7 +578,7 @@ def parse_output(
             if not isinstance(item, dict):
                 raise OutputInvalid("corrections")
             note_excerpt = _clean(item.get("note_excerpt"), MAX_NOTE_EXCERPT_CHARS, "corrections")
-            corrected = _clean(item.get("corrected"), MAX_CORRECTED_CHARS, "corrections")
+            corrected = _split_closing_fences(_clean(item.get("corrected"), MAX_CORRECTED_CHARS, "corrections"))
             source_refs = _ref_list(item.get("source_refs"), paragraph_count)
             corrected_refs = citations(corrected)
             if source_refs is None:

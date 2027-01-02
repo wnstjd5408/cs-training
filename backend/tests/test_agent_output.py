@@ -253,6 +253,54 @@ def test_parse_answered_inside_json_fence_without_figures():
     assert parsed.refs == (2,)
 
 
+@pytest.mark.parametrize(
+    ("body", "saved", "refs"),
+    [
+        # 닫는 줄에 붙은 인용과 그 뒤의 인용을 모두 남긴다. 저장할 때 인용을 다음 줄로 옮겨 블록이 그 줄에서 닫힌다.
+        ("예시\n```bash\nls\n``` [1]\n이어지는 설명 [2]", "예시\n```bash\nls\n```\n[1]\n이어지는 설명 [2]", (1, 2)),
+        ("```\nls\n```[2]", "```\nls\n```\n[2]", (2,)),
+        ("~~~\nls\n~~~ [1][2].", "~~~\nls\n~~~\n[1][2].", (1, 2)),
+        ("- 항목\n  ```\n  ls\n  ``` [1]", "- 항목\n  ```\n  ls\n  ```\n  [1]", (1,)),
+        ("```\na\n``` [1]\n글\n```\nb[0]\n``` [2]", "```\na\n```\n[1]\n글\n```\nb[0]\n```\n[2]", (1, 2)),
+        # 백틱 네 개로 닫거나 한 줄에서 열고 닫아도 뒤의 인용을 놓치지 않는다. 본문은 그대로 둔다.
+        ("````\n```\na[0]\n``` [9]\n````\n설명 [1]", "````\n```\na[0]\n``` [9]\n````\n설명 [1]", (1,)),
+        ("```\nls\n````\n설명 [1]", "```\nls\n````\n설명 [1]", (1,)),
+        ("```ls -al``` 명령이다 [1]\n설명 [2]", "```ls -al``` 명령이다 [1]\n설명 [2]", (1, 2)),
+    ],
+)
+def test_citations_on_the_closing_fence_line_are_kept(body, saved, refs):
+    parsed = _parse({"state": "answered", "sections": [{"body": body}]})
+    assert parsed.result["sections"] == [{"body": saved}]
+    assert parsed.refs == refs
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "```\nx = a[0]\n``` 끝",  # 인용이 아닌 글이 붙으면 닫는 줄이 아니다
+        "```\nx = a[1]\n```",  # 코드 안의 번호
+        "```\nx\n```.\n``` a[1]",  # 마침표만 붙은 줄은 닫는 줄이 아니다
+        "```python [1]\nx\n```",  # 여는 줄의 번호
+        "```\n~~~ [1]\n```",  # 다른 기호는 블록을 닫지 않는다
+    ],
+)
+def test_numbers_inside_code_are_still_not_citations(body):
+    with pytest.raises(OutputInvalid) as caught:
+        _parse({"state": "answered", "sections": [{"body": body}]})
+    assert caught.value.reason == "no_citation"
+
+
+def test_a_corrected_sentence_keeps_citations_on_the_closing_fence_line():
+    parsed = _parse(
+        {
+            "state": "correction",
+            "sections": [{"body": "바로잡은 설명 [1]"}],
+            "corrections": [{"note_excerpt": "노트", "corrected": "```\nls\n``` [2]", "source_refs": [1]}],
+        }
+    )
+    assert parsed.result["corrections"][0]["corrected"] == "```\nls\n```\n[2]" and parsed.refs == (1, 2)
+
+
 def test_parse_partial():
     parsed = _parse(
         {"state": "partial", "sections": [{"body": "일부 설명 [1]"}], "limitation": "나머지는 근거 문단에 없습니다."}
