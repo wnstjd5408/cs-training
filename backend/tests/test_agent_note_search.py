@@ -234,10 +234,12 @@ def test_many_earlier_paragraphs_do_not_push_out_the_new_word():
         assert len(found) == MAX_RESULTS and {"3", "21"} <= {p.source_id for p in found}
 
 
-@pytest.mark.parametrize("question", ["그건 어떻게 동작해요?", "그건 실무에서 언제 써요?"])
+@pytest.mark.parametrize("question", ["그건 어떻게 동작해요?", "그건 실무에서 언제 써요?", "그 전체 흐름은요?", "그건 핵심이 뭐예요?"])
 def test_ordinary_words_in_a_follow_up_do_not_bring_unrelated_notes(question):
     tcp = [note(n, "# TCP\nTCP TCP TCP", "TCP") for n in range(1, 8)]
-    other = [note(20, "# 세탁기\n세탁기가 동작한다.", "가전"), note(21, "# 회의\n실무 회의를 한다.", "회사")]
+    other = [note(20, "# 세탁기\n세탁기가 동작한다.", "가전"), note(21, "# 회의\n실무 회의를 한다.", "회사"),
+             note(22, "# 동작 방식\n이름을 주소로 바꾼다.", "DNS"), note(23, "# 실무 핵심\n캐시를 둔다.", "캐시"),
+             note(24, "# 전체 흐름\n동작 원리를 본다.", "TLS")]
     found = search_notes([*tcp, *other], question, context(recent_questions=("TCP가 뭐예요?",)))
     assert [p.title for p in found] == ["TCP"] * MAX_RESULTS
 
