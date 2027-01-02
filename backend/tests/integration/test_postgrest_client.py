@@ -352,10 +352,20 @@ def test_note_saves_link_uploaded_images(stack, client):
     assert client.create_note({"title": "다시"}, owner_id=owner, draft_id=draft, any_draft=False) == {
         "status": "already_saved", "id": saved["id"], "revision": 1}
 
-    # 값 없음: 초안 번호를 모르는 화면이 저장해도 같은 운영자의 이미지를 연결한다.
-    updated = client.update_note(saved["id"], {"title": "옛 화면"}, 1, owner_id=owner, draft_id=None, any_draft=True)
+    # 고치기: null이면 연결하지 않고, 번호를 주면 그 초안의 이미지를 연결한다.
+    updated = client.update_note(saved["id"], {"title": "null"}, 1, owner_id=owner, draft_id=None, any_draft=False)
+    assert updated["missing_images"] == [other]
+    updated = client.update_note(saved["id"], {"title": "번호"}, None, owner_id=owner, draft_id=other_draft, any_draft=False)
     assert updated["missing_images"] == []
     assert linked(saved["id"]) == [mine, other]
+
+    # 값 없음: 초안 번호를 모르는 화면이 저장해도 같은 운영자의 이미지만 연결한다.
+    late = new_upload(stack, owner, draft, "c")
+    foreign = new_upload(stack, new_user(stack, "operator"), str(uuid.uuid4()), "d")
+    fields = {"body_markdown": f"{body} ![](note-image:{late}) ![](note-image:{foreign})"}
+    updated = client.update_note(saved["id"], fields, None, owner_id=owner, draft_id=None, any_draft=True)
+    assert updated["missing_images"] == [foreign]
+    assert linked(saved["id"]) == [mine, other, late]
 
 
 def test_note_writes_and_image_deletion_jobs(stack, client):

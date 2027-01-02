@@ -132,7 +132,7 @@ class LocalMatrix:
         self.sql(f"""
           insert into notes(id,title,body_markdown,is_published) overriding system value values
             ({NOTE},'MEG69 public','MatrixTerm is synthetic.',true),
-            ({PRIVATE},'MEG69 private','MatrixTerm is synthetic.',false);
+            ({PRIVATE},'MEG69 private','MatrixTerm is synthetic. ![](note-image:69000000-0000-4000-8000-000000000001)',false);
           insert into terms(id,key,label,source) overriding system value values
             ({TERM},'matrix glossary','Matrix glossary','glossary'),
             ({AI_TERM},'matrixterm','MatrixTerm','ai');
