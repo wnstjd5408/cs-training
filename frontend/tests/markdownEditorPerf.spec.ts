@@ -53,3 +53,29 @@ test('NFR 27,463자 본문에서 입력 반응 시간이 200ms 이하다', async
     console.log(`전환 ${round}회: 미리보기 ${shown}ms, 편집 ${Date.now() - back}ms`)
   }
 })
+
+test('MEG-434 AC-7 표 10개가 든 27,463자 본문의 칸에서 입력 반응 시간이 200ms 이하다', async ({ page }) => {
+  const rows = Array.from({ length: 10 }, (_, i) => `| 항목 ${i} | **굵게** 쓴 설명 | \`code\` |`).join('\n')
+  const filler = '합성 문장입니다. '.repeat(200)
+  const unit = `## 합성 제목\n\n| 이름 | 하는 일 | 비고 |\n| --- | --- | --- |\n${rows}\n\n${filler}\n\n`
+  await setup(page, unit.repeat(10).slice(0, 27_463).replace(/\n\|[^\n]*$/, ''))
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/admin/notes/21')
+  await page.locator('.cm-lp-tablebox td').nth(1).click()
+  await expect(page.locator('.cm-lp-tablebox textarea')).toBeFocused()
+  await page.evaluate(() => {
+    const w = window as unknown as { __durations: number[] }
+    w.__durations = []
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) w.__durations.push(entry.duration)
+    }).observe({ type: 'event', durationThreshold: 16 } as PerformanceObserverInit)
+  })
+  for (let i = 0; i < 4; i += 1) {
+    await page.keyboard.type(' 칸에 쓰는 글', { delay: 50 })
+    await page.keyboard.press('Tab')
+  }
+  await page.waitForTimeout(1_200)
+  const longest = Math.max(0, ...(await page.evaluate(() => (window as unknown as { __durations: number[] }).__durations)))
+  console.log(`표 칸 입력 반응 최댓값: ${longest}ms`)
+  expect(longest).toBeLessThanOrEqual(200)
+})

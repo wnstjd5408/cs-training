@@ -11,6 +11,7 @@ import type { Completion, CompletionContext, CompletionResult } from '@codemirro
 import { hangulStrongEditor } from './hangulStrongEditor.ts'
 import { codeChipHandler, livePreview } from './livePreview.ts'
 import { selectionMenu } from './selectionMenu.ts'
+import { TableEditor } from './tableEditor.ts'
 import { applySlash, continueList, filterCommands, indentLines, numberShortcut, runCommand, setLineType, slashQuery, taskShortcut, toEdit, toggleTask, unformatLine } from './textCommands.ts'
 import type { CommandId, TextState } from './textCommands.ts'
 import './liveEditor.css'
@@ -59,6 +60,11 @@ export type LiveEditorProps = {
   onBlur?: () => void
   // 코드 블록 언어 칩을 눌렀을 때(커서는 그 블록 안으로 옮겨 둔다). rect는 칩의 화면 위치다(MEG-322).
   onCodeChip?: (rect: DOMRect, fenceFrom: number) => void
+  // 표(MEG-434)가 보일 안내와 화면 낭독기에만 알릴 글
+  onNotice?: (text: string) => void
+  onAnnounce?: (text: string) => void
+  // 위에 붙어 있는 저장 막대의 높이. 긴 표의 도구가 그 아래에 붙는다.
+  barHeight?: () => number
 }
 
 // / 메뉴에서 「코드 블록」을 고른 경우: 줄 서식을 넣지 않고 `/`부터 커서까지 지운 뒤 언어 목록을 연다.
@@ -162,6 +168,7 @@ export default function LiveEditor(props: LiveEditorProps) {
   const attributes = useRef(new Compartment())
   // Esc를 누른 바로 다음 Tab·Shift+Tab은 들여쓰지 않고 편집기 밖으로 초점을 옮긴다(키보드 함정 방지, WCAG 2.1.2).
   const escaped = useRef(false)
+  const tables = useRef<TableEditor | null>(null)
 
   useEffect(() => {
     latest.current = props
@@ -194,7 +201,15 @@ export default function LiveEditor(props: LiveEditorProps) {
     topOf: (at) => view.current?.coordsAtPos(at)?.top ?? null,
     settle: (done) => {
       const current = view.current
-      if (!current?.compositionStarted) return done()
+      const cells = tables.current
+      // 표의 칸에서 쓰고 있었으면 글자를 확정하고 본문에 넣는다.
+      if (cells && !current?.compositionStarted) {
+        return cells.settle(() => {
+          cells.leave()
+          done()
+        })
+      }
+      if (!current) return done()
       let called = false
       // 편집기는 조합이 끝나고 50ms 안에 마지막 글자를 원문에 넣는다.
       const finish = () => {
@@ -236,6 +251,22 @@ export default function LiveEditor(props: LiveEditorProps) {
       latest.current.onPickerKey?.(key)
       return true
     }
+    // 바깥에 원문을 알린다. 표의 칸에서 쓰고 있는 글자까지 담아 저장과 초안에서 빠지지 않게 한다.
+    const emit = (text: string) => {
+      // 렌더가 멈춰 쌓이기만 하는 경우를 막는다(오래된 값은 버린다).
+      emitted.current = [...emitted.current.slice(-19), text]
+      latest.current.onEdit()
+      latest.current.onChange(text)
+    }
+    const cells = new TableEditor({
+      maxLength: () => latest.current.maxLength,
+      tooLong: () => latest.current.onTooLong(),
+      changed: () => emit(cells.pendingText()),
+      notice: (text) => latest.current.onNotice?.(text),
+      announce: (text) => latest.current.onAnnounce?.(text),
+      barHeight: () => latest.current.barHeight?.() ?? 0,
+    })
+    tables.current = cells
     const state = EditorState.create({
       doc: latest.current.value,
       extensions: [
@@ -243,6 +274,7 @@ export default function LiveEditor(props: LiveEditorProps) {
         EditorView.lineWrapping,
         markdown({ base: markdownLanguage, addKeymap: false, extensions: hangulStrongEditor }),
         livePreview(),
+        cells.extension,
         // 언어 칩: 커서를 그 블록의 첫 코드 줄로 옮긴 뒤 목록을 연다(목록이 커서 자리의 블록을 바꾼다).
         codeChipHandler.of((target, fenceFrom, rect) => {
           const open = target.state.doc.lineAt(fenceFrom)
@@ -341,11 +373,7 @@ export default function LiveEditor(props: LiveEditorProps) {
             latest.current.onCaret?.(head, empty)
           }
           if (!update.docChanged) return
-          const text = update.state.doc.toString()
-          // 렌더가 멈춰 쌓이기만 하는 경우를 막는다(오래된 값은 버린다).
-          emitted.current = [...emitted.current.slice(-19), text]
-          latest.current.onEdit()
-          latest.current.onChange(text)
+          emit(cells.pendingText())
         }),
         editable.current.of(EditorView.editable.of(!latest.current.readOnly)),
         attributes.current.of(EditorView.contentAttributes.of({})),
@@ -353,11 +381,14 @@ export default function LiveEditor(props: LiveEditorProps) {
     })
     const created = new EditorView({ state, parent })
     view.current = created
+    const detach = cells.attach(created)
     // 개발 서버의 시험(Playwright)이 원문을 읽고 쓰는 손잡이. 운영 빌드에는 들어가지 않는다.
     if (import.meta.env.DEV) (parent as HTMLElement & { liveEditorView?: EditorView }).liveEditorView = created
     return () => {
+      detach()
       created.destroy()
       view.current = null
+      tables.current = null
     }
   }, [])
 
@@ -372,6 +403,7 @@ export default function LiveEditor(props: LiveEditorProps) {
     }
     emitted.current = []
     if (props.value === current.state.doc.toString()) return
+    tables.current?.drop()
     current.dispatch({ changes: { from: 0, to: current.state.doc.length, insert: props.value }, annotations: [external.of(true), Transaction.addToHistory.of(false)] })
   }, [props.value])
 

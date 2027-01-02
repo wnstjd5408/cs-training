@@ -304,3 +304,32 @@ test('코드 리뷰 반영: 입력하고 1초가 지나기 전에 로그아웃�
   const draft = JSON.parse((await storedDraft(page))!) as { body: string }
   expect(draft.body).toBe(SERVER_BODY + '\n바로 로그아웃한 문단')
 })
+
+test('MEG-434 표의 칸에서 쓰는 중인 글자도 초안에 보관되고, 칸을 떠나지 않고 Ctrl+S로 저장된다', async ({ page }) => {
+  const calls = await setup(page)
+  await openNote(page)
+  const table = '| 이름 | 값 |\n| - | - |\n| 가 | 나 |\n\n'
+  await setDoc(body(page), table + SERVER_BODY)
+  await page.locator('.cm-lp-tablebox td').first().click()
+  await page.keyboard.type('다라')
+  const want = (table + SERVER_BODY).replace('| 가 |', '| 가다라 |')
+  await expect.poll(() => storedDraft(page)).toContain('| 가다라 |')
+  await expect(page.locator('.cm-lp-tablebox textarea')).toBeFocused()
+  await page.keyboard.press('Control+s')
+  await expect.poll(() => calls.patchBody?.body_markdown).toBe(want)
+})
+
+test('MEG-434 저장이 409로 막혀도 쓰던 칸의 글자가 남고, 「다시 불러오기」는 서버 본문으로 돌아간다', async ({ page }) => {
+  await setup(page, { conflict: true })
+  await openNote(page)
+  await setDoc(body(page), '| 이름 |\n| - |\n| 가 |\n\n끝')
+  await page.locator('.cm-lp-tablebox td').first().click()
+  await page.keyboard.type('다')
+  await page.keyboard.press('Control+s')
+  const alert = page.getByRole('alert').filter({ hasText: '이 노트가 다른 곳에서 바뀌었어요' })
+  await expect(alert).toBeVisible()
+  await expect(page.locator('.cm-lp-tablebox textarea')).toHaveValue('가다')
+  await alert.getByRole('button', { name: '다시 불러오기' }).click()
+  await expect(page.locator('.cm-lp-tablebox')).toHaveCount(0)
+  expect(await docOf(body(page))).toBe(SERVER_BODY)
+})

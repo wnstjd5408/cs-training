@@ -231,7 +231,7 @@ function prefixLines(state: TextState, kind: keyof typeof LINE_PATTERN): TextSta
 }
 
 // 블록(코드 블록·표)을 앞뒤 문단과 빈 줄 하나로 떨어지게 넣는다. caret은 block 안에서 둘 커서 위치다.
-function insertBlock(state: TextState, from: number, to: number, block: string, caret: number, caretEnd = caret): TextState {
+export function insertBlock(state: TextState, from: number, to: number, block: string, caret: number, caretEnd = caret): TextState {
   const head = state.value.slice(0, from)
   const tail = state.value.slice(to)
   const lead = head === '' || head.endsWith('\n\n') ? '' : head.endsWith('\n') ? '\n' : '\n\n'

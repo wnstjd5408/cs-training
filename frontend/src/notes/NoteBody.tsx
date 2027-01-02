@@ -1,5 +1,5 @@
 import { Fragment, useMemo } from 'react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import { gfmTableFromMarkdown } from 'mdast-util-gfm-table'
 import { gfmTable } from 'micromark-extension-gfm-table'
@@ -17,6 +17,7 @@ import { alignText } from './sourceMap.ts'
 import type { Piece } from './sourceMap.ts'
 import { prepareSpans, splitBySpans, splitByTones } from './spans.ts'
 import type { Span, ToneSpan } from './spans.ts'
+import { columnWidths, isBreak } from './tableCells.ts'
 import { useCodeTokens } from './useCodeTokens.ts'
 
 export const NOTE_IMAGE_SCHEME = 'note-image:'
@@ -35,6 +36,8 @@ type Context = {
   expandedTermId?: number | null
   // AI 모드(CS Agent 답변). 있으면 아래 ai 분기만 탄다. 노트 모드에서는 undefined라 기존 동작 그대로다.
   ai?: AiOptions
+  // 표 칸 안인지. 칸 안의 <br>만 줄바꿈으로 그린다(MEG-434).
+  cell?: boolean
 }
 
 type AiOptions = {
@@ -250,8 +253,10 @@ function safeHref(url: string): string | null {
 
 function phrasing(node: PhrasingContent, context: Context): ReactNode {
   switch (node.type) {
-    case 'text':
     case 'html':
+      if (context.cell && isBreak(node.value)) return <br />
+      return textOf(node, context)
+    case 'text':
       return textOf(node, context)
     case 'strong':
       return <strong>{inline(node.children, context)}</strong>
@@ -299,11 +304,16 @@ function block(node: RootContent, context: Context): ReactNode {
   switch (node.type) {
     case 'table': {
       const [header, ...rows] = node.children
+      // AI 답변의 표는 지금처럼 그린다(HTML은 글자 그대로, 너비는 글 길이대로).
+      const inCell = context.ai ? context : { ...context, cell: true }
+      const widths = context.ai ? null : columnWidths(context.body.slice(...offsets(node)).split('\n')[1] ?? '')
       const cells = (row: typeof header, heading: boolean) => row.children.map((cell, index) => {
         const Cell = heading ? 'th' : 'td'
-        return <Cell key={index} scope={heading ? 'col' : undefined} style={{ textAlign: node.align?.[index] ?? undefined }}>{inline(cell.children, context)}</Cell>
+        return <Cell key={index} scope={heading ? 'col' : undefined} style={{ textAlign: node.align?.[index] ?? undefined }}>{inline(cell.children, inCell)}</Cell>
       })
-      return <div className={styles.tableScroll}><table>
+      // 구분 줄의 - 개수로 너비를 정한 표는 PC에서만 그 비율로 그린다(D-088). 휴대폰은 글 길이에 맞춘다.
+      return <div className={widths ? `${styles.tableScroll} ${styles.sized}` : styles.tableScroll} style={widths ? { '--table-min': `${widths.minWidth}px` } as CSSProperties : undefined}><table>
+        {widths && <colgroup>{widths.shares.map((share, index) => <col key={index} style={{ '--column': `${share * 100}%` } as CSSProperties} />)}</colgroup>}
         {header && <thead><tr>{cells(header, true)}</tr></thead>}
         <tbody>{rows.map((row, index) => <tr key={index}>{cells(row, false)}</tr>)}</tbody>
       </table></div>
