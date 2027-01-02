@@ -61,7 +61,7 @@ def test_the_run_measures_e1_to_e6_and_binds_the_retrieval_identity(snapshot, ca
     result = wr.evaluate(snapshot, cases, k=5)
     assert (result["status"], result["verdict"], result["model_calls"]) == ("MEASURED", "NOT_JUDGED", 0)
     identity = result["identity"]
-    assert identity["retriever_version"] == "wiki-keyword-v1"
+    assert identity["retriever_version"] == "wiki-keyword-v2"
     assert identity["chunk_rule_version"] == "note-chunks-v1" and identity["max_chunk_chars"] == 1500
     assert identity["k"] == 5
     assert identity["snapshot"]["term_rows"] == 7 and identity["snapshot"]["entries"] == 4

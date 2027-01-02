@@ -145,6 +145,14 @@ def test_semantic_only_results_are_returned_when_keywords_find_nothing():
     assert [p.text for p in found] == [CACHE] and retriever.version == RETRIEVAL_VERSION
 
 
+def test_a_follow_up_question_finds_the_previous_topic_on_the_keyword_side():
+    # 의미 검색에는 지금도 질문 원문만 보낸다(AC-14). 앞 주제는 키워드 쪽이 찾는다(MEG-444).
+    semantic = FakeSemantic([])
+    _, found = retrieve(NOTES, semantic, question="그건 왜 그래요?", ctx=context(recent_questions=(QUESTION,)))
+    assert [p.text for p in found] == [STORE]
+    assert [question for question, _ in semantic.calls] == ["그건 왜 그래요?"]
+
+
 # --- 기준값 (T8) ---
 
 
@@ -629,7 +637,7 @@ def test_the_flag_name_and_default(flags):
     assert NOTE_HYBRID_ENV == "CS_AGENT_NOTE_HYBRID_ENABLED"
     assert not note_hybrid_enabled()
     retriever = get_retriever(FakeSupabase(NOTES))
-    assert isinstance(retriever, NoteRetriever) and retriever.version == "note-keyword-v1"
+    assert isinstance(retriever, NoteRetriever) and retriever.version == "note-keyword-v2"
 
 
 @pytest.mark.parametrize("value", ["1", "true", "TRUE", " yes ", "on"])
@@ -651,7 +659,7 @@ def test_the_wiki_flag_wins_over_the_hybrid_flag(flags, caplog):
     flags.setenv(NOTE_HYBRID_ENV, "1")
     flags.setenv(WIKI_ENV, "1")
     retriever = get_retriever(FakeSupabase(NOTES))
-    assert isinstance(retriever, WikiRetriever) and retriever.version == "wiki-keyword-v1"
+    assert isinstance(retriever, WikiRetriever) and retriever.version == "wiki-keyword-v2"
     assert "note_hybrid_flag=ignored" in caplog.text
 
 
@@ -663,7 +671,7 @@ def test_with_the_flag_off_results_are_the_keyword_search_and_no_semantic_code_r
     monkeypatch.setattr(hybrid, "_boto_client", forbidden)
     retriever = get_retriever(FakeSupabase(NOTES))
     assert list(retriever.retrieve(USER, QUESTION, context())) == search_notes(NOTES, QUESTION, context())
-    assert retriever.version == "note-keyword-v1"
+    assert retriever.version == "note-keyword-v2"
 
 
 def test_the_flag_on_without_settings_ends_with_keyword_results(flags, monkeypatch):
@@ -725,7 +733,7 @@ def test_e29_with_the_flag_on_and_no_settings_completes_with_the_fallback_versio
 
 def test_e29_events_and_result_have_the_same_shape_with_the_flag_on_and_off(client, fake, flags):  # noqa: F811
     _, off = asked_turn(client, fake, fake.conversation(A))
-    assert fake.finishes[-1]["p_retrieval_version"] == "note-keyword-v1"
+    assert fake.finishes[-1]["p_retrieval_version"] == "note-keyword-v2"
 
     flags.setenv(NOTE_HYBRID_ENV, "1")
     semantic = FakeSemantic([SemanticHit(SOURCE_NOTE, text_hash(DEFINITION), 0.8)])

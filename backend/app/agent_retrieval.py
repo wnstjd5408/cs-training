@@ -8,7 +8,7 @@
 - 위키 플래그는 기본 꺼짐이다. 켜는 것은 검색 평가 뒤 사람이 정한다(T4d MEG-253, W3). 같은 플래그가 E27 origin wiki와
   위키에서 연 대화(agent_access)도 함께 켜고 끈다. 절차는 docs/deployment-guide.md "CS Agent 위키 플래그" 절에 있다.
 - 노트 의미 검색 플래그(NOTE_HYBRID_ENV, MEG-306)를 켜면 노트 검색을 하이브리드(agent_hybrid_search.HybridRetriever,
-  키워드 + Aurora 의미 검색)로 바꾼다. 기본 꺼짐이고, 꺼져 있으면 note-keyword-v1 그대로다. 위키 플래그가 켜져 있으면 위키가
+  키워드 + Aurora 의미 검색)로 바꾼다. 기본 꺼짐이고, 꺼져 있으면 note-keyword-v2 그대로다. 위키 플래그가 켜져 있으면 위키가
   이긴다(기술 검토 T7). 절차는 docs/deployment-guide.md "CS Agent 노트 의미 검색 플래그" 절에 있다.
 - NoEvidenceRetriever는 문단을 돌려주지 않는 구현이다(모든 질문이 모델 호출 없이 no_evidence로 끝난다). 시험용 고정 문단
   (FixedRetriever)을 운영에 쓰면 근거 없는 답이 근거 있는 것처럼 보이므로 기본값으로 두지 않는다.
@@ -44,7 +44,7 @@ def wiki_enabled() -> bool:
 
 
 # 노트 의미 검색 플래그(MEG-306). 값 규칙은 위키 플래그와 같다(켜는 값일 때만 켜짐, 기술 검토 T7). 꺼진 쪽이 지금 동작
-# (note-keyword-v1)이라 잘못 쓴 값이 AWS 호출 경로를 열지 않게 한다.
+# (note-keyword-v2)이라 잘못 쓴 값이 AWS 호출 경로를 열지 않게 한다.
 NOTE_HYBRID_ENV = "CS_AGENT_NOTE_HYBRID_ENABLED"
 
 

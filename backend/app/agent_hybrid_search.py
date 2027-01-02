@@ -1,7 +1,7 @@
 """CS Agent 노트 하이브리드 검색 (MEG-306 1단계, PRD v0.4 14·15절, Aurora 설계 v0.3 4.1절, 기술 검토 T7·T8·T10·8절).
 
 노트 의미 검색 플래그(agent_retrieval.NOTE_HYBRID_ENV)를 켰을 때만 쓴다. retrieve 인터페이스(agent_retrieval)의 구현이고,
-Paragraph 모양과 E27~E32 응답 모양은 바꾸지 않는다. 플래그가 꺼져 있으면 이 모듈은 불리지 않는다(note-keyword-v1 그대로).
+Paragraph 모양과 E27~E32 응답 모양은 바꾸지 않는다. 플래그가 꺼져 있으면 이 모듈은 불리지 않는다(note-keyword-v2 그대로).
 
 한 턴의 흐름(설계 4.1절):
 1. 질문 원문만 서울 Titan V2로 임베딩한다(question-only-v1). 대화 주제와 선택 문맥 원문은 의미 검색 질의에 넣지 않는다

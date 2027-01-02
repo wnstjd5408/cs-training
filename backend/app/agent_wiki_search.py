@@ -10,10 +10,10 @@
   문자열로 쓴다. 값이 0 이상 정수가 아니면 그 항목을 뺀다(개정을 모르는 문단을 인용하지 않는다).
 - 문단 분할: 노트와 같은 note_chunks를 쓴다(설계 3.4). E32의 바뀜 판정과 검색 평가가 같은 규칙을 써야 하기 때문이다.
 - 점수 [제안값]: T3b의 낱말 추출(keywords)과 키워드 점수를 그대로 쓴다. 여기에 개념 가산점을 더한다.
-  - 후보는 노트 검색과 같다: 질문 낱말(질문에 낱말이 없으면 문맥 낱말)이 하나라도 들어 있는 문단이다. 가산점은
+  - 후보는 노트 검색과 같다(search_words): 질문 낱말(후속 질문이면 앞 주제의 낱말)이 하나라도 들어 있는 문단이다. 가산점은
     순서만 바꾼다. 그래야 관계없는 질문이 '근거 없음'(P6)으로 끝날 수 있다.
-  - wiki_ref 항목(위키에서 연 대화): WIKI_REF_BONUS. 예외로, 질문 자체에 낱말이 없을 때("더 쉽게 설명해 주세요")는
-    낱말이 맞지 않아도 그 항목 문단이 후보다. 질문에 낱말이 있는데 맞지 않으면 그 항목도 후보가 아니다.
+  - wiki_ref 항목(위키에서 연 대화): WIKI_REF_BONUS. 예외로, 질문 자체에 주제어가 없을 때("더 쉽게 설명해 주세요")는
+    낱말이 맞지 않아도 그 항목 문단이 후보다. 질문에 주제어가 있는데 맞지 않으면 그 항목도 후보가 아니다.
   - 질문·선택 문맥에 나오는 사전 용어의 항목(E05와 같은 찾기 규칙, find_spans): MENTION_BONUS. 한글 용어는 조사 때문에
     부분 문자열로 찾으므로("리포트" 속 "포트") 후보를 늘리는 데 쓰지 않는다.
 - 중복과 상한 [제안값]: 같은 문단 원문(공백 정리 후)은 점수가 높은 하나만 남긴다. 한 항목에서 최대 MAX_PER_ENTRY문단,
@@ -34,8 +34,8 @@ from app.agent_note_search import (
     MAX_CHUNK_CHARS,
     MAX_RESULTS,
     _score as keyword_score,
-    keywords,
     note_chunks,
+    search_words,
 )
 from app.agent_retrieval import Paragraph, RetrievalContext
 from app.auth import SessionUser
@@ -44,7 +44,7 @@ from app.glossary_spans import find_spans
 logger = logging.getLogger("app.agent")
 
 SOURCE_KIND = "wiki"
-RETRIEVAL_VERSION = "wiki-keyword-v1"
+RETRIEVAL_VERSION = "wiki-keyword-v2"
 # 문단 분할 규칙의 이름. agent_note_search.note_chunks(제목 → 단락 → 줄 → 글자 수, 문단 상한 MAX_CHUNK_CHARS)를 가리킨다.
 # 검색 평가 결과에 함께 기록한다. 분할 규칙이나 상한을 바꾸면 이 값을 올린다.
 CHUNK_RULE_VERSION = "note-chunks-v1"
@@ -169,13 +169,7 @@ def search_wiki(rows: Iterable[dict[str, Any]], question: str, context: Retrieva
 
 
 def search_entries(entries: Sequence[WikiEntry], question: str, context: RetrievalContext) -> list[Paragraph]:
-    asked = keywords(question)
-    question_has_words = bool(asked)
-    context_text = "\n".join([*context.selection_texts, context.topic_label, *context.recent_questions[-1:]])
-    around = [word for word in keywords(context_text) if word not in asked]
-    if not asked:
-        # 빠른 질문 칩처럼 질문에 낱말이 없으면 문맥 낱말로 찾는다(노트 검색과 같다).
-        asked, around = around, []
+    words = search_words(question, context)
 
     referenced = parse_wiki_ref(context.wiki_ref)
     mentioned = mentioned_term_ids([question, *context.selection_texts], entries)
@@ -187,17 +181,17 @@ def search_entries(entries: Sequence[WikiEntry], question: str, context: Retriev
             bonus += WIKI_REF_BONUS
         if entry.term_id in mentioned:
             bonus += MENTION_BONUS
-        # 질문에 낱말이 없을 때만 wiki_ref 항목은 낱말이 맞지 않아도 후보다(모듈 설명).
-        open_entry = entry.term_id == referenced and not question_has_words
-        if not asked and not open_entry:
+        # 질문에 주제어가 없을 때만 wiki_ref 항목은 낱말이 맞지 않아도 후보다(모듈 설명).
+        open_entry = entry.term_id == referenced and not words.named
+        if not words.main and not open_entry:
             continue
         for index, chunk in enumerate(note_chunks(entry.body)):
             body = chunk.text.lower()
             head = f"{entry.label}\n{chunk.section or ''}".lower()
-            main = keyword_score(asked, body, head)
+            main = keyword_score(words.main, body, head)
             if main <= 0 and not open_entry:
                 continue
-            total = main + CONTEXT_WEIGHT * keyword_score(around, body, head) + bonus
+            total = main + CONTEXT_WEIGHT * keyword_score(words.around, body, head) + bonus
             paragraph = Paragraph(
                 source_kind=SOURCE_KIND,
                 source_id=wiki_source_id(entry.term_id),
@@ -230,7 +224,7 @@ class WikiSource(Protocol):
 
 
 class WikiRetriever:
-    """위키 검색(wiki-keyword-v1). 지금 있는 사전 항목만 읽는다. 앱 기본값이 아니다(전환은 T4c 위키 플래그)."""
+    """위키 검색(wiki-keyword-v2). 지금 있는 사전 항목만 읽는다. 앱 기본값이 아니다(전환은 T4c 위키 플래그)."""
 
     version = RETRIEVAL_VERSION
     source_kind = SOURCE_KIND

@@ -15,6 +15,8 @@
 - 검색 [제안]: 백엔드가 공개 노트를 모두 읽어 Python에서 키워드로 점수를 매긴다. 새 SQL 함수는 없다. 노트가 늘면 T4에서
   다시 정한다. 질문의 낱말이 하나라도 들어 있는 문단만 후보다. 선택 문맥·주제·직전 질문의 낱말은 순서를 정하는 데만
   쓴다. 질문에 낱말이 없으면(빠른 질문 칩 등) 문맥 낱말로 찾는다.
+- 후속 질문 [제안, MEG-444]: 앞말을 가리키거나("그건 왜 그래요?") 주제어가 없는 질문("그럼 단점은요?")은 주제를 말한 앞
+  질문의 낱말로 찾는다. 규칙은 search_words에 있고 위키 검색과 평가 도구가 함께 쓴다.
 
 로그에는 단계와 개수만 남긴다. 질문·노트 원문은 남기지 않는다(spec 8절).
 """
@@ -34,7 +36,7 @@ from app.supabase import SupabaseClient
 logger = logging.getLogger("app.agent")
 
 SOURCE_KIND = "note"
-RETRIEVAL_VERSION = "note-keyword-v1"
+RETRIEVAL_VERSION = "note-keyword-v2"
 # 문단 상한(코드포인트, Q4 임시값). 저장 전 거르기(usable_paragraphs)와 같은 값이어야 문단이 잘리지 않고, E32가 지금
 # 문단과 인용 당시 원문을 비교할 수 있다. 그래서 agent_output의 값을 그대로 쓴다.
 MAX_CHUNK_CHARS = MAX_PARAGRAPH_CHARS
@@ -72,7 +74,7 @@ _STOPWORDS = frozenset(
 _SUFFIXES = tuple(
     sorted(
         {
-            "이란", "란", "이라는", "라는", "이라고", "라고", "에서는", "에서", "에게", "으로는", "으로", "로는", "로",
+            "은요", "는요", "이란", "란", "이라는", "라는", "이라고", "라고", "에서는", "에서", "에게", "으로는", "으로", "로는", "로",
             "은", "는", "이", "가", "을", "를", "의", "와", "과", "도", "만", "까지", "부터", "보다", "처럼", "이야",
             "야", "이에요", "예요", "인가요", "인가", "일까요", "일까", "이고", "하고", "하는", "하면", "해서", "해줘",
             "해주세요", "해요", "해", "하나요", "한다", "이다", "에는", "에", "께서", "이나", "나", "랑", "이랑",
@@ -327,6 +329,94 @@ def keywords(text: str) -> list[str]:
     return out
 
 
+# 혼자서는 주제를 알 수 없는 말. 이런 말만 있는 질문은 후속 질문으로 본다. 낱말 전체가 맞을 때만 센다("사용자", "구조체"는
+# 주제어다). 제안값이다.
+_GENERIC_NOUNS = (
+    "차이|차이점|공통점|장점|단점|장단점|특징|방식|방법|원리|역할|구조|종류|문제|문제점|이유|원인|결과|과정|순서|"
+    "개념|기능|용도|상황|부분|요약|비교|추천|사용|필요|이해|예시|예제|사례|관계|둘|중|무슨|어느|어떤|얼마나|각각|전부|"
+    "모두|가장|제일|정말|진짜|보통|실제|실제로|먼저|마지막|하나|가지|그중|그때|아까|방금|앞|위|여기|거기|근데|그런데|"
+    "그러니까|혹시|그냥|이제|그건|그게|그거|이건|이게|이거|저건|저게|그것|이것|이런|그런|저런|왜요|왜죠|왜|뭐|뭘|뭔|뭐부터|거|거죠|거예요|쪽"
+)
+_GENERIC_STEMS = (
+    "그렇|그래|그러|이렇|이래|빠르|빨라|빠른|느리|느려|느린|좋|나쁘|나빠|쓰|써|쓸|쓴|다르|달라|다른|중요|어렵|어려|쉽|쉬|"
+    "짧|길|간단|자세|말|보여|알려|알겠|알|궁금|비슷|같|생기|생겨|일어나|맞|모르|몰라|해|하|할|한|했|되|돼|된|될|됐|있|없|"
+    "사용|필요|이해|비교|요약|추천|설명|정리"
+)
+_GENERIC = re.compile(
+    rf"(?:{_GENERIC_NOUNS})(?:이에요|예요|인가요|이죠|이랑|랑|하고|부터|까지|보다|처럼|마다|은|는|이|가|을|를|도|만|의|에|로|으로|"
+    rf"와|과|요|이요|은요|는요|이나|나|에서|에서는|에는|점)?"
+    rf"|(?:{_GENERIC_STEMS})(?:하|되|해|돼|했|됐|한|할|된|될|시켜|었|았|였|겠|아|어|여|는|은|을|ㄹ)*"
+    rf"(?:게|고|지|지만|면|니까|서|도|야|려면|기|는데|은데|데|줘|주세요|줄래요|줄|나|까|까요|나요|가요|죠|지요|요|다|거|건|걸|거예요|"
+    rf"건가요|건데|뜻|뜻이에요|래요|래|세요|습니다|네요|던|으면|으니까|져요|지나요)?"
+)
+# 앞말을 가리키는 말. "이 노트"처럼 주제가 아니라 화면을 가리키는 말은 넣지 않는다. 제안값이다.
+_REFERENCE = re.compile(
+    r"(?<![가-힣])(?:"
+    r"[그이저](?:건|게|거|것|걸|렇게|런)(?![가-힣])"
+    r"|[그이저](?:거|것)(?:은|는|이|가|을|를|도|만|의|로|으로|랑|이랑|하고|와|과|보다|처럼|부터|까지|에|에서)(?![가-힣])"
+    r"|[그이저] ?(?:둘|방식|방법|개념|기술|기능|과정|구조|상황|경우|문제|차이|부분|특징|원리|단계|중에|중에서)"
+    r"|그 ?(?:쪽|때|말)"
+    r"|(?:둘|셋) ?(?:중|다|은|의|이|을|사이)|두 ?(?:개|가지)"
+    r"|(?:방금|아까|앞에서|앞서|위에서|거기서|거기)(?![가-힣])"
+    r")"
+)
+# 한 질문을 절로 나누는 자리("그건 알겠고 인덱스는 뭐예요?").
+_CLAUSES = re.compile(
+    r"[.?!,;\n]+|(?<=겠고|했고|었고|았고|됐고|하고|되고|있고|없고|는데|은데|한데|된데|인데|지만)\s+"
+)
+
+
+def topic_words(text: str) -> list[str]:
+    """주제를 알 수 있는 낱말만. 어느 주제에나 쓰는 말(단점, 방식, 빨라요)은 뺀다."""
+    return [word for word in keywords(text) if not _GENERIC.fullmatch(word)]
+
+
+def _refers_back(question: str) -> bool:
+    """앞 질문을 봐야 주제를 알 수 있는 질문인가."""
+    # 주제어가 처음 나온 절만 본다. 그 절에 가리키는 말이 없으면 새 주제를 말한 것이다("그건 알겠고 인덱스는 뭐예요?").
+    # 그 뒤에 나온 가리키는 말은 이 질문 안의 말을 가리킨다("인덱스를 만들면, 그걸 언제 써요?").
+    for clause in _CLAUSES.split(question):
+        if topic_words(clause):
+            return bool(_REFERENCE.search(clause))
+    return True
+
+
+def _earlier_topic(context: RetrievalContext) -> list[str]:
+    """후속 질문이 가리키는 주제의 낱말. 직전 질문도 후속 질문이면 주제를 말한 질문이 나올 때까지 거슬러 올라간다."""
+    parts: list[str] = []
+    for question in reversed(context.recent_questions):
+        parts.append(question)
+        if not _refers_back(question):
+            break
+    words = topic_words("\n".join([*parts, *context.selection_texts]))
+    return words or topic_words(context.topic_label)
+
+
+@dataclass(frozen=True)
+class SearchWords:
+    """main이 하나라도 든 문단만 후보다. around는 순서만 바꾼다. named는 질문이 주제어를 직접 말했는가다."""
+
+    main: list[str]
+    around: list[str]
+    named: bool
+
+
+def search_words(question: str, context: RetrievalContext) -> SearchWords:
+    """질문과 대화 문맥에서 검색 낱말을 고른다. 노트·위키 검색과 평가 도구가 함께 쓴다."""
+    asked = keywords(question)
+    named = topic_words(question)
+    context_words = keywords(
+        "\n".join([*context.selection_texts, context.topic_label, *context.recent_questions[-1:]])
+    )
+    main = asked
+    if _refers_back(question) and (earlier := _earlier_topic(context)):
+        main = [*named, *(word for word in earlier if word not in named)]
+    # 질문에도 앞 대화에도 주제어가 없으면 남은 낱말로, 그것도 없으면 문맥 낱말로 찾는다.
+    main = main or context_words
+    around = [word for word in dict.fromkeys([*asked, *context_words]) if word not in main]
+    return SearchWords(main, around, bool(named))
+
+
 def _count(word: str, text: str) -> int:
     """text에 word가 나온 횟수. 영문·숫자 낱말은 낱말 단위로 센다(put이 output 안에서 세지지 않게). 한글은 조사가 붙으므로
     부분 문자열로 센다."""
@@ -405,22 +495,17 @@ def selections_by_note(context: RetrievalContext) -> dict[int, list[_Selection]]
 def rank_candidates(
     candidates: Iterable[_Candidate], question: str, context: RetrievalContext, limit: int
 ) -> list[_Candidate]:
-    """후보 문단을 키워드 점수 순으로 최대 limit개 고른다(note-keyword-v1의 점수 규칙)."""
-    asked = keywords(question)
-    context_text = "\n".join([*context.selection_texts, context.topic_label, *context.recent_questions[-1:]])
-    around = [word for word in keywords(context_text) if word not in asked]
-    if not asked:
-        # 빠른 질문 칩처럼 질문에 낱말이 없으면 문맥 낱말로 찾는다.
-        asked, around = around, []
-    if not asked:
+    """후보 문단을 키워드 점수 순으로 최대 limit개 고른다(note-keyword-v2의 점수 규칙)."""
+    words = search_words(question, context)
+    if not words.main:
         return []
 
     scored = []
     for candidate in candidates:
-        main = _score(asked, candidate.body, candidate.head)
+        main = _score(words.main, candidate.body, candidate.head)
         if main <= 0:
             continue
-        total = main + CONTEXT_WEIGHT * _score(around, candidate.body, candidate.head)
+        total = main + CONTEXT_WEIGHT * _score(words.around, candidate.body, candidate.head)
         scored.append((-total, candidate.note_id, candidate.index, candidate))
     # 점수가 같으면 노트 id, 문단 순서로 정한다(같은 입력이면 같은 결과).
     scored.sort(key=lambda row: row[:3])

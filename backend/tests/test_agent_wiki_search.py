@@ -97,7 +97,7 @@ def test_rows_with_a_bad_revision_or_shape_are_skipped_and_counted():
 def test_the_retriever_reads_only_the_wiki_source_and_never_notes():
     source = FakeWiki([DNS, TCP])
     retriever = WikiRetriever(source)
-    assert (retriever.version, retriever.source_kind) == (RETRIEVAL_VERSION, "wiki") == ("wiki-keyword-v1", "wiki")
+    assert (retriever.version, retriever.source_kind) == (RETRIEVAL_VERSION, "wiki") == ("wiki-keyword-v2", "wiki")
     found = retriever.retrieve(USER, "TCP 연결", context(origin="note", note_id=1, selection_note_ids=(1,),
                                                          selection_texts=("노트 문장",)))
     assert source.calls == 1 and found and all(p.source_kind == "wiki" for p in found)
@@ -128,6 +128,21 @@ def test_the_wiki_ref_entry_is_a_candidate_even_without_question_words():
     assert [p.section for p in found] == ["정의", "연결 수립"] and {p.source_id for p in found} == {"glossary:3"}
 
 
+@pytest.mark.parametrize("question", ["그건 왜 그래요?", "그럼 단점은요?", "그 방식은 언제 써요?"])
+def test_a_follow_up_question_searches_the_previous_topic(question):
+    decoy = entry(9, "방식", "# 단점\n이 방식은 언제 써요? 그건 단점이 있다.")
+    found = search_wiki([DNS, TCP, decoy], question, context(recent_questions=("TCP가 뭐예요?",)))
+    assert {p.source_id for p in found} == {"glossary:3"}
+    # 위키에서 연 대화의 첫 질문이면 그 항목이 후보다.
+    found = search_wiki([DNS, TCP], question, context(origin="wiki", wiki_ref="glossary:3"))
+    assert {p.source_id for p in found} == {"glossary:3"}
+
+
+def test_a_question_that_names_a_new_topic_does_not_bring_the_old_entry():
+    found = search_wiki([DNS, TCP], "그건 알겠고 DNS는 뭐예요?", context(recent_questions=("TCP가 뭐예요?",)))
+    assert {p.source_id for p in found} == {"glossary:2"}
+
+
 def test_the_wiki_ref_entry_ranks_first_when_scores_would_tie():
     question = "전송 계층 프로토콜"
     udp = entry(4, "UDP", "# 정의\nUDP는 비연결형 전송 계층 프로토콜이다.")
@@ -143,8 +158,8 @@ def test_a_term_named_in_the_selection_reorders_but_does_not_add_candidates():
     assert plain[0].source_id == "glossary:3"
     named = search_wiki([udp, TCP], "연결", context(selection_note_ids=(1,), selection_texts=("UDP 이야기",)))
     assert named[0].source_id == "glossary:1"
-    # 질문 낱말("과정")이 어느 항목에도 없으면, 선택에 TCP가 있어도 근거가 없다.
-    assert search_wiki([udp, TCP], "이 과정", context(selection_note_ids=(1,), selection_texts=("TCP 연결 과정",))) == []
+    # 질문의 주제어("배포")가 어느 항목에도 없으면, 선택에 TCP가 있어도 근거가 없다.
+    assert search_wiki([udp, TCP], "배포 순서", context(selection_note_ids=(1,), selection_texts=("TCP 연결 과정",))) == []
 
 
 def test_a_question_without_its_own_words_falls_back_to_the_selection_words():
