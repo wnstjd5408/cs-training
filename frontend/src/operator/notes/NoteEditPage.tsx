@@ -9,6 +9,8 @@ import { isApiError } from '../../api/client.ts'
 import { Button, StateMessage, TextField } from '../../components/index.ts'
 import { operatorPaths } from '../../routes/paths.ts'
 import { MarkdownEditor } from '../editor/MarkdownEditor.tsx'
+import { ViewSwitch } from '../editor/ViewSwitch.tsx'
+import { useEditorMode } from '../editor/useEditorMode.ts'
 import { useMaintenance } from '../../maintenance/useMaintenance.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
 import { DateField } from './DateField.tsx'
@@ -127,7 +129,10 @@ function NoteForm({ note, onReload }: NoteFormProps) {
   const creating = note === null
   const noteId = note?.id ?? null
   const formRef = useRef<HTMLFormElement>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
   const dateRef = useRef<HTMLInputElement>(null)
+  const view = useEditorMode()
+  const previewing = view.mode === 'preview'
   // 서버에 저장된 값. 이 값과 다르면 「저장 안 됨」이다.
   // 새 노트는 작성일만 화면을 연 날(한국 시간)로 채우고 시작한다(MEG-399). 날짜가 비어 있던 노트는 채우지 않는다.
   const [saved] = useState<Fields>(() =>
@@ -236,7 +241,7 @@ function NoteForm({ note, onReload }: NoteFormProps) {
   useEffect(() => {
     if (offer === null && hadOffer.current) {
       hadOffer.current = false
-      formRef.current?.querySelector<HTMLInputElement>('input')?.focus()
+      titleRef.current?.focus()
     }
   }, [offer])
 
@@ -260,6 +265,16 @@ function NoteForm({ note, onReload }: NoteFormProps) {
     if (busy) return
     if (!title.trim() || !studiedOn.trim() || !body.trim()) {
       setError(MESSAGES.required)
+      // 미리보기에서 저장했으면 편집으로 돌아가, 비어 있는 첫 칸에 포커스를 둔다(MEG-432 R8).
+      view.toEdit(() => {
+        if (title.trim() && studiedOn.trim()) {
+          view.editor.current?.focus()
+          return
+        }
+        const field = title.trim() ? dateRef.current : titleRef.current
+        field?.focus({ preventScroll: true })
+        field?.scrollIntoView({ block: 'center' })
+      })
       return
     }
     // Ctrl+S는 칸을 벗어나지 않고 저장하므로 여기서도 날짜를 고치고 검사한다.
@@ -268,8 +283,10 @@ function NoteForm({ note, onReload }: NoteFormProps) {
     if (date.error) {
       setError('')
       // 오류 줄까지 그린 뒤 칸을 보인다. 위쪽 저장 막대에 가리지 않는 여백은 CSS(scroll-margin)가 준다.
-      dateRef.current?.focus({ preventScroll: true })
-      requestAnimationFrame(() => dateRef.current?.scrollIntoView({ block: 'nearest' }))
+      view.toEdit(() => {
+        dateRef.current?.focus({ preventScroll: true })
+        requestAnimationFrame(() => dateRef.current?.scrollIntoView({ block: 'nearest' }))
+      })
       return
     }
     setStudiedOn(date.value)
@@ -322,25 +339,29 @@ function NoteForm({ note, onReload }: NoteFormProps) {
   )
 
   return (
-    <form ref={formRef} className={styles.formCard} onSubmit={handleSubmit}>
-      <div role="region" aria-label={MESSAGES.saveBar} className={styles.saveBar}>
+    // 미리보기에서는 숨은 칸에 브라우저의 필수 입력 안내를 띄울 수 없어, handleSubmit의 검사만 쓴다.
+    <form ref={formRef} className={styles.formCard} noValidate={previewing} onSubmit={handleSubmit}>
+      <div ref={view.bar} role="region" aria-label={MESSAGES.saveBar} className={styles.saveBar}>
         <p role="status" className={styles.saveStatus}>
           <span className={styles.saveDot} aria-hidden="true" />
           <span>{status}</span>
         </p>
-        <div className={styles.row}>
-          <Button
-            type="submit"
-            variant="primary"
-            aria-disabled={busy ? 'true' : undefined}
-            title={IS_MAC ? MESSAGES.saveShortcut.replace('Ctrl', 'Cmd') : MESSAGES.saveShortcut}
-            aria-keyshortcuts={IS_MAC ? 'Meta+S' : 'Control+S'}
-          >
-            {busy ? MESSAGES.saving : MESSAGES.save}
-          </Button>
-          <Link to={operatorPaths.home} className={styles.cancel}>
-            {MESSAGES.cancel}
-          </Link>
+        <div className={styles.saveActions}>
+          <ViewSwitch mode={view.mode} request={view.request} />
+          <div className={styles.row}>
+            <Button
+              type="submit"
+              variant="primary"
+              aria-disabled={busy ? 'true' : undefined}
+              title={IS_MAC ? MESSAGES.saveShortcut.replace('Ctrl', 'Cmd') : MESSAGES.saveShortcut}
+              aria-keyshortcuts={IS_MAC ? 'Meta+S' : 'Control+S'}
+            >
+              {busy ? MESSAGES.saving : MESSAGES.save}
+            </Button>
+            <Link to={operatorPaths.home} className={styles.cancel}>
+              {MESSAGES.cancel}
+            </Link>
+          </div>
         </div>
         {!creating ? <p className={styles.saveNote}>{MESSAGES.noticeEdit}</p> : null}
       </div>
@@ -375,29 +396,39 @@ function NoteForm({ note, onReload }: NoteFormProps) {
           onDiscard={discardDraft}
         />
       ) : null}
-      <TextField
-        label="제목"
-        required
-        maxLength={TITLE_MAX}
-        value={title}
-        onChange={(event) => {
-          latest.current = { ...latest.current, title: event.target.value }
-          setTitle(event.target.value)
-        }}
-      />
-      <DateField
-        label="작성일"
-        required
-        inputRef={dateRef}
-        value={studiedOn}
-        error={dateError}
-        onErrorChange={setDateError}
-        onChange={(next) => {
-          latest.current = { ...latest.current, studiedOn: next }
-          setStudiedOn(next)
-        }}
-      />
+      <div className={styles.fields} hidden={previewing}>
+        <TextField
+          label="제목"
+          ref={titleRef}
+          required
+          maxLength={TITLE_MAX}
+          value={title}
+          onChange={(event) => {
+            latest.current = { ...latest.current, title: event.target.value }
+            setTitle(event.target.value)
+          }}
+        />
+        <DateField
+          label="작성일"
+          required
+          inputRef={dateRef}
+          value={studiedOn}
+          error={dateError}
+          onErrorChange={setDateError}
+          onChange={(next) => {
+            latest.current = { ...latest.current, studiedOn: next }
+            setStudiedOn(next)
+          }}
+        />
+      </div>
       <MarkdownEditor
+        control={view}
+        previewHead={
+          <>
+            {title.trim() ? <h2 className={styles.previewTitle}>{title}</h2> : null}
+            {studiedOn.trim() ? <p className={styles.previewDate}>{studiedOn}</p> : null}
+          </>
+        }
         label="본문"
         required
         maxLength={BODY_MAX}
@@ -411,7 +442,7 @@ function NoteForm({ note, onReload }: NoteFormProps) {
           setBody(next)
         }}
       />
-      {!creating ? (
+      {!creating && !previewing ? (
         <div className={styles.divider}>
           <Button onClick={() => setConfirmingDelete(true)}>노트 삭제</Button>
         </div>

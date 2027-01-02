@@ -6,6 +6,7 @@ import { useImageRefresh } from '../../glossary/useImageRefresh.ts'
 import { useMaintenance } from '../../maintenance/useMaintenance.ts'
 import { useOperatorApi } from '../useOperatorApi.ts'
 import { MarkdownEditor } from '../editor/MarkdownEditor.tsx'
+import { useEditorMode } from '../editor/useEditorMode.ts'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 import { ImageNotSavedError, classifyImageFailure, classifySaveFailure, deleteDescription, readTerm, saveTerm, termKey } from './glossaryApi.ts'
 import type { FieldReasons, GlossaryDetail, GlossaryImage, GlossaryTerm, ImageChange } from './glossaryApi.ts'
@@ -135,6 +136,7 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
   const operatorFetch = useOperatorApi()
   const [label, setLabel] = useState(term?.label ?? '')
   const [description, setDescription] = useState(detail.description)
+  const view = useEditorMode()
   // 새로 고른 이미지(저장 전). 고른 즉시 미리 보고, 저장할 때 올린다.
   const [upload, setUpload] = useState<Upload | null>(null)
   // 저장할 때 지울 기존 이미지. 누르면 화면에서 바로 사라지고, 새 이미지를 올린 뒤(없으면 바로) 서버에서 지운다.
@@ -195,6 +197,8 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
     const name = label.trim()
     if (!name || !description.trim()) {
       setError(MESSAGES.required)
+      // 설명이 비어 있으면 미리보기에서 저장했어도 편집 칸으로 간다(MEG-432 R8). 이름 칸은 미리보기에서도 보인다.
+      if (name) view.toEdit(() => view.editor.current?.focus())
       return
     }
     // 새 용어의 이름이 이미 있는 용어와 같은 key면 서버가 기존 용어를 덮어쓰므로 미리 막는다.
@@ -222,6 +226,8 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
             ...(classified.fields.label ? { label: fieldMessage('label', classified.fields.label) } : {}),
             ...(classified.fields.description ? { description: fieldMessage('description', classified.fields.description) } : {}),
           })
+          // 설명의 안내는 편집 칸 아래에 있다. 미리보기였다면 편집으로 돌아가 보인다.
+          if (classified.fields.description) view.toEdit(() => view.editor.current?.focus())
         } else {
           setError(MESSAGES.saveFailed)
         }
@@ -263,6 +269,7 @@ function TermFormBody({ term, terms, detail, onSaved, onDeleted, onCancel }: Ter
       />
       <MarkdownEditor
         label="설명"
+        control={view}
         required
         maxLength={DESCRIPTION_MAX}
         readOnly={busy}

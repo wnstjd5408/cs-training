@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { docOf, editor, selectText, setDoc, tool, typeText, withView } from './liveEditor.ts'
+import { docOf, editor, previewOf, selectText, setDoc, switchTo, tool, typeText, withView } from './liveEditor.ts'
 
 // MEG-225 미리보기, MEG-316에서 「학습자 화면으로 보기」 패널로 바뀜. VITE_API_MOCK을 끈 빌드(playwright.notes.config.ts)에서 합성 응답으로 운영자 노트 편집 화면을 시험한다.
 // 본문은 합성 자료다(prd 노트 원문을 쓰지 않는다).
@@ -52,20 +52,19 @@ async function setup(page: Page, options: { body?: string; conflict?: boolean } 
   return saved
 }
 
-const preview = (page: Page) => page.getByRole('region', { name: '학습자 화면' })
+const preview = previewOf
 const body = (page: Page) => editor(page)
-// 패널은 기본으로 닫혀 있다(MEG-316). 넓은 화면은 버튼 줄 오른쪽, 좁은 화면은 편집 칸 아래의 버튼으로 연다.
-async function openPanel(page: Page) {
-  await page.getByRole('button', { name: '학습자 화면으로 보기' }).filter({ visible: true }).click()
+const openPreview = async (page: Page) => {
+  await switchTo(page, '미리보기')
   await expect(preview(page)).toBeVisible()
 }
 
-test('AC-6.1·AC-6.2·AC-6.4·AC-6.6 넓은 화면은 나란히 그리고 이미지·Mermaid가 보이며 용어 링크는 없다', async ({ page }) => {
+test('AC-6.1·AC-6.2·AC-6.4·AC-6.6 미리보기에 이미지·Mermaid가 보이며 용어 링크는 없다', async ({ page }) => {
   await setup(page)
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/admin/notes/21')
   await expect(body(page)).toBeVisible()
-  await openPanel(page)
+  await openPreview(page)
   await expect(preview(page).getByRole('heading', { name: '합성 제목' })).toBeVisible()
   await expect(preview(page).locator('img[alt="합성 그림"]')).toBeVisible()
   // AC-6.4는 구조로 보장한다: 미리보기는 용어 위치(spans)를 넘기지 않는다(E15에도 없다). 시험은 회귀만 막는다.
@@ -74,7 +73,9 @@ test('AC-6.1·AC-6.2·AC-6.4·AC-6.6 넓은 화면은 나란히 그리고 이미
   await expect(preview(page).getByText('이미지를 불러오지 못했어요 (만료 그림)')).toBeVisible()
   await expect(preview(page).getByRole('radio', { name: '다이어그램만' })).toBeVisible()
   await expect(preview(page).locator('img')).toHaveCount(2, { timeout: 10_000 })
+  await switchTo(page, '편집')
   await setDoc(body(page), '# 새 머리\n' + (await docOf(body(page))))
+  await openPreview(page)
   await expect(preview(page).getByRole('heading', { name: '새 머리' })).toBeVisible({ timeout: 1_000 })
 })
 
@@ -86,7 +87,7 @@ test('AC-6.3 만료된 이미지는 대체 문구로 보이고 노트를 다시 
   })
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/admin/notes/21')
-  await openPanel(page)
+  await openPreview(page)
   await expect(preview(page).getByText('이미지를 불러오지 못했어요')).toBeVisible()
   // 개발 서버는 StrictMode라 처음 읽기가 두 번일 수 있다. 실패를 본 뒤에 더 읽지 않는지를 본다.
   const seen = reads
@@ -98,11 +99,11 @@ test('Error Scenario Mermaid 문법 오류는 학습자 화면과 같은 안내�
   await setup(page, { body: '```mermaid\ngraph ??? -->\n```' })
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto('/admin/notes/21')
-  await openPanel(page)
+  await openPreview(page)
   await expect(preview(page).getByText('Mermaid 문법 오류로 다이어그램을 표시할 수 없어요.')).toBeVisible({ timeout: 10_000 })
 })
 
-test('AC-7 375px에서 고른 글자 서식 메뉴로 고치고, 편집 칸 아래에서 학습자 화면을 열고, 저장한다', async ({ page }) => {
+test('AC-7 375px에서 고른 글자 서식 메뉴로 고치고, 미리보기로 확인하고, 그대로 저장한다', async ({ page }) => {
   const saved = await setup(page, { body: 'abc' })
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('/admin/notes/21')
@@ -111,27 +112,27 @@ test('AC-7 375px에서 고른 글자 서식 메뉴로 고치고, 편집 칸 아�
   await setDoc(body(page), 'abc')
   await body(page).press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+a`)
   await tool(page, '굵게').click()
-  await openPanel(page)
-  const editorBox = (await body(page).boundingBox())!
-  const panelBox = (await preview(page).boundingBox())!
-  expect(panelBox.y).toBeGreaterThan(editorBox.y + editorBox.height)
+  await openPreview(page)
   await expect(preview(page).locator('strong')).toHaveText('abc')
   await page.getByRole('button', { name: '저장' }).click()
   await expect.poll(() => saved.status).toBe(200)
   expect((saved.body as { body_markdown: string }).body_markdown).toBe('**abc**')
 })
 
-test('MEG-430 AC-1·AC-2 괄호로 끝나는 글자를 굵게 하면 편집 칸과 학습자 화면이 모두 괄호까지 굵게 보이고, 다시 누르면 풀린다', async ({ page }) => {
+test('MEG-430 AC-1·AC-2 괄호로 끝나는 글자를 굵게 하면 편집 칸과 미리보기가 모두 괄호까지 굵게 보이고, 다시 누르면 풀린다', async ({ page }) => {
   await setup(page, { body: '출처(Origin)는 주소다' })
   await page.goto('/admin/notes/21')
-  await openPanel(page)
   await selectText(body(page), '출처(Origin)')
   await tool(page, '굵게').click()
   expect(await docOf(body(page))).toBe('**출처(Origin)**는 주소다')
-  await expect(preview(page).locator('strong')).toHaveText('출처(Origin)')
   await expect(body(page).locator('.cm-lp-strong').filter({ hasText: '출처(Origin)' })).toBeVisible()
+  await openPreview(page)
+  await expect(preview(page).locator('strong')).toHaveText('출처(Origin)')
+  await switchTo(page, '편집')
+  await selectText(body(page), '출처(Origin)')
   await tool(page, '굵게').click()
   expect(await docOf(body(page))).toBe('출처(Origin)는 주소다')
+  await openPreview(page)
   await expect(preview(page).locator('strong')).toHaveCount(0)
 })
 
@@ -157,25 +158,167 @@ test('AC-7.3·AC-7.4 충돌 안내와 무효화 안내는 그대로다', async (
   expect(await docOf(body(page))).toBe(SAMPLE)
 })
 
-test('리뷰 반영: 1만 자를 넘는 순간 예전 본문을 보이지 않는다', async ({ page }) => {
-  await setup(page, { body: '## 처음 본문' })
-  await page.setViewportSize({ width: 1280, height: 900 })
+// ---- MEG-432 편집 / 미리보기 전환 ----
+
+const PC = { width: 1280, height: 900 }
+const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
+const LONG = Array.from({ length: 120 }, (_, i) => `## 머리 ${i + 1}\n\n${i + 1}번째 문단입니다. 합성 본문을 조금 길게 씁니다.`).join('\n\n')
+const scrollY = (page: Page) => page.evaluate(() => window.scrollY)
+const openNote = async (page: Page, size = PC) => {
+  await page.setViewportSize(size)
   await page.goto('/admin/notes/21')
-  await openPanel(page)
+  await expect(body(page)).toBeVisible()
+}
+const selectionOf = (page: Page) => withView(body(page), (view) => [view.state.selection.main.from, view.state.selection.main.to])
+
+test('MEG-432 AC-1 긴 노트 끝을 고치고 미리보기를 다녀와도 본문·선택·스크롤·되돌리기가 그대로고, 미리보기도 보던 자리를 기억한다', async ({ page }) => {
+  await setup(page, { body: LONG })
+  await openNote(page)
+  await caretAt(page, '')
+  await typeText(page, ' 고침')
+  await selectText(body(page), '118번째 문단')
+  const selected = await selectionOf(page)
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight - 1400))
+  await page.waitForTimeout(300)
+  const before = await scrollY(page)
+  expect(before).toBeGreaterThan(2_000)
+
+  // 처음 여는 미리보기는 커서가 있던 문단 근처다
+  await openPreview(page)
+  await expect(preview(page).getByText('118번째 문단', { exact: false })).toBeInViewport()
+  await expect(preview(page).getByText('고침', { exact: false })).toBeAttached()
+  await switchTo(page, '편집')
+  await expect.poll(async () => Math.abs((await scrollY(page)) - before)).toBeLessThanOrEqual(2)
+  expect(await selectionOf(page)).toEqual(selected)
+  expect(await docOf(body(page))).toBe(`${LONG} 고침`)
+
+  // 두 번째부터는 마지막으로 보던 자리다
+  await openPreview(page)
+  await preview(page).getByRole('heading', { name: '머리 40', exact: true }).evaluate((element) => element.scrollIntoView({ block: 'center' }))
+  const seen = await scrollY(page)
+  await switchTo(page, '편집')
+  await expect.poll(async () => Math.abs((await scrollY(page)) - before)).toBeLessThanOrEqual(2)
+  await openPreview(page)
+  await expect.poll(async () => Math.abs((await scrollY(page)) - seen)).toBeLessThanOrEqual(2)
+  await expect(preview(page).getByRole('heading', { name: '머리 40', exact: true })).toBeInViewport()
+
+  await switchTo(page, '편집')
+  await withView(body(page), (view) => view.focus())
+  await page.keyboard.press(`${MOD}+z`)
+  expect((await docOf(body(page))).length).toBeLessThan(`${LONG} 고침`.length)
+})
+
+test('MEG-432 AC-2 미리보기는 저장 전 제목·날짜·본문을 최대 640px로 보이고 용어 링크가 없다고 알린다', async ({ page }, testInfo) => {
+  await setup(page, { body: '처음 본문' })
+  await openNote(page)
+  await page.getByLabel('제목').fill('바꾼 제목')
+  await setDoc(body(page), '바꾼 본문')
+  await testInfo.attach('편집(PC)', { body: await page.screenshot(), contentType: 'image/png' })
+  await openPreview(page)
+  await expect(preview(page).getByText('저장하지 않은 내용까지 보여요. 사전 용어 링크는 나오지 않아서 학습자 화면과 조금 달라요.')).toBeVisible()
+  await expect(preview(page).getByRole('heading', { name: '바꾼 제목' })).toBeVisible()
+  await expect(preview(page).getByText('2026-11-01')).toBeVisible()
+  await expect(preview(page).getByText('바꾼 본문')).toBeVisible()
+  expect((await preview(page).locator('[data-note-body]').boundingBox())!.width).toBeLessThanOrEqual(640)
+  await expect(page.getByRole('button', { name: '노트 삭제' })).toHaveCount(0)
+  await testInfo.attach('미리보기(PC)', { body: await page.screenshot(), contentType: 'image/png' })
+})
+
+test('MEG-432 AC-3 미리보기에서 저장하고, 고칠 칸이 있으면 편집으로 돌아가 그 칸에 포커스를 둔다', async ({ page }) => {
+  const saved = await setup(page, { body: '본문' })
+  await openNote(page)
+  const save = page.getByRole('button', { name: '저장', exact: true })
+  const title = page.getByLabel('제목')
+  const date = page.getByRole('textbox', { name: '작성일' })
+
+  await title.fill('')
+  await openPreview(page)
+  await save.click()
+  await expect(title).toBeFocused()
+  await expect(page.getByRole('radio', { name: '편집', exact: true })).toBeChecked()
+  await title.fill('합성 제목')
+
+  await date.fill('2026-13-40')
+  await openPreview(page)
+  await save.click()
+  await expect(date).toBeFocused()
+  await date.fill('2026-11-02')
+
+  await setDoc(body(page), '')
+  await openPreview(page)
+  await save.click()
+  await expect(body(page)).toBeFocused()
+  expect(saved.status).not.toBe(200)
+
+  await setDoc(body(page), '고친 본문')
+  await openPreview(page)
+  await save.click()
+  await expect.poll(() => saved.status).toBe(200)
+  expect(saved.body as object).toMatchObject({ title: '합성 제목', studied_on: '2026-11-02', body_markdown: '고친 본문' })
+})
+
+test('MEG-432 미리보기에서 저장이 충돌하면 안내가 미리보기에서도 보인다', async ({ page }) => {
+  await setup(page, { conflict: true })
+  await openNote(page)
+  await openPreview(page)
+  await page.getByRole('button', { name: '저장', exact: true }).click()
+  await expect(page.getByText('이 노트가 다른 곳에서 바뀌었어요.', { exact: false })).toBeVisible()
+  await expect(preview(page)).toBeVisible()
+})
+
+test('MEG-432 AC-5 375px에서 가로로 넘치지 않고 전환 버튼을 키보드로 쓴다', async ({ page }, testInfo) => {
+  const saved = await setup(page)
+  await openNote(page, { width: 375, height: 812 })
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+  expect(await fits()).toBe(true)
+  const bar = (await page.getByRole('region', { name: '저장 막대' }).boundingBox())!
+  testInfo.annotations.push({ type: '저장 막대 높이(375px)', description: `${bar.height}px` })
+  console.log(`저장 막대 높이(375px): ${bar.height}px`)
+  await testInfo.attach('편집(375)', { body: await page.screenshot(), contentType: 'image/png' })
+  await page.getByRole('radio', { name: '편집', exact: true }).focus()
+  // Enter는 보기를 바꾸지도, 폼을 저장하지도 않는다
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ArrowRight')
+  await expect(preview(page)).toBeVisible()
+  await expect(page.getByRole('radio', { name: '미리보기', exact: true })).toBeFocused()
+  expect(await fits()).toBe(true)
+  await testInfo.attach('미리보기(375)', { body: await page.screenshot(), contentType: 'image/png' })
+  await page.keyboard.press('ArrowLeft')
+  await expect(body(page)).toBeVisible()
+  expect(saved.status).not.toBe(200)
+})
+
+test('MEG-432 R6 한글을 조합하는 중에 바꾸면 글자를 확정한 뒤 미리보기를 연다', async ({ page }) => {
+  await setup(page, { body: '앞' })
+  await openNote(page)
+  await caretAt(page, '')
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition', { text: '한', selectionStart: 1, selectionEnd: 1 })
+  await openPreview(page)
+  await expect(preview(page).getByText('앞한', { exact: true })).toBeVisible()
+  await switchTo(page, '편집')
+  await expectDoc(page, '앞한')
+})
+
+test('MEG-432 R5 그리는 동안 이전 내용 대신 그리고 있다고 알린다', async ({ page }) => {
+  await setup(page, { body: '## 처음 본문' })
+  await openNote(page)
+  await openPreview(page)
   await expect(preview(page).getByRole('heading', { name: '처음 본문' })).toBeVisible()
-  await setDoc(body(page), '## 바뀐 본문')
-  await expect(preview(page).getByRole('heading', { name: '바뀐 본문' })).toBeVisible()
-  // 1만 자를 넘기면 300ms 동안은 직전 미리보기를 그대로 둔다. 그 사이 처음 본문으로 돌아가면 안 된다.
-  await setDoc(body(page), '## 바뀐 본문\n\n' + 'a'.repeat(11_000))
-  const seen = await preview(page).evaluate(async (section) => {
-    const texts: string[] = []
-    for (let i = 0; i < 10; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      texts.push(section.textContent ?? '')
-    }
-    return texts
+  await switchTo(page, '편집')
+  await setDoc(body(page), `## 바뀐 본문\n\n${LONG}\n\n${LONG}`)
+  // 화면이 바뀔 때마다 미리보기 글자를 모은다
+  await page.evaluate(() => {
+    const w = window as unknown as { __seen: string[] }
+    w.__seen = []
+    const read = () => w.__seen.push(`${document.querySelector('section[aria-label="미리보기"]:not([hidden])')?.textContent ?? ''}|${[...document.querySelectorAll('[role=status]')].map((el) => el.textContent).join(' ')}`)
+    new MutationObserver(read).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
   })
+  await openPreview(page)
+  await expect(preview(page).getByRole('heading', { name: '바뀐 본문' })).toBeVisible()
+  const seen = await page.evaluate(() => (window as unknown as { __seen: string[] }).__seen)
   expect(seen.some((text) => text.includes('처음 본문'))).toBe(false)
+  expect(seen.some((text) => text.includes('미리보기를 그리고 있어요.'))).toBe(true)
 })
 
 // 학습자 노트 조회(E04) 합성 응답. 운영자 조회와 같은 본문·이미지를 주고, 비교를 위해 용어 위치는 비운다(AC-6.4).
@@ -191,7 +334,7 @@ const renderedShape = (root: ReturnType<Page['locator']>) => root.evaluate((elem
   .replace(/ (src|id|aria-labelledby|aria-describedby)="[^"]*"/g, '')
   .replace(/mermaid-[0-9a-z-]+/gi, 'mermaid'))
 
-test('AC-5 학습자 화면 패널과 학습자 노트 화면이 같은 모양으로 그린다', async ({ page }, testInfo) => {
+test('AC-5 미리보기와 학습자 노트 화면이 같은 모양으로 그린다', async ({ page }, testInfo) => {
   const markdown = SAMPLE.replace('\n![만료 그림](note-image:blk2)', '')
   await setup(page, { body: markdown })
   await learnerNote(page, markdown)
@@ -206,7 +349,7 @@ test('AC-5 학습자 화면 패널과 학습자 노트 화면이 같은 모양�
   await testInfo.attach('학습자 화면', { body: await learner.screenshot(), contentType: 'image/png' })
 
   await page.goto('/admin/notes/21')
-  await openPanel(page)
+  await openPreview(page)
   const operator = preview(page).locator('[data-note-body]')
   await expect(operator.locator('img')).toHaveCount(2, { timeout: 10_000 })
   await expect(operator.locator('pre[data-code-language] span[class]').first()).toBeVisible()
@@ -268,7 +411,7 @@ test('MEG-322 언어 칩: 코드 블록마다 칩이 보이고(Mermaid 제외), 
   await expect(page.getByText('코드 블록 언어를 바꿨어요: TypeScript')).toBeAttached()
   await caretAt(page, '앞')
   await expect(chip(page).first()).toHaveText('TypeScript')
-  await openPanel(page)
+  await openPreview(page)
   await expect(preview(page).locator('pre[data-code-language="typescript"] span[class]').first()).toHaveText('const')
   await page.getByRole('button', { name: '저장' }).click()
   await expect.poll(() => saved.status).toBe(200)
