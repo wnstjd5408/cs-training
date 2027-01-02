@@ -75,6 +75,22 @@
 .note p { margin: 0; }
 .note .noteTitle { margin-bottom: var(--space-1); color: var(--ink); font-weight: 600; }
 
+/* 즐겨찾기 안의 묶음 이름(노트, 용어) */
+.subheading { padding-left: 40px; }
+/* 최근 본 노트와 즐겨찾기의 줄. 노트 제목은 두 줄까지 보이고 오른쪽에 지우기(×)나 해제(별)가 늘 있다(MEG-416·MEG-421) */
+.removable { position: relative; }
+.removable .row { padding-right: 40px; }
+.clip { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.remove { position: absolute; top: 0; right: 0; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
+.remove:hover { background: var(--surface-200); }
+.remove:active { background: var(--surface-300); }
+.remove[aria-disabled] { background: none; opacity: 0.5; cursor: default; }
+.removeError { margin: 0; padding: var(--space-1) var(--space-3) var(--space-2) 40px; color: var(--ink); font-size: 13px; line-height: 18px; }
+@media (max-width: 1199.98px) and (pointer: coarse) {
+  .removable .row { padding-right: 48px; }
+  .remove { width: 44px; height: 44px; }
+}
+
 .toggle {
   display: inline-flex;
   align-items: center;

@@ -98,7 +98,7 @@ def _retry_after_seconds(retry_after: str | None) -> int:
     return max(1, min(seconds, 2147483647))
 
 
-# 문항 하나를 화면에 내는 데 필요한 것 전부(E11·E12·E14·E39). 설명을 보기 전에는 quiz.item_view가 정답·해설을 가려낸다.
+# 문항 하나를 화면에 내는 데 필요한 것 전부(E11·E12·E14·E42). 설명을 보기 전에는 quiz.item_view가 정답·해설을 가려낸다.
 _QUIZ_ITEM_SELECT = (
     "id,term_id,difficulty,question,answer,explanation,usage_note,pitfall_note,"
     "terms(id,label,glossary_entries(term_id)),quiz_answers(user_answer,answered_at),"
@@ -541,6 +541,37 @@ class SupabaseClient:
         if response.status_code not in (200, 204):
             raise SupabaseConfigError(f"note_favorites delete status {response.status_code}")
 
+    def list_recent_notes(self, user_id: str) -> list[dict[str, Any]]:
+        """E37: 그 사용자가 본 공개 노트를 최근에 본 순서로 읽는다. 행은 {notes: {id, title}}이다.
+
+        비공개 노트는 기록을 둔 채 목록에서만 뺀다. 보관하는 기록이 20개 이하라 나눠 읽지 않는다.
+        """
+        return self._select("note_views", {
+            "user_id": f"eq.{uuid.UUID(user_id)}",
+            "notes.is_published": "eq.true",
+            "select": "notes!inner(id,title)",
+            "order": "viewed_at.desc,note_id.desc",
+        })
+
+    def record_note_view(self, user_id: str, note_id: int, keep: int) -> bool:
+        """E38: 본 시각을 지금으로 남기고 최근 keep개만 둔다. 공개 노트가 아니면(비공개·삭제·없음) 기록하지 않고 False다."""
+        payload = {"p_user_id": str(uuid.UUID(user_id)), "p_note_id": int(note_id), "p_keep": int(keep)}
+        recorded = self.rpc("note_view_record", payload)
+        if not isinstance(recorded, bool):
+            raise SupabaseConfigError("rpc note_view_record returned an unexpected value")
+        return recorded
+
+    def delete_note_view(self, user_id: str, note_id: int) -> None:
+        """E39: 그 사용자의 그 노트 기록만 지운다. 기록이 없어도 오류가 아니다."""
+        response = self._db_request(
+            "DELETE",
+            "/note_views",
+            params={"user_id": f"eq.{uuid.UUID(user_id)}", "note_id": f"eq.{int(note_id)}"},
+            headers=self._db_headers(),
+        )
+        if response.status_code not in (200, 204):
+            raise SupabaseConfigError(f"note_views delete status {response.status_code}")
+
     def report_target_exists(self, target_type: str, target_id: int, user_id: str) -> bool:
         """E10: 신고할 수 있는 대상인지. 그 사용자가 신고할 수 있는 것만 True다(없는 것과 볼 수 없는 것을 구분하지 않는다).
 
@@ -824,7 +855,7 @@ class SupabaseClient:
         return rows[0] if rows else None
 
     def save_quiz_prompt(self, user_id: str, quiz_date: str, choice: str, closed_at: str) -> None:
-        """E38: 모달에서 처음 고른 값만 남긴다. 행이 이미 있으면(다른 기기가 먼저 고름, 퀴즈를 먼저 엶) 빈 칸일 때만 채운다."""
+        """E41: 모달에서 처음 고른 값만 남긴다. 행이 이미 있으면(다른 기기가 먼저 고름, 퀴즈를 먼저 엶) 빈 칸일 때만 채운다."""
         values = {"prompt_choice": choice, "prompt_closed_at": closed_at}
         response = self._db_request(
             "POST",
@@ -860,7 +891,7 @@ class SupabaseClient:
         )
 
     def list_quiz_reviews(self, user_id: str) -> list[dict[str, Any]]:
-        """E37·E41: 다시 나올 날이 있는 문제 전부. 문항마다 최근에 다시 나온 날의 기록(quiz_day_reviews, 새 것부터 10개)을 함께 준다."""
+        """E40·E44: 다시 나올 날이 있는 문제 전부. 문항마다 최근에 다시 나온 날의 기록(quiz_day_reviews, 새 것부터 10개)을 함께 준다."""
         return self._select(
             "quiz_item_progress",
             {
@@ -875,7 +906,7 @@ class SupabaseClient:
         )
 
     def reveal_quiz_item(self, user_id: str, item_id: int, quiz_date: str) -> bool:
-        """E39: 설명을 본 기록을 남긴다. 없는 문항이거나 남의 문항이면 False다."""
+        """E42: 설명을 본 기록을 남긴다. 없는 문항이거나 남의 문항이면 False다."""
         result = self.rpc(
             "quiz_reveal_item", {"p_user_id": str(uuid.UUID(user_id)), "p_item_id": int(item_id), "p_quiz_date": quiz_date}
         )
@@ -884,7 +915,7 @@ class SupabaseClient:
         return result == "revealed"
 
     def rate_quiz_item(self, user_id: str, item_id: int, rating: str, today: str, quiz_date: str) -> tuple[str, str | None]:
-        """E40: 고른 결과를 저장한다. ('rated'|'reveal_first'|'not_found', 다시 나올 날)이다. today는 한국 달력 날짜다."""
+        """E43: 고른 결과를 저장한다. ('rated'|'reveal_first'|'not_found', 다시 나올 날)이다. today는 한국 달력 날짜다."""
         rows = self.rpc(
             "quiz_rate_item",
             {
@@ -901,7 +932,7 @@ class SupabaseClient:
         return row["outcome"], row["next_review_on"]
 
     def remove_quiz_review(self, user_id: str, item_id: int, quiz_date: str) -> bool:
-        """E42: 고른 결과와 다시 나올 날을 지운다. 이미 빠졌어도 True이고, 없는 문항이거나 남의 문항이면 False다."""
+        """E45: 고른 결과와 다시 나올 날을 지운다. 이미 빠졌어도 True이고, 없는 문항이거나 남의 문항이면 False다."""
         result = self.rpc(
             "quiz_remove_review", {"p_user_id": str(uuid.UUID(user_id)), "p_item_id": int(item_id), "p_quiz_date": quiz_date}
         )
@@ -917,7 +948,7 @@ class SupabaseClient:
         return result
 
     def get_quiz_item_for_answer(self, user_id: str, item_id: int) -> dict[str, Any] | None:
-        """E12·E14·E39: 그 사용자 자신의 퀴즈 세트의 문항. 남의 문항은 없는 문항과 같게 None이다.
+        """E12·E14·E42: 그 사용자 자신의 퀴즈 세트의 문항. 남의 문항은 없는 문항과 같게 None이다.
 
         정답·해설과 이 사용자의 답(quiz_answers, 없으면 null), 꼬리 질문 슬롯 전부(seq 순), 본 기록, 최근에 다시 나온 날의
         기록(quiz_day_reviews, 새 것부터 2개)을 함께 읽는다.

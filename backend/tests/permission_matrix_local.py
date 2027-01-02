@@ -136,22 +136,34 @@ def test_role_matrix(endpoint, role, case):
             assert body["role"] == "member" and case.db.get_profile(body["id"]).is_active
         elif endpoint.id == "E25":
             assert REPORT in {report["id"] for report in body["reports"]}
+        elif endpoint.id == "E37":
+            assert body == {"notes": []}
+        elif endpoint.id == "E38":
+            assert client.get("/api/recent-notes").json()["notes"][0]["id"] == NOTE
+        elif endpoint.id == "E39":
+            assert client.get("/api/recent-notes").json() == {"notes": []}
         elif endpoint.id == "E26":
             assert body == {"id": REPORT, "status": "resolved"}
             assert case.sql(f"select invalidated_at is not null from ai_explanations where id={EXPLANATION};") == "t"
-        elif endpoint.id == "E37":
+        elif endpoint.id == "E40":
             # 합성 세트가 이미 있으므로 오늘 퀴즈를 연 것으로 본다.
             assert body == {"show": False, "quiz_date": "2026-11-03", "kind": None}
-        elif endpoint.id == "E38":
-            assert body == {"quiz_date": "2026-11-03"}
-        elif endpoint.id == "E39":
-            assert body["correct_answer"] == "Synthetic answer" and body["your_answer"] is None
-        elif endpoint.id == "E40":
-            assert body["rating"] == "confused" and body["next_review_on"] == "2026-11-08"
         elif endpoint.id == "E41":
-            assert body == {"items": []}
+            assert body == {"quiz_date": "2026-11-03"}
+            assert case.sql("select prompt_choice from quiz_days "
+                            f"where user_id='{case.users[role]['id']}' and quiz_date='2026-11-03';") == "later"
         elif endpoint.id == "E42":
-            assert body == {"item_id": case.users[role]["item"]}
+            assert body["correct_answer"] == "Synthetic answer" and body["your_answer"] is None
+        elif endpoint.id == "E43":
+            assert body["rating"] == "confused" and body["next_review_on"] == "2026-11-08"
+        elif endpoint.id == "E44":
+            assert [(i["id"], i["rating"], i["next_review_on"]) for i in body["items"]] == [
+                (case.users[role]["item"], "confused", "2026-11-10")]
+        elif endpoint.id == "E45":
+            item = case.users[role]["item"]
+            assert body == {"item_id": item}
+            left = case.sql("select item_id from quiz_item_progress where next_review_on is not null order by 1;")
+            assert left.split() == [str(i) for i in range(69101, 69104) if i != item]
 
 
 @pytest.mark.parametrize("endpoint", [e for e in ENDPOINTS if e.access != "public" or e.id in ("E03", "E07")], ids=lambda e: e.id)
@@ -188,7 +200,7 @@ def test_private_note(endpoint, role, case):
         assert response.json()["images"], "operator must get the private image URL"
 
 
-@pytest.mark.parametrize("endpoint", [BY_ID[e] for e in ("E10", "E12", "E13", "E14", "E39", "E40", "E42")], ids=lambda e: e.id)
+@pytest.mark.parametrize("endpoint", [BY_ID[e] for e in ("E10", "E12", "E13", "E14", "E42", "E43", "E45")], ids=lambda e: e.id)
 @pytest.mark.parametrize("role", ("member", "operator"))
 def test_foreign_quiz(endpoint, role, case):
     path, kwargs = case.prepare_request(endpoint, role, foreign=True)
@@ -196,7 +208,9 @@ def test_foreign_quiz(endpoint, role, case):
     with case.client(role) as client:
         response = client.request(endpoint.method, path, **kwargs)
     verify_response(response, 404, "not_found")
-    case.assert_no_effect(before, offset)
+    # 이 두 API는 문항의 주인을 SQL 함수가 확인하므로 함수를 부르는 것까지는 정상이다. 데이터가 그대로인지는 똑같이 본다.
+    owner_checked = {"E43": ("quiz_rate_item",), "E45": ("quiz_remove_review",)}.get(endpoint.id, ())
+    case.assert_no_effect(before, offset, owner_checked_rpcs=owner_checked)
 
 
 @pytest.mark.parametrize("endpoint", [e for e in ENDPOINTS if e.method != "GET"], ids=lambda e: e.id)

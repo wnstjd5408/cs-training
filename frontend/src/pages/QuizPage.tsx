@@ -5,6 +5,7 @@ import { AccountMenu } from '../account/AccountMenu.tsx'
 import { isApiError } from '../api/client.ts'
 import type { QuizItem } from '../api/types.ts'
 import { currentSession } from '../auth/sessionGeneration.ts'
+import { LoginLink } from '../auth/LoginLink.tsx'
 import { useAuth } from '../auth/useAuth.ts'
 import { useSession } from '../auth/useSession.ts'
 import { AppHeader, Button, LinkButton, StateMessage } from '../components/index.ts'
@@ -264,7 +265,7 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
   } else if (loggedOut) {
     // 세션이 만료된 로그인 사용자가 안내를 닫아도 로그인으로 갈 길이 있게 한다(방문자는 헤더에 로그인 버튼이 있다).
     body = <StateMessage kind="empty" title={MESSAGES.loginTitle} headingLevel={2}
-      action={<div className={styles.actions}>{visitor ? null : <LinkButton to={userPaths.login}>로그인</LinkButton>}{toNotes()}</div>} />
+      action={<div className={styles.actions}>{visitor ? null : <LoginLink>로그인</LoginLink>}{toNotes()}</div>} />
   } else if (showReviews) {
     body = null // 아래 ReviewPanel이 그린다
   } else if (makingLong || current?.kind === 'generating') {
@@ -299,7 +300,7 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
 
   return <div className={cx(styles.page, term !== null && !loggedOut && styles.panelOpen)}>
     <AppHeader title="CS 학습 노트" backTo={userPaths.noteList} backLabel="목록" wide stickyOnWide keepTitle actions={
-      auth.status === 'loading' ? null : visitor ? <LinkButton to={userPaths.login}>로그인</LinkButton> : <AccountMenu />
+      auth.status === 'loading' ? null : visitor ? <LoginLink>로그인</LoginLink> : <AccountMenu />
     } />
     <main className={styles.main} aria-busy={waiting && !showReviews}>
       <h1 className={quizStyles.srOnly}>{MESSAGES.title}</h1>

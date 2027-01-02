@@ -3,6 +3,8 @@ import { createContext } from 'react'
 export type LoginPromptOptions = {
   // 상황별 본문(예: 오늘의 퀴즈). 없으면 기본 본문이다. 호출마다 정해지며 이전 호출의 문구는 남지 않는다.
   body?: string
+  // 로그인한 뒤 갈 화면의 주소(예: 방문자가 누른 오늘의 퀴즈). 없으면 지금 보는 화면으로 돌아온다.
+  from?: string
   // PC 폭(1024px 이상)에서 오른쪽 사이드 패널로 열지. 용어 즐겨찾기의 E08 401(F3-2d)만 true다. 그 밖의 안내는 PC 폭에서도 바텀시트다.
   panel?: boolean
   // PC 패널을 닫을 때 포커스를 돌려줄 요소(예: 마지막으로 누른 용어 링크)

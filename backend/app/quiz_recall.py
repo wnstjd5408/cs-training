@@ -1,9 +1,9 @@
-"""떠올려 보기 (MEG-424, 떠올려 보기 API spec v0.3). E37·E38 모달, E39 설명 보기, E40 고르기, E41·E42 다시 볼 문제.
+"""떠올려 보기 (MEG-424, 떠올려 보기 API spec v0.3). E40·E41 모달, E42 설명 보기, E43 고르기, E44·E45 다시 볼 문제.
 
 모두 로그인이 필요하고 사용자 id는 세션에서만 꺼낸다. 남의 문항·없는 문항·잘못된 id는 같은 404다. AI를 부르지 않는다.
-여러 행을 함께 바꾸는 일(E39·E40·E42)은 SQL 함수가 문항의 주인을 확인하고 한 트랜잭션으로 한다.
+여러 행을 함께 바꾸는 일(E42·E43·E45)은 SQL 함수가 문항의 주인을 확인하고 한 트랜잭션으로 한다.
 
-쓰기는 퀴즈 날짜가 지났는지 검사하지 않는다. 08:30이 지나도 풀던 문제를 마칠 수 있어야 한다(E38만 예외다).
+쓰기는 퀴즈 날짜가 지났는지 검사하지 않는다. 08:30이 지나도 풀던 문제를 마칠 수 있어야 한다(E41만 예외다).
 검사 순서는 E12와 같다: 로그인 → 본문 형식(422) → 경로 형식(404) → 사용자별 요청 제한(429) → 대상 확인(404·409).
 """
 
@@ -52,7 +52,7 @@ def _prompt_kind(supabase: SupabaseClient, user_id: str, now: datetime) -> str |
     return "review" if due else None
 
 
-@router.get("/quiz/prompt", summary="E37 whether to show today's quiz prompt")
+@router.get("/quiz/prompt", summary="E40 whether to show today's quiz prompt")
 def get_prompt(
     user: SessionUser = Depends(require_login),
     supabase: SupabaseClient = Depends(get_supabase),
@@ -65,7 +65,7 @@ def get_prompt(
     return {"show": kind is not None, "quiz_date": quiz.quiz_day(now).isoformat(), "kind": kind}
 
 
-@router.put("/quiz/prompt", summary="E38 record the choice made in the quiz prompt")
+@router.put("/quiz/prompt", summary="E41 record the choice made in the quiz prompt")
 def put_prompt(
     body: PromptRequest,
     user: SessionUser = Depends(require_login),
@@ -86,7 +86,7 @@ def put_prompt(
     return {"quiz_date": quiz_date}
 
 
-@router.post("/quiz/items/{item_id}/reveal", summary="E39 view the explanation without answering")
+@router.post("/quiz/items/{item_id}/reveal", summary="E42 view the explanation without answering")
 def reveal_item(
     item_id: str,
     user: SessionUser = Depends(require_login),
@@ -133,7 +133,7 @@ def _seen_yesterday(supabase: SupabaseClient, user_id: str, item_id: int, now: d
     return any(row["quiz_date"] == yesterday and row["revealed_at"] for row in item.get("quiz_day_reviews") or [])
 
 
-@router.put("/quiz/items/{item_id}/rating", summary="E40 save how well the user could recall the item")
+@router.put("/quiz/items/{item_id}/rating", summary="E43 save how well the user could recall the item")
 def rate_item(
     item_id: str,
     body: RatingRequest,
@@ -161,7 +161,7 @@ def rate_item(
     return {"item_id": target, "rating": body.rating, "next_review_on": next_review_on}
 
 
-@router.get("/quiz/reviews", summary="E41 items to review again")
+@router.get("/quiz/reviews", summary="E44 items to review again")
 def list_reviews(
     user: SessionUser = Depends(require_login),
     supabase: SupabaseClient = Depends(get_supabase),
@@ -191,7 +191,7 @@ def list_reviews(
     return {"items": sorted(items, key=lambda item: (item["next_review_on"], item["id"]))}
 
 
-@router.delete("/quiz/reviews/{item_id}", summary="E42 remove an item from the review list")
+@router.delete("/quiz/reviews/{item_id}", summary="E45 remove an item from the review list")
 def remove_review(
     item_id: str,
     user: SessionUser = Depends(require_login),
