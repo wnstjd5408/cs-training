@@ -1,6 +1,6 @@
 -- 데이터 이전 시험용 합성 데이터(MEG-365). supabase/migrations를 적용한 빈 DB에 넣는다. 실제 사용자나 노트의 내용이 아니다.
 -- {A} {B} {C}는 사용자 ID, {ROW}는 로그에 나오면 안 되는 표시로 시험이 바꿔 넣는다. C는 비활성 계정이다.
--- 31개 표 모두에 행이 있고, 한글·줄바꿈·탭·따옴표·역슬래시·NULL·'NULL'·jsonb·시간대 값을 섞었다. 지금 스키마에 배열 열은 없다.
+-- 34개 표 모두에 행이 있고, 한글·줄바꿈·탭·따옴표·역슬래시·NULL·'NULL'·jsonb·시간대 값을 섞었다. 지금 스키마에 배열 열은 없다.
 insert into auth.users (id) values ('{A}'), ('{B}'), ('{C}');
 insert into public.profiles (user_id, role, is_active, display_name) values
   ('{A}', 'operator', true, '김 "합성" \ {ROW}'), ('{B}', 'member', true, null), ('{C}', 'member', false, 'NULL');
@@ -22,6 +22,11 @@ update public.notes set parent_note_id = 3, title = '부모 노트 (수정)' whe
 insert into public.note_subjects values (1, 1), (1, 2), (3, 2);
 insert into public.note_sources (note_id, url, label) values (1, 'https://example.com/a?b=c&d=''e''', '출처, "하나"'), (2, 'http://example.com', null);
 insert into public.note_images (note_id, notion_block_id, storage_path, alt) values (1, 'block', 'notes/1/그림.png', null);
+insert into public.note_image_drafts values ('00000000-0000-4000-8000-0000000000d1', '{A}', 1, 1, '2026-11-10 09:00+09');
+insert into public.note_image_uploads values
+  ('up-0123456789abcdef0123456789abcdef', '{A}', '00000000-0000-4000-8000-0000000000e1', '00000000-0000-4000-8000-0000000000d1',
+   'notes/uploads/up-0123456789abcdef0123456789abcdef.png', repeat('a', 64), 'ready', '2026-10-18 09:00+09');
+insert into public.note_image_cleanup values (true, '2026-10-11 04:00+09');
 insert into public.storage_delete_jobs (bucket, object_path, status, attempts, last_error_kind, done_at) values
   ('bucket', 'a/b.png', 'done', 1, null, '2026-10-06 00:00+09'), ('bucket', 'a/c.png', 'failed', 3, 'timeout', null);
 
