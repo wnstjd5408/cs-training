@@ -10,6 +10,13 @@
   scroll-margin: 180px 0 64px;
 }
 
+/* 좁은 화면은 저장 막대에 보기 전환 줄이 더해져 더 높다(375px에서 196px, 상태 문구가 두 줄이면 218px, MEG-432) */
+@media (max-width: 767px) {
+  .input {
+    scroll-margin-top: 240px;
+  }
+}
+
 .open {
   position: absolute;
   top: 1px;

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { goInApp } from './inApp.ts'
-import { caretAt, caretOf, docOf, editor, menu, selectText, selectionMenu, setDoc, tool, typeText, typeWithoutKeydown } from './liveEditor.ts'
+import { caretAt, caretOf, docOf, editor, inPreview, menu, previewOf, selectText, selectionMenu, setDoc, switchTo, tool, typeText, typeWithoutKeydown } from './liveEditor.ts'
 
 // MEG-316 라이브 미리보기 편집기(CodeMirror 6). 가짜 API(VITE_API_MOCK=true)의 합성 운영자 계정으로 새 노트 화면에서 시험한다.
 // 시험 이름의 「점검 n」은 후속 검토 문서의 E2E 점검 목록 번호, AC-n은 MEG-316의 완료 조건이다.
@@ -300,28 +300,25 @@ test('AC-6 점검 9 Tab은 들여쓰고 Shift+Tab은 내어쓰며, Esc 다음 Ta
   await page.keyboard.press('Escape')
   await page.keyboard.press('Shift+Tab')
   await expect(body(page)).not.toBeFocused()
-  await expect(page.getByRole('button', { name: '학습자 화면으로 보기' }).first()).toBeFocused()
   expect(await docOf(body(page))).toBe('- 하위')
   await expect(page.getByText('Esc를 누른 뒤 Tab을 누르면 편집기에서 나가요.', { exact: false })).toBeVisible()
 })
 
 test('MEG-335 번호 목록: Enter·Tab·Shift+Tab·종류 바꾸기가 학습자 화면과 같은 번호와 단계를 만들고 한 번에 되돌아간다', async ({ page }) => {
   await openNewNote(page)
-  await page.getByRole('button', { name: '학습자 화면으로 보기' }).first().click()
-  const learner = page.getByRole('region', { name: '학습자 화면' })
   await setDoc(body(page), '1. 가\n2. 나\n3. 다')
   // AC-1 가운데에서 Enter
   await caretAt(body(page), '1. 가'.length)
   await page.keyboard.press('Enter')
   await typeText(page, '새')
   expect(await docOf(body(page))).toBe('1. 가\n2. 새\n3. 나\n4. 다')
-  await expect(learner.locator('ol > li')).toHaveText(['가', '새', '나', '다'])
+  await inPreview(page, (learner) => expect(learner.locator('ol > li')).toHaveText(['가', '새', '나', '다']))
   // AC-2 Tab은 하위 목록이 되고, 더 눌러도 그대로다
   await page.keyboard.press('Tab')
   const nested = '1. 가\n   1. 새\n2. 나\n3. 다'
   expect(await docOf(body(page))).toBe(nested)
   expect(await caretOf(body(page))).toBe('1. 가\n   1. 새'.length)
-  await expect(learner.locator('ol ol > li')).toHaveText(['새'])
+  await inPreview(page, (learner) => expect(learner.locator('ol ol > li')).toHaveText(['새']))
   await page.keyboard.press('Tab')
   expect(await docOf(body(page))).toBe(nested)
   // AC-4 되돌리기 한 번
@@ -337,7 +334,7 @@ test('MEG-335 번호 목록: Enter·Tab·Shift+Tab·종류 바꾸기가 학습�
   await selectionMenu(page).getByRole('button', { name: /^글머리 목록/ }).click()
   await selectionMenu(page).getByRole('menuitemradio', { name: /^번호 목록/ }).click()
   expect(await docOf(body(page))).toBe('1. 가\n   1. 나\n   2. 다\n2. 라')
-  await expect(learner.locator('ol ol > li')).toHaveText(['나', '다'])
+  await inPreview(page, (learner) => expect(learner.locator('ol ol > li')).toHaveText(['나', '다']))
   await page.keyboard.press(`${MOD}+z`)
   expect(await docOf(body(page))).toBe(bullets)
 })
@@ -360,8 +357,6 @@ test('MEG-335 AC-4 번호를 다시 매긴 Enter·Shift+Tab·Backspace도 Ctrl+Z
 
 test('MEG-341 `1` + 띄어쓰기는 번호 목록이 되고 Ctrl+Z 한 번에 `1 `로 돌아간다', async ({ page, browserName }) => {
   await openNewNote(page)
-  await page.getByRole('button', { name: '학습자 화면으로 보기' }).first().click()
-  const learner = page.getByRole('region', { name: '학습자 화면' })
   const press = async (text: string) => {
     await typeText(page, text)
     await page.keyboard.press('Space')
@@ -374,7 +369,7 @@ test('MEG-341 `1` + 띄어쓰기는 번호 목록이 되고 Ctrl+Z 한 번에 `1
   await page.keyboard.press('Enter')
   await typeText(page, '나')
   expect(await docOf(body(page))).toBe('1. 가\n2. 나')
-  await expect(learner.locator('ol > li')).toHaveText(['가', '나'])
+  await inPreview(page, (learner) => expect(learner.locator('ol > li')).toHaveText(['가', '나']))
   // AC-2 되돌리면 띄어쓰기가 남고, 이어 쓴 글은 문장이다
   await setDoc(body(page), '')
   await press('1')
@@ -384,7 +379,7 @@ test('MEG-341 `1` + 띄어쓰기는 번호 목록이 되고 Ctrl+Z 한 번에 `1
   await typeText(page, '단계')
   await page.keyboard.press('Space')
   expect(await docOf(body(page))).toBe('1 단계 ')
-  await expect(learner.locator('ol')).toHaveCount(0)
+  await inPreview(page, (learner) => expect(learner.locator('ol')).toHaveCount(0))
   // AC-3 다른 숫자, 뒤에 글자가 있는 줄, 코드 안, 붙여넣기
   for (const digits of ['2', '10', '2026']) {
     await setDoc(body(page), '')
@@ -412,8 +407,6 @@ test('MEG-341 `1` + 띄어쓰기는 번호 목록이 되고 Ctrl+Z 한 번에 `1
 
 test('MEG-343 하위 번호는 편집기와 학습자 화면에서 1. → a. → i.로 보이고 원문은 숫자 그대로다', async ({ page }) => {
   await openNewNote(page)
-  await page.getByRole('button', { name: '학습자 화면으로 보기' }).first().click()
-  const learner = page.getByRole('region', { name: '학습자 화면' })
   const numbers = page.locator('.cm-lp-host .cm-lp-num')
   // 6단계 번호, 3에서 시작하는 하위 목록, 문단에 바로 붙어 글자로 읽히는 `2.`, 글머리 안의 번호(글머리는 세지 않음), `1)` 형식
   const doc = [
@@ -449,22 +442,22 @@ test('MEG-343 하위 번호는 편집기와 학습자 화면에서 1. → a. →
   expect((await docOf(body(page))).split('\n')[2]).toBe('    다')
   await setDoc(body(page), doc)
   // AC-2 학습자 화면의 번호 모양이 같다(항목 글자와 번호 모양을 짝지어 본다)
-  const learnerMarks = () => learner.locator('[data-note-body]').evaluate((root) => [...root.querySelectorAll('ol > li')].map((li) => {
+  const learnerMarks = () => previewOf(page).locator('[data-note-body]').evaluate((root) => [...root.querySelectorAll('ol > li')].map((li) => {
     const list = li.parentElement as HTMLOListElement
     const ordinal = list.start + [...list.children].indexOf(li)
     return `${li.querySelector(':scope > p')?.textContent?.replace(/\s+/g, ' ')} ${getComputedStyle(li).listStyleType} ${ordinal}`
   }))
-  await expect.poll(learnerMarks).toEqual([
+  await inPreview(page, () => expect.poll(learnerMarks).toEqual([
     '가 decimal 1', '나 lower-alpha 1', '다 lower-alpha 2', '라 lower-roman 1', '마 lower-roman 2', '바 decimal 1', '사 lower-alpha 1',
     '아 decimal 2', '자 lower-alpha 3', '차 lower-alpha 4', '글 2. 문단에 붙음 decimal 3',
     '타 decimal 1', '파 lower-alpha 1', '하 lower-alpha 2',
     '괄 decimal 1', '호 lower-alpha 1',
-  ])
+  ]))
   // 인용 안 목록도 같은 모양이다. 인용 바깥 번호 목록의 단계도 센다
   await setDoc(body(page), '> 1. 가\n>    1. 나\n>       1. 다\n\n1. 라\n   > 1. 마')
   await expect(numbers).toHaveText(['a.', 'i.', 'a.'])
-  await expect.poll(() => learner.locator('[data-note-body] blockquote li').evaluateAll((items) => items.map((li) => getComputedStyle(li).listStyleType)))
-    .toEqual(['decimal', 'lower-alpha', 'lower-roman', 'lower-alpha'])
+  await inPreview(page, (learner) => expect.poll(() => learner.locator('[data-note-body] blockquote li').evaluateAll((items) => items.map((li) => getComputedStyle(li).listStyleType)))
+    .toEqual(['decimal', 'lower-alpha', 'lower-roman', 'lower-alpha']))
   // AC-3 Enter·Tab·Shift+Tab·종류 바꾸기 뒤에도 단계에 맞게 바뀐다
   await setDoc(body(page), '1. 가\n   1. 나\n   2. 다')
   await caretAt(body(page), '1. 가\n   1. 나'.length)
@@ -485,7 +478,7 @@ test('MEG-343 하위 번호는 편집기와 학습자 화면에서 1. → a. →
   await selectionMenu(page).getByRole('menuitemradio', { name: /^번호 목록/ }).click()
   expect(await docOf(body(page))).toBe('1. 가\n   1. 나\n   2. 다')
   await expect(numbers).toHaveText(['a.', 'b.'])
-  await expect(learner.locator('ol ol > li').first()).toHaveCSS('list-style-type', 'lower-alpha')
+  await inPreview(page, (learner) => expect(learner.locator('ol ol > li').first()).toHaveCSS('list-style-type', 'lower-alpha'))
 })
 
 test('AC-4 점검 10 메뉴·단축키·기호 치기로 바꾼 서식을 Ctrl+Z로 하나씩 되돌린다', async ({ page }) => {
@@ -560,18 +553,18 @@ test('메뉴가 열려 있어도 Shift+Enter는 일반 줄바꿈이고, 편집 �
   expect(await docOf(body(page))).toBe('/\n/')
 })
 
-test('AC-5 학습자 화면 패널은 기본으로 닫혀 있고, 열면 학습자 렌더러로 그린다', async ({ page }) => {
+test('MEG-432 R7 늘 편집에서 시작하고, 미리보기로 바꾸면 편집 칸이 숨고 학습자 렌더러로 그린다', async ({ page }) => {
   await openNewNote(page)
-  const toggle = page.getByRole('button', { name: '학습자 화면으로 보기' }).first()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByRole('region', { name: '학습자 화면' })).toBeHidden()
+  await expect(page.getByRole('radio', { name: '편집', exact: true })).toBeChecked()
+  await expect(previewOf(page)).toBeHidden()
   await setDoc(body(page), '## 소제목\n\n**굵게**')
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  const panel = page.getByRole('region', { name: '학습자 화면' })
-  await expect(panel.locator('[data-note-body]')).toBeVisible()
-  await expect(panel.getByRole('heading', { name: '소제목' })).toBeVisible()
-  await expect(panel.locator('strong')).toHaveText('굵게')
+  await switchTo(page, '미리보기')
+  await expect(page.getByRole('radio', { name: '미리보기', exact: true })).toBeFocused()
+  await expect(previewOf(page).locator('[data-note-body]')).toBeVisible()
+  await expect(previewOf(page).getByRole('heading', { name: '소제목' })).toBeVisible()
+  await expect(previewOf(page).locator('strong')).toHaveText('굵게')
+  await expect(body(page)).toBeHidden()
+  await expect(page.getByLabel('제목')).toBeHidden()
 })
 
 test('AC-9 편집기를 불러오는 동안 안내를 보이고, 불러오지 못하면 다시 시도할 수 있다', async ({ page }) => {
@@ -594,7 +587,7 @@ test('AC-9 편집기를 불러오는 동안 안내를 보이고, 불러오지 �
   await expect(body(page)).toBeVisible()
 })
 
-test('AC-1 사전 설명에도 같은 편집기가 있고 학습자 화면 패널은 간결한 모양이다', async ({ page }) => {
+test('AC-1 사전 설명에도 같은 편집기가 있고 미리보기는 간결한 모양이다(MEG-432 AC-4)', async ({ page }) => {
   await openNewNote(page, 1400)
   await goInApp(page, '/admin/glossary/new')
   const description = editor(page, '설명')
@@ -611,14 +604,27 @@ test('AC-1 사전 설명에도 같은 편집기가 있고 학습자 화면 패�
   await page.keyboard.press('Space')
   expect(await docOf(description)).toBe('1. ')
   await setDoc(description, '**abc**')
-  await page.getByRole('button', { name: '학습자 화면으로 보기' }).first().click()
-  const panel = page.getByRole('region', { name: '학습자 화면' })
-  await expect(panel.getByText('학습자 용어 시트와 같은 간결한 모양이에요.')).toBeVisible()
+  // 설명 칸만 미리보기로 바뀌고 다른 칸과 저장은 그대로 쓴다
+  await page.getByLabel('용어 이름', { exact: true }).fill('합성 용어')
+  await caretAt(description, 2)
+  await switchTo(page, '미리보기')
+  const panel = previewOf(page)
+  await expect(panel.getByText('사전 용어 링크는 나오지 않아서 학습자 화면과 조금 달라요.', { exact: false })).toBeVisible()
   await expect(panel.locator('strong')).toHaveText('abc')
   await expect(panel.locator('[data-note-body]')).toHaveCount(0)
+  await expect(description).toBeHidden()
+  await expect(page.getByLabel('용어 이름', { exact: true })).toBeVisible()
+  await switchTo(page, '편집')
+  expect(await docOf(description)).toBe('**abc**')
+  expect(await caretOf(description)).toBe(2)
+  // 설명이 비면 미리보기에서 저장해도 편집으로 돌아가 설명 칸에 포커스를 둔다
+  await setDoc(description, '')
+  await switchTo(page, '미리보기')
+  await page.getByRole('button', { name: '저장', exact: true }).click()
+  await expect(description).toBeFocused()
 })
 
-test('AC-7 375px에서는 학습자 화면 버튼이 편집 칸 아래에 있고, 고른 글자 서식 메뉴가 화면 안에 뜬다', async ({ page }) => {
+test('AC-7 375px에서 고른 글자 서식 메뉴가 화면 안에 뜬다', async ({ page }) => {
   await openNewNote(page, 375)
   await setDoc(body(page), '좁은 화면 글자')
   await selectText(body(page), '화면')
@@ -626,11 +632,6 @@ test('AC-7 375px에서는 학습자 화면 버튼이 편집 칸 아래에 있고
   expect(menuBox.x).toBeGreaterThanOrEqual(0)
   expect(menuBox.x + menuBox.width).toBeLessThanOrEqual(375)
   await setDoc(body(page), '')
-  const toggle = page.getByRole('button', { name: '학습자 화면으로 보기' })
-  await expect(toggle).toHaveCount(1)
-  const editorBox = (await body(page).boundingBox())!
-  const toggleBox = (await toggle.boundingBox())!
-  expect(toggleBox.y).toBeGreaterThan(editorBox.y + editorBox.height)
   await body(page).click()
   await typeText(page, '/제목')
   await expect(menu(page).getByRole('option')).toHaveCount(3)
