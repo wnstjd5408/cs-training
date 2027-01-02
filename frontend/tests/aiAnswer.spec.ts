@@ -255,3 +255,11 @@ test('MEG-315 AC-3 AI 모드의 코드 블록은 언어 표시가 있어도 구�
   await page.waitForTimeout(500)
   await expect(answer.locator('pre[data-code-language], pre span')).toHaveCount(0)
 })
+
+test('MEG-430 AC-1 괄호로 끝나는 굵은 글자에 조사가 붙어도 괄호까지 굵게 보인다', async ({ page }) => {
+  await mount(page, { sections: [{ heading: '핵심', body: '**출처(Origin)**는 `**출처(Origin)**는`과 다르고 단가(원)*수량(개)*할인율은 그대로다.' }] })
+  const answer = page.getByTestId('answer')
+  await expect(answer.locator('strong')).toHaveText('출처(Origin)')
+  await expect(answer.locator('em')).toHaveCount(0)
+  await expect(answer).toContainText('출처(Origin)는 **출처(Origin)**는과 다르고 단가(원)*수량(개)*할인율은 그대로다.')
+})

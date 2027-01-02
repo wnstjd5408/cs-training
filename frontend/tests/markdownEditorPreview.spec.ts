@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
-import { docOf, editor, setDoc, tool, typeText, withView } from './liveEditor.ts'
+import { docOf, editor, selectText, setDoc, tool, typeText, withView } from './liveEditor.ts'
 
 // MEG-225 미리보기, MEG-316에서 「학습자 화면으로 보기」 패널로 바뀜. VITE_API_MOCK을 끈 빌드(playwright.notes.config.ts)에서 합성 응답으로 운영자 노트 편집 화면을 시험한다.
 // 본문은 합성 자료다(prd 노트 원문을 쓰지 않는다).
@@ -119,6 +119,20 @@ test('AC-7 375px에서 고른 글자 서식 메뉴로 고치고, 편집 칸 아�
   await page.getByRole('button', { name: '저장' }).click()
   await expect.poll(() => saved.status).toBe(200)
   expect((saved.body as { body_markdown: string }).body_markdown).toBe('**abc**')
+})
+
+test('MEG-430 AC-1·AC-2 괄호로 끝나는 글자를 굵게 하면 편집 칸과 학습자 화면이 모두 괄호까지 굵게 보이고, 다시 누르면 풀린다', async ({ page }) => {
+  await setup(page, { body: '출처(Origin)는 주소다' })
+  await page.goto('/admin/notes/21')
+  await openPanel(page)
+  await selectText(body(page), '출처(Origin)')
+  await tool(page, '굵게').click()
+  expect(await docOf(body(page))).toBe('**출처(Origin)**는 주소다')
+  await expect(preview(page).locator('strong')).toHaveText('출처(Origin)')
+  await expect(body(page).locator('.cm-lp-strong').filter({ hasText: '출처(Origin)' })).toBeVisible()
+  await tool(page, '굵게').click()
+  expect(await docOf(body(page))).toBe('출처(Origin)는 주소다')
+  await expect(preview(page).locator('strong')).toHaveCount(0)
 })
 
 test('AC-7.1 바꾸지 않고 저장하면 원문이 글자 단위로 같다', async ({ page }) => {

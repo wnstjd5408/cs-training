@@ -6,6 +6,7 @@ import { gfmTable } from 'micromark-extension-gfm-table'
 import type { Nodes, PhrasingContent, Root, RootContent } from 'mdast'
 import type { NoteReadResponse } from '../api/types.ts'
 import { TermLink } from '../components/TermLink.tsx'
+import { hangulStrongSyntax } from './hangulStrong.ts'
 import type { Tone } from './codeHighlight.ts'
 import { codeLanguage, codeLanguageLabel } from './codeLanguage.ts'
 import type { CodeLanguage } from './codeLanguage.ts'
@@ -83,7 +84,7 @@ export function NoteBody(props: NoteBodyProps) {
   const { body } = props
   const spans = props.mode === 'ai' ? NO_SPANS : props.spans
   const tree = useMemo(() => fromMarkdown(body, {
-    extensions: [gfmTable()], mdastExtensions: [gfmTableFromMarkdown()],
+    extensions: [gfmTable(), hangulStrongSyntax], mdastExtensions: [gfmTableFromMarkdown()],
   }), [body])
   const prepared = useMemo(() => prepareSpans(body, spans), [body, spans])
   if (props.mode === 'ai') {

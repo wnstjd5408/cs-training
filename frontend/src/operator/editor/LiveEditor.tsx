@@ -8,6 +8,7 @@ import { history, historyKeymap, defaultKeymap, insertNewline, isolateHistory } 
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { acceptCompletion, autocompletion, completionStatus, startCompletion } from '@codemirror/autocomplete'
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
+import { hangulStrongEditor } from './hangulStrongEditor.ts'
 import { codeChipHandler, livePreview } from './livePreview.ts'
 import { selectionMenu } from './selectionMenu.ts'
 import { applySlash, continueList, filterCommands, indentLines, numberShortcut, runCommand, setLineType, slashQuery, taskShortcut, toEdit, toggleTask, unformatLine } from './textCommands.ts'
@@ -208,7 +209,7 @@ export default function LiveEditor(props: LiveEditorProps) {
       extensions: [
         history(),
         EditorView.lineWrapping,
-        markdown({ base: markdownLanguage, addKeymap: false }),
+        markdown({ base: markdownLanguage, addKeymap: false, extensions: hangulStrongEditor }),
         livePreview(),
         // 언어 칩: 커서를 그 블록의 첫 코드 줄로 옮긴 뒤 목록을 연다(목록이 커서 자리의 블록을 바꾼다).
         codeChipHandler.of((target, fenceFrom, rect) => {

@@ -65,6 +65,37 @@ for (const width of [390, 1280]) {
   })
 }
 
+test('MEG-430 AC-1·AC-3 괄호로 끝나는 굵은 글자와 조사: 굵게, 용어 밑줄, 선택 위치가 이모지 앞뒤에서 맞는다', async ({ page }) => {
+  const backend = fileURLToPath(new URL('../../backend/', import.meta.url))
+  const body = '😀 **출처(Origin)**는 😀 이것은**(출처)** 입니다 😀 출처'
+  const spans: { start: number; end: number }[] = JSON.parse(execFileSync('uv', ['run', '--no-sync', '--directory', backend, 'python', '-X', 'utf8', '-c',
+    'import json,sys; from dataclasses import asdict; from app.glossary_spans import find_spans; print(json.dumps([asdict(s) for s in find_spans(json.load(sys.stdin),[(1,"출처"),(2,"Origin")])]))'],
+  { input: JSON.stringify(body), encoding: 'utf8' }))
+  await setup(page)
+  await page.route('**/api/notes/11', route => route.fulfill({ json: {
+    id: 11, revision: 1, title: '합성 강조', studied_on: null, subjects: [], sources: [],
+    body_markdown: body, images: {}, glossary_terms: [], glossary_spans: spans,
+  } }))
+  await page.goto('/notes/11')
+  const root = page.locator('[data-note-body]')
+  await expect(root.locator('strong')).toHaveText(['출처(Origin)', '(출처)'])
+  await expect(root).toHaveText('😀 출처(Origin)는 😀 이것은(출처) 입니다 😀 출처')
+  const terms = root.locator('[data-term-id]')
+  await expect(terms).toHaveText(['출처', 'Origin', '출처', '출처'])
+  const ranges = await root.evaluate(async element => {
+    const { sourceRangeOfSelection } = await import('/src/notes/selection.ts')
+    return [...element.querySelectorAll('[data-term-id]')].map(term => {
+      const selection = document.createRange()
+      selection.selectNodeContents(term)
+      return sourceRangeOfSelection(element, selection)
+    })
+  })
+  expect(ranges.map(range => body.slice(range!.start, range!.end))).toEqual(['출처', 'Origin', '출처', '출처'])
+  // 화면 위치는 UTF-16, 서버 위치는 코드포인트다
+  expect(ranges.map(range => [[...body.slice(0, range!.start)].length, [...body.slice(0, range!.end)].length]))
+    .toEqual(spans.map(span => [span.start, span.end]))
+})
+
 for (const width of [390, 1280]) {
   test(`Notion 강조 공백 가져오기와 실제 span·선택 위치 (${width}px)`, async ({ page }) => {
     const backend = fileURLToPath(new URL('../../backend/', import.meta.url))
