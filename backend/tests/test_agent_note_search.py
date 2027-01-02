@@ -193,7 +193,8 @@ def sources(question: str, **overrides) -> list[str]:
     "question",
     [
         "그건 왜 그래요?", "왜요?", "그럼 단점은요?", "둘 중 뭐가 더 빨라요?", "그 방식은 언제 써요?",
-        "좀 더 짧게 요약해 줘", "왜 그쪽이 더 좋아요?", "이게 무슨 뜻이에요?", "방금 설명을 더 쉽게 설명해 주세요.",
+        "좀 더 짧게 요약해 줘", "왜 그쪽이 더 좋아요?", "이해하기 쉽게 설명해 주세요",
+        "그럼 사용하기 좋아요?", "그 두 개는 뭐가 달라요?", "이게 무슨 뜻이에요?", "방금 설명을 더 쉽게 설명해 주세요.",
     ],
 )
 def test_a_follow_up_question_searches_the_previous_topic(question):
@@ -212,7 +213,7 @@ def test_a_chain_of_follow_ups_goes_back_to_the_question_that_named_the_topic():
                  "이 말이 맞는지 봐줘. 인덱스는 공짜다",
                  "인덱스를 만들면, 그걸 어디에 둬요?", "그거 말고 인덱스 알려 주세요", "그건 알겠어요 인덱스는 뭐예요?",
                  "이 문제 말고 인덱스는 어떻게 동작해요?", "인덱스와 캐시 둘 중 뭐가 좋아요?", "인덱스 두 개의 차이는요?",
-                 "두 개의 인덱스가 있으면 어떻게 돼요?"]
+                 "두 개의 인덱스가 있으면 어떻게 돼요?", "저게 아니라 인덱스는요?", "그거랑 별개로 인덱스는 뭐예요?"]
 )
 def test_a_question_that_names_a_new_topic_does_not_bring_the_old_one(question):
     assert sources(question, recent_questions=ASKED, topic_label="TCP") == ["3"]
@@ -227,8 +228,10 @@ def test_a_follow_up_that_also_names_something_new_searches_both(question):
 
 def test_many_earlier_paragraphs_do_not_push_out_the_new_word():
     many = [note(n, "# TCP\nTCP와 UDP 이야기", "TCP UDP") for n in range(11, 18)]
-    found = search_notes([*many, *FOLLOW_NOTES], "그거랑 인덱스는 무슨 관계예요?", context(recent_questions=ASKED))
-    assert "3" in {p.source_id for p in found}
+    many += [note(n, "# TCP UDP\n" + "TCP UDP " * 5, "TCP UDP") for n in range(21, 28)]
+    for question in ("그거랑 인덱스는 무슨 관계예요?", "그게 인덱스랑 뭐가 달라요?", "그런 인덱스는 언제 써요?"):
+        found = search_notes([*many, *FOLLOW_NOTES], question, context(recent_questions=ASKED))
+        assert len(found) == MAX_RESULTS and {"3", "21"} <= {p.source_id for p in found}
 
 
 @pytest.mark.parametrize("word", ["쓰기", "한도", "해지", "하한", "역할", "사용자", "구조체"])

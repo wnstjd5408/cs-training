@@ -694,12 +694,12 @@ def keyword_ranking(snapshot: dict[str, Any], case: dict[str, Any], limit: int,
     words = search_words(case["text"] if question is None else question, context)
     scored = []
     for candidate in _candidates(snapshot["notes"], {}):
-        main, total = words.score(candidate.body, candidate.head)
+        main, total, new = words.score(candidate.body, candidate.head)
         if main <= 0:
             continue
-        scored.append((-total, candidate.note_id, candidate.index))
+        scored.append((-total, candidate.note_id, candidate.index, new))
     scored.sort()
-    return [(note_id, index) for _, note_id, index in scored[:limit]]
+    return words.keep_new([((note_id, index), new) for _, note_id, index, new in scored])[:limit]
 
 
 def _same_paragraphs(left: Iterable[Paragraph], right: Iterable[Paragraph]) -> bool:

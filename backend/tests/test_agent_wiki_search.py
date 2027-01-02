@@ -138,6 +138,12 @@ def test_a_follow_up_question_searches_the_previous_topic(question):
     assert {p.source_id for p in found} == {"glossary:3"}
 
 
+def test_many_earlier_paragraphs_do_not_push_out_the_new_entry():
+    many = [entry(n, f"TCP {n}", "# TCP\n" + f"TCP TCP TCP {n}") for n in range(30, 38)]
+    found = search_wiki([*many, DNS], "그게 DNS랑 뭐가 달라요?", context(recent_questions=("TCP가 뭐예요?",)))
+    assert "glossary:2" in {p.source_id for p in found} and len(found) == 5
+
+
 def test_a_follow_up_about_a_later_topic_does_not_open_the_first_entry():
     started = context(origin="wiki", wiki_ref="glossary:3", recent_questions=("DNS가 뭐예요?",))
     assert {p.source_id for p in search_wiki([DNS, TCP], "그건 왜 그래요?", started)} == {"glossary:2"}

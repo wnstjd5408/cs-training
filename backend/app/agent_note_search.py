@@ -46,6 +46,8 @@ MAX_RESULTS = MAX_PARAGRAPHS
 MIN_SELECTION_LINE_CHARS = 10
 # 문맥(선택 문장·주제·직전 질문) 낱말의 가중치. 질문 낱말은 1이다. 제안값이다.
 CONTEXT_WEIGHT = 0.3
+# 앞 주제와 새 낱말을 함께 말한 후속 질문에서, 새 낱말이 든 문단에 남겨 두는 자리 수. 제안값이다.
+NEW_TOPIC_RESULTS = 2
 # 제목·절 이름에 낱말이 있을 때 더하는 점수, 본문에서 셀 최대 횟수. 제안값이다.
 TITLE_BONUS = 2
 MAX_COUNT = 3
@@ -335,7 +337,7 @@ _GENERIC_NOUNS = (
     "차이|차이점|공통점|장점|단점|장단점|특징|방식|방법|원리|구조|종류|문제|문제점|이유|원인|결과|과정|순서|"
     "개념|기능|용도|상황|부분|요약|비교|추천|사용|필요|이해|예시|예제|사례|관계|둘|중|무슨|어느|어떤|얼마나|각각|전부|"
     "모두|가장|제일|정말|진짜|보통|실제|실제로|먼저|마지막|하나|가지|그중|그때|아까|방금|앞|위|여기|거기|근데|그런데|"
-    "그러니까|혹시|그냥|이제|그건|그게|그거|이건|이게|이거|저건|저게|그것|이것|이런|그런|저런|감사|감사합니다|감사해요|고마워요|고맙습니다|안녕하세요|그렇군요|오케이|왜요|왜죠|왜|뭐|뭘|뭔|뭐부터|거|거죠|거예요|쪽"
+    "그러니까|혹시|그냥|이제|그건|그게|그거|이건|이게|이거|저건|저게|그것|이것|이런|그런|저런|아니라|별개|별개로|개|감사|감사합니다|감사해요|고마워요|고맙습니다|안녕하세요|그렇군요|오케이|왜요|왜죠|왜|뭐|뭘|뭔|뭐부터|거|거죠|거예요|쪽"
 )
 _GENERIC_STEMS = (
     "그렇|그래|그러|이렇|이래|빠르|빨라|빠른|느리|느려|느린|좋|나쁘|나빠|쓰|써|쓸|쓴|다르|달라|다른|중요|어렵|어려|쉽|쉬|"
@@ -344,11 +346,11 @@ _GENERIC_STEMS = (
 )
 _GENERIC = re.compile(
     # 한 글자 어간과 어미가 우연히 만든 CS 낱말은 주제어다.
-    r"(?!(?:해지|하한|한도|말단|거점)(?:은|는|이|가|을|를|도|의)?$)(?:"
+    r"(?!(?:쓰기|해지|하한|한도|말단|거점)(?:은|는|이|가|을|를|도|의)?$)(?:"
     rf"(?:{_GENERIC_NOUNS})(?:이에요|예요|인가요|이죠|이랑|랑|하고|부터|까지|보다|처럼|마다|은|는|이|가|을|를|도|만|의|에|로|으로|"
     rf"와|과|요|이요|은요|는요|이나|나|에서|에서는|에는|점)?"
     rf"|(?:{_GENERIC_STEMS})(?:하|되|해|돼|했|됐|한|할|된|될|시켜|었|았|였|겠|아|어|여|는|은|을|ㄹ)*"
-    rf"(?:게|고|지|지만|면|니까|서|도|야|려면|는데|은데|데|줘|주세요|줄래요|줄|나|까|까요|나요|가요|죠|지요|요|다|거|건|걸|거예요|"
+    rf"(?:게|고|지|지만|면|니까|서|도|야|려면|기|는데|은데|데|줘|주세요|줄래요|줄|나|까|까요|나요|가요|죠|지요|요|다|거|건|걸|거예요|"
     rf"건가요|건데|뜻|뜻이에요|래요|래|세요|습니다|네요|던|으면|으니까|져요|지나요)?)"
 )
 # 앞말을 가리키는 말. "이 노트"처럼 주제가 아니라 화면을 가리키는 말과 "두 개의 스레드"의 "두 개"는 넣지 않는다. 제안값이다.
@@ -410,14 +412,32 @@ class SearchWords:
     around: list[str]
     opening: bool
 
-    def score(self, body: str, head: str) -> tuple[float, float]:
-        """(후보인지 정하는 점수, 순서를 정하는 점수). 앞 점수가 0이면 후보가 아니다."""
+    def score(self, body: str, head: str) -> tuple[float, float, bool]:
+        """(후보인지 정하는 점수, 순서를 정하는 점수, 질문의 낱말이 들었는가). 앞 점수가 0이면 후보가 아니다."""
         main = _score(self.asked, body, head)
+        new = main > 0
         if self.earlier:
             # 질문이 새 낱말도 말했으면 앞 주제의 낱말 수가 많다는 이유로 그 낱말을 밀어내지 않게 한다.
             weight = min(1.0, len(self.asked) / len(self.earlier)) if self.asked else 1.0
             main += weight * _score(self.earlier, body, head)
-        return main, main + CONTEXT_WEIGHT * _score(self.around, body, head)
+        return main, main + CONTEXT_WEIGHT * _score(self.around, body, head), new
+
+    def keep_new[T](self, ranked: list[tuple[T, bool]]) -> list[T]:
+        """점수 순 결과의 앞 MAX_RESULTS자리에 질문의 새 낱말이 든 문단을 NEW_TOPIC_RESULTS개까지 남긴다.
+
+        앞 주제의 문단이 많아도 "그거랑 인덱스는 뭐가 달라요?"의 인덱스 근거가 밀려나지 않게 한다. ranked는 (값, 질문의
+        낱말이 들었는가)다. 상한이 달라도 앞자리 순서가 같도록 전체 순서를 바꾼다.
+        """
+        top, rest = ranked[:MAX_RESULTS], ranked[MAX_RESULTS:]
+        if self.asked and self.earlier:
+            missing = NEW_TOPIC_RESULTS - sum(new for _, new in top)
+            moved = [index for index, (_, new) in enumerate(rest) if new][: max(missing, 0)]
+            if moved:
+                old = [index for index, (_, new) in enumerate(top) if not new][-len(moved):]
+                out = [top[index] for index in old]
+                top = [row for index, row in enumerate(top) if index not in old] + [rest[index] for index in moved]
+                rest = out + [row for index, row in enumerate(rest) if index not in moved]
+        return [value for value, _ in [*top, *rest]]
 
 
 def search_words(question: str, context: RetrievalContext) -> SearchWords:
@@ -526,13 +546,13 @@ def rank_candidates(
     words = search_words(question, context)
     scored = []
     for candidate in candidates:
-        main, total = words.score(candidate.body, candidate.head)
+        main, total, new = words.score(candidate.body, candidate.head)
         if main <= 0:
             continue
-        scored.append((-total, candidate.note_id, candidate.index, candidate))
+        scored.append((-total, candidate.note_id, candidate.index, candidate, new))
     # 점수가 같으면 노트 id, 문단 순서로 정한다(같은 입력이면 같은 결과).
     scored.sort(key=lambda row: row[:3])
-    return [row[3] for row in scored[:limit]]
+    return words.keep_new([(row[3], row[4]) for row in scored])[:limit]
 
 
 def search_notes(notes: Iterable[dict[str, Any]], question: str, context: RetrievalContext) -> list[Paragraph]:

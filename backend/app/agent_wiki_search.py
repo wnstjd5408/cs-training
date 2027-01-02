@@ -159,6 +159,7 @@ class _Candidate:
     term_id: int
     index: int
     paragraph: Paragraph
+    new: bool
 
 
 def search_wiki(rows: Iterable[dict[str, Any]], question: str, context: RetrievalContext) -> list[Paragraph]:
@@ -185,7 +186,7 @@ def search_entries(entries: Sequence[WikiEntry], question: str, context: Retriev
         for index, chunk in enumerate(note_chunks(entry.body)):
             body = chunk.text.lower()
             head = f"{entry.label}\n{chunk.section or ''}".lower()
-            main, total = words.score(body, head)
+            main, total, new = words.score(body, head)
             if main <= 0 and not open_entry:
                 continue
             total += bonus
@@ -197,10 +198,11 @@ def search_entries(entries: Sequence[WikiEntry], question: str, context: Retriev
                 text=chunk.text,
                 section=chunk.section,
             )
-            candidates.append(_Candidate(total, entry.term_id, index, paragraph))
+            candidates.append(_Candidate(total, entry.term_id, index, paragraph, new))
 
     # 점수가 같으면 term_id, 문단 순서로 정한다(같은 입력이면 같은 결과).
     candidates.sort(key=lambda c: (-c.total, c.term_id, c.index))
+    candidates = words.keep_new([(candidate, candidate.new) for candidate in candidates])
     chosen: list[Paragraph] = []
     texts: set[str] = set()
     per_entry: dict[int, int] = {}
