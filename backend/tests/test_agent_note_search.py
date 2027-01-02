@@ -234,7 +234,15 @@ def test_many_earlier_paragraphs_do_not_push_out_the_new_word():
         assert len(found) == MAX_RESULTS and {"3", "21"} <= {p.source_id for p in found}
 
 
-@pytest.mark.parametrize("word", ["쓰기", "한도", "해지", "하한", "역할", "사용자", "구조체"])
+@pytest.mark.parametrize("question", ["그건 어떻게 동작해요?", "그건 실무에서 언제 써요?"])
+def test_ordinary_words_in_a_follow_up_do_not_bring_unrelated_notes(question):
+    tcp = [note(n, "# TCP\nTCP TCP TCP", "TCP") for n in range(1, 8)]
+    other = [note(20, "# 세탁기\n세탁기가 동작한다.", "가전"), note(21, "# 회의\n실무 회의를 한다.", "회사")]
+    found = search_notes([*tcp, *other], question, context(recent_questions=("TCP가 뭐예요?",)))
+    assert [p.title for p in found] == ["TCP"] * MAX_RESULTS
+
+
+@pytest.mark.parametrize("word", ["쓰기", "한도", "해지", "하한", "역할", "사용자", "구조체", "비교기", "추천기"])
 def test_short_cs_words_are_topics_of_their_own(word):
     notes = [*FOLLOW_NOTES, note(8, f"# {word}\n{word} 문단", "다른 노트")]
     for question in (f"{word}는 뭐예요?", f"그럼 {word}는요?"):

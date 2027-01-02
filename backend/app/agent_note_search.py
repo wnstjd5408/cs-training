@@ -346,7 +346,7 @@ _GENERIC_STEMS = (
 )
 _GENERIC = re.compile(
     # 한 글자 어간과 어미가 우연히 만든 CS 낱말은 주제어다.
-    r"(?!(?:쓰기|해지|하한|한도|말단|거점)(?:은|는|이|가|을|를|도|의)?$)(?:"
+    r"(?!(?:쓰기|해지|하한|한도|말단|거점|비교기|추천기|요약기)(?:은|는|이|가|을|를|도|의)?$)(?:"
     rf"(?:{_GENERIC_NOUNS})(?:이에요|예요|인가요|이죠|이랑|랑|하고|부터|까지|보다|처럼|마다|은|는|이|가|을|를|도|만|의|에|로|으로|"
     rf"와|과|요|이요|은요|는요|이나|나|에서|에서는|에는|점)?"
     rf"|(?:{_GENERIC_STEMS})(?:하|되|해|돼|했|됐|한|할|된|될|시켜|었|았|였|겠|아|어|여|는|은|을|ㄹ)*"
@@ -413,9 +413,10 @@ class SearchWords:
     opening: bool
 
     def score(self, body: str, head: str) -> tuple[float, float, bool]:
-        """(후보인지 정하는 점수, 순서를 정하는 점수, 질문의 낱말이 들었는가). 앞 점수가 0이면 후보가 아니다."""
+        """(후보인지 정하는 점수, 순서를 정하는 점수, 질문의 낱말이 제목이나 절 이름에 있는가). 앞 점수가 0이면 후보가 아니다."""
         main = _score(self.asked, body, head)
-        new = main > 0
+        # 본문에만 든 낱말은 세지 않는다. "그건 어떻게 동작해요?"의 "동작"은 새 주제가 아니다.
+        new = any(_count(word, head) for word in self.asked)
         if self.earlier:
             # 질문이 새 낱말도 말했으면 앞 주제의 낱말 수가 많다는 이유로 그 낱말을 밀어내지 않게 한다.
             weight = min(1.0, len(self.asked) / len(self.earlier)) if self.asked else 1.0
@@ -423,10 +424,10 @@ class SearchWords:
         return main, main + CONTEXT_WEIGHT * _score(self.around, body, head), new
 
     def keep_new[T](self, ranked: list[tuple[T, bool]]) -> list[T]:
-        """점수 순 결과의 앞 MAX_RESULTS자리에 질문의 새 낱말이 든 문단을 NEW_TOPIC_RESULTS개까지 남긴다.
+        """점수 순 결과의 앞 MAX_RESULTS자리에 질문의 새 낱말을 다루는 문단을 NEW_TOPIC_RESULTS개까지 남긴다.
 
         앞 주제의 문단이 많아도 "그거랑 인덱스는 뭐가 달라요?"의 인덱스 근거가 밀려나지 않게 한다. ranked는 (값, 질문의
-        낱말이 들었는가)다. 상한이 달라도 앞자리 순서가 같도록 전체 순서를 바꾼다.
+        낱말이 제목이나 절 이름에 있는가)다. 상한이 달라도 앞자리 순서가 같도록 전체 순서를 바꾼다.
         """
         top, rest = ranked[:MAX_RESULTS], ranked[MAX_RESULTS:]
         if self.asked and self.earlier:

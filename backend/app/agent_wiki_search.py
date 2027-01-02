@@ -202,20 +202,17 @@ def search_entries(entries: Sequence[WikiEntry], question: str, context: Retriev
 
     # 점수가 같으면 term_id, 문단 순서로 정한다(같은 입력이면 같은 결과).
     candidates.sort(key=lambda c: (-c.total, c.term_id, c.index))
-    candidates = words.keep_new([(candidate, candidate.new) for candidate in candidates])
-    chosen: list[Paragraph] = []
+    chosen: list[tuple[Paragraph, bool]] = []
     texts: set[str] = set()
     per_entry: dict[int, int] = {}
     for candidate in candidates:
-        if len(chosen) >= MAX_RESULTS:
-            break
         text = _normal(candidate.paragraph.text)
         if text in texts or per_entry.get(candidate.term_id, 0) >= MAX_PER_ENTRY:
             continue
         texts.add(text)
         per_entry[candidate.term_id] = per_entry.get(candidate.term_id, 0) + 1
-        chosen.append(candidate.paragraph)
-    return chosen
+        chosen.append((candidate.paragraph, candidate.new))
+    return words.keep_new(chosen)[:MAX_RESULTS]
 
 
 class WikiSource(Protocol):
