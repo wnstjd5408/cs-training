@@ -277,6 +277,12 @@ const routes: Route[] = [
       return { status: 200, body: { source: 'ai', term: null, explanation: { id: null, body: '합성 1회용 AI 설명입니다.' }, reportable: false } }
     },
   },
+  // E40 오늘의 퀴즈 모달. 다른 화면의 시험을 가리지 않게 늘 띄우지 않는다고 답한다. 띄우는 경우는 quizPrompt.spec.ts가 합성 HTTP 응답으로 본다.
+  {
+    method: 'GET',
+    pattern: /^\/api\/quiz\/prompt$/,
+    handle: () => getMockSession() === 'visitor' ? loginRequired() : { status: 200, body: { show: false, quiz_date: '2026-10-23', kind: null } },
+  },
   // E11 오늘의 퀴즈. 방문자는 401 login_required, 로그인한 사용자는 예시 5의 ready(둘째 문항은 이미 답함)를 받는다. 답하기 전 문항에는 정답·해설이 없다.
   // 그 밖의 다섯 상태(not_open·none·generating·failed·ai_limit_reached)는 가짜 응답이 아니라 시험의 합성 HTTP 응답으로 만든다.
   {

@@ -151,6 +151,9 @@ export type QuizRatingResponse = { item_id: number; rating: QuizRating; next_rev
 export type QuizReview = { id: number; question: string; term: QuizTerm | null; rating: QuizRating; skipped: boolean; next_review_on: string }
 export type QuizReviewsResponse = { items: QuizReview[] }
 
+// E40 GET /api/quiz/prompt. 모달을 띄울지와 문구의 종류
+export type QuizPromptResponse = { show: true; quiz_date: string; kind: 'new' | 'review' } | { show: false; quiz_date: string; kind: null }
+
 export type QuizTodayResponse =
   | { status: 'ready'; quiz_date: string; carried_over: boolean; items: QuizItem[] }
   | { status: 'not_open' }

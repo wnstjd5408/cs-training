@@ -1,0 +1,90 @@
+/* 오늘의 퀴즈 모달(승인된 시안 QR1-2, MEG-438). 좁은 화면은 아래에서, PC(1024px 이상)는 가운데 위쪽에 뜬다. */
+.dialog {
+  box-sizing: border-box;
+  inset: auto 0 0;
+  width: 100%;
+  max-width: none;
+  max-height: 85%;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--surface-300);
+  border-bottom: 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: var(--surface-200);
+  color: var(--ink);
+}
+
+/* 막 색은 Scrim과 같다. 다크의 ink는 밝아서 쓰지 않는다. */
+.dialog::backdrop {
+  background: rgb(22 32 47 / 40%);
+}
+
+/* PC에서는 스크롤 막대가 사라지며 뒤 화면이 옆으로 움직이므로 잠그지 않는다. */
+@media (max-width: 1023.98px) {
+  :global(body):has(.dialog[open]) {
+    overflow: hidden;
+  }
+}
+
+.inner {
+  padding: var(--space-6) var(--space-4);
+}
+
+.title {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 700;
+}
+
+/* 누르는 곳이 아니고 저절로 뜨는 창이라, 읽기 시작할 자리로만 포커스를 받고 테두리는 그리지 않는다(시안). */
+.title:focus {
+  outline: none;
+}
+
+.body,
+.later {
+  margin: var(--space-2) 0 0;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.later {
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.actions > * {
+  flex: 1;
+}
+
+@media (min-width: 1024px) {
+  .dialog {
+    inset: min(240px, 27vh) 0 auto;
+    width: 440px;
+    margin: 0 auto;
+    border-bottom: 1px solid var(--surface-300);
+    border-radius: var(--radius-md);
+  }
+
+  .inner {
+    padding: var(--space-6);
+  }
+
+  .actions {
+    justify-content: flex-end;
+    margin-top: var(--space-6);
+  }
+
+  .actions > * {
+    flex: none;
+  }
+}
