@@ -121,8 +121,14 @@ run "task_role_permissions" {
         Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
         Resource = "arn:aws:s3:::test-owner-cs-learning-glossary-images-stg/terms/*"
       },
+      {
+        Sid      = "NoteUploads"
+        Effect   = "Allow"
+        Action   = ["s3:PutObject"]
+        Resource = "arn:aws:s3:::test-owner-cs-learning-note-images-stg/notes/uploads/*"
+      },
     ]
-    error_message = "The task role gets exactly the design table: no note upload, no ListBucket, no DeleteObjectVersion."
+    error_message = "The task role gets exactly the design table: note uploads only under notes/uploads/, no ListBucket, no DeleteObjectVersion."
   }
 }
 
@@ -193,6 +199,7 @@ run "environments_are_isolated" {
         ] == [
         "arn:aws:s3:::test-owner-cs-learning-note-images-${env}/notes/*",
         "arn:aws:s3:::test-owner-cs-learning-glossary-images-${env}/terms/*",
+        "arn:aws:s3:::test-owner-cs-learning-note-images-${env}/notes/uploads/*",
       ]
     ])
     error_message = "A task role may only point at its own environment's buckets (stg never at prd)."

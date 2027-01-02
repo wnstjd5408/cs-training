@@ -199,7 +199,8 @@ resource "aws_s3_bucket_policy" "image" {
 }
 
 # ---------------------------------------------------------------------------
-# 태스크 역할 권한(설계 4절 표). 노트 이미지는 가져오기 스크립트가 올리므로 앱에 PutObject가 없다.
+# 태스크 역할 권한(설계 4절 표). 앱은 운영자가 올린 노트 이미지를 notes/uploads/에만 저장한다(MEG-435).
+# 가져오기 스크립트가 올린 나머지 notes/는 앱이 덮어쓸 수 없다.
 # ListBucket이 없어 없는 파일을 열면 404가 아니라 403이다.
 # ---------------------------------------------------------------------------
 
@@ -210,13 +211,21 @@ resource "aws_iam_role_policy" "image" {
   role = local.task_role_name[each.key]
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      for kind in ["note", "glossary"] : {
-        Sid      = "${title(kind)}Images"
+    Statement = concat(
+      [
+        for kind in ["note", "glossary"] : {
+          Sid      = "${title(kind)}Images"
+          Effect   = "Allow"
+          Action   = local.kinds[kind].actions
+          Resource = "${local.buckets["${each.key}-${kind}"].arn}/${local.kinds[kind].prefix}*"
+        }
+      ],
+      [{
+        Sid      = "NoteUploads"
         Effect   = "Allow"
-        Action   = local.kinds[kind].actions
-        Resource = "${local.buckets["${each.key}-${kind}"].arn}/${local.kinds[kind].prefix}*"
-      }
-    ]
+        Action   = ["s3:PutObject"]
+        Resource = "${local.buckets["${each.key}-note"].arn}/notes/uploads/*"
+      }],
+    )
   })
 }
