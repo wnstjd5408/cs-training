@@ -333,19 +333,77 @@ class ParsedOutput:
     refs: tuple[int, ...]
 
 
-_FENCED = re.compile(r"(^|\n)[ \t]*(```|~~~)[^\n]*\n.*?(\n[ \t]*\2[ \t]*(?=\n|$)|$)", re.DOTALL)
 _INLINE_CODE = re.compile(r"`+[^`\n]*`+")
 _CITATION = re.compile(r"\[(\d{1,3})\]")
 _JSON_FENCE = re.compile(r"\A```(?:json)?[ \t]*\n(.*)\n```\Z", re.DOTALL)
 
 
+# 코드 블록을 여는 줄. 목록 기호와 같은 줄에서 열 수 있다("- ```bash"). 백틱으로 여는 줄에는 백틱이 더 없어야 한다(한 줄
+# 안에서 닫으면 인라인 코드다).
+_FENCE_OPEN = re.compile(r"[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})(.*)", re.DOTALL)
+_FENCE_CLOSE = re.compile(r"([ \t]*(`{3,}|~{3,}))[ \t]*(.*)", re.DOTALL)
+# 닫는 줄 뒤에 붙은 인용: [1], [1][2], [1], [2], ([1]). 인용은 1부터라 [0]은 코드 안의 글자로 둔다.
+_FENCE_MARKS = re.compile(r"\(?\[[1-9]\d{0,2}\](?:[ \t,]*\[[1-9]\d{0,2}\])*\)?[.,。]?")
+# 앞줄에 글이 있으면 뜻이 달라지는 줄(번호 목록, 구분선).
+_NEEDS_BLANK = re.compile(r"[ \t]*(?:\d{1,9}[.)][ \t]|-+[ \t]*$|=+[ \t]*$)")
+
+
+def _pieces(text: str) -> list[tuple[str, bool]]:
+    """본문을 줄 단위로 (글, 코드 블록인가)로 나눈다. 글은 줄바꿈 없이 담는다. 코드 블록의 경계는 여기서만 정한다.
+
+    마크다운에서는 닫는 줄 뒤에 글이 있으면 블록이 닫히지 않는다. 모델이 닫는 줄에 인용을 붙이는 일이 있어(MEG-445),
+    인용 번호만 붙은 줄도 닫는 줄로 보고 인용을 다음 줄의 글로 나눈다. 블록 안에 여는 줄이 또 있으면(마크다운 예제) 그
+    짝의 닫는 줄일 수 있으므로 나누지 않는다.
+    """
+    out: list[tuple[str, bool]] = []
+    fence = ""
+    nested = False
+    for line in text.split("\n"):
+        opened = _FENCE_OPEN.fullmatch(line)
+        if not fence:
+            if opened:
+                fence, nested = opened[1], False
+            out.append((line, bool(opened)))
+            continue
+        closed = _FENCE_CLOSE.fullmatch(line.rstrip(" \t"))
+        if closed and closed[2].startswith(fence):
+            if not closed[3]:
+                fence = ""
+            elif _FENCE_MARKS.fullmatch(closed[3]):
+                if not nested:
+                    fence = ""
+                    indent = closed[1][: -len(closed[2])]
+                    out += [(closed[1], True), (indent + closed[3], False)]
+                    continue
+                nested = False
+            elif opened:
+                nested = True
+        out.append((line, True))
+    return out
+
+
+def _split_closing_fences(text: str) -> str:
+    """코드 블록을 닫는 줄에 붙은 인용(``` [1])을 다음 줄로 옮긴다. 그래야 화면에서도 블록이 그 줄에서 닫힌다."""
+    pieces = _pieces(text)
+    lines = text.split("\n")
+    if len(pieces) == len(lines):
+        return text
+    out: list[str] = []
+    for index, (piece, code) in enumerate(pieces):
+        moved = index and not code and pieces[index - 1][1]
+        out.append(piece)
+        if moved and index + 1 < len(pieces) and _NEEDS_BLANK.match(pieces[index + 1][0]):
+            out.append("")
+    return "\n".join(out)
+
+
 def citations(text: str) -> set[int]:
     """본문의 인용 번호 [n]. 코드 블록과 인라인 코드 안의 [0] 같은 글자는 인용으로 보지 않는다."""
-    stripped = _INLINE_CODE.sub(" ", _FENCED.sub("\n", text))
-    return {int(number) for number in _CITATION.findall(stripped)}
+    prose = (_INLINE_CODE.sub(" ", piece) for piece, code in _pieces(text) if not code)
+    return {int(number) for piece in prose for number in _CITATION.findall(piece)}
 
 
-_CODE_OR_CITATION = re.compile(rf"{_FENCED.pattern}|{_INLINE_CODE.pattern}| ?{_CITATION.pattern}", re.DOTALL)
+_CODE_OR_CITATION = re.compile(rf"{_INLINE_CODE.pattern}| ?{_CITATION.pattern}")
 
 
 def without_citations(text: str, refs: Collection[int]) -> str:
@@ -354,10 +412,10 @@ def without_citations(text: str, refs: Collection[int]) -> str:
         return text
 
     def replace(match: re.Match[str]) -> str:
-        number = match[match.re.groups]
-        return "" if number is not None and int(number) in refs else match[0]
+        return "" if match[1] is not None and int(match[1]) in refs else match[0]
 
-    return _CODE_OR_CITATION.sub(replace, text)
+    pieces = _pieces(_split_closing_fences(text))
+    return "\n".join(piece if code else _CODE_OR_CITATION.sub(replace, piece) for piece, code in pieces)
 
 
 def _clean(value: Any, limit: int, reason: str, *, required: bool = True) -> str | None:
@@ -391,7 +449,7 @@ def _sections(raw: Any, paragraph_count: int) -> tuple[list[dict[str, str]], set
     for item in raw:
         if not isinstance(item, dict):
             raise OutputInvalid("sections")
-        body = _clean(item.get("body"), MAX_BODY_CHARS, "section_body")
+        body = _split_closing_fences(_clean(item.get("body"), MAX_BODY_CHARS, "section_body"))
         heading = _clean(item.get("heading"), MAX_HEADING_CHARS, "section_heading", required=False)
         section = {"body": body} if heading is None else {"heading": heading, "body": body}
         sections.append(section)
@@ -550,7 +608,7 @@ def parse_output(
             if not isinstance(item, dict):
                 raise OutputInvalid("corrections")
             note_excerpt = _clean(item.get("note_excerpt"), MAX_NOTE_EXCERPT_CHARS, "corrections")
-            corrected = _clean(item.get("corrected"), MAX_CORRECTED_CHARS, "corrections")
+            corrected = _split_closing_fences(_clean(item.get("corrected"), MAX_CORRECTED_CHARS, "corrections"))
             source_refs = _ref_list(item.get("source_refs"), paragraph_count)
             corrected_refs = citations(corrected)
             if source_refs is None:
