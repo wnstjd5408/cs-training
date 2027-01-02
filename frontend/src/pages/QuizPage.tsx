@@ -14,6 +14,7 @@ import { TermSheet } from '../glossary/TermSheet.tsx'
 import { LOGIN_PROMPT_MESSAGES } from '../loginPrompt/messages.ts'
 import { useLoginPrompt } from '../loginPrompt/useLoginPrompt.ts'
 import { useMaintenance } from '../maintenance/useMaintenance.ts'
+import { createDrafts } from '../quiz/drafts.ts'
 import { QuizRun } from '../quiz/QuizRun.tsx'
 import type { OpenTerm } from '../quiz/QuizQuestion.tsx'
 import { classifyQuizError, pollDelayMs, quizRetryAvailableAt, requestQuizToday } from '../quiz/quizToday.ts'
@@ -127,7 +128,11 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
   const quiz = member && result?.view.kind === 'ready' && result.view.items.length > 0 ? { ...result.view, version: result.version } : null
   // 지금 문항을 두고 있는지. 응답을 받는 쪽(아래 효과)이 문항을 되돌릴지 점검 안내를 열지 고를 때 본다.
   const hasQuiz = useRef(false)
-  useEffect(() => { hasQuiz.current = quiz !== null })
+  const carriedOver = useRef(false)
+  useEffect(() => {
+    hasQuiz.current = quiz !== null
+    carriedOver.current = quiz?.carriedOver === true
+  })
   // 다시 확인·다시 시도를 누르면 눌린 버튼이 사라지므로, 결과 영역을 포커스 자리로 잡아 둔다.
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -169,6 +174,11 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
           // 다른 상태로 바뀌기 전까지만 서버가 준 간격으로 다시 부른다. 요청은 응답을 받은 뒤에만 예약해 겹치지 않는다.
           timer = setTimeout(() => setPoll((value) => value + 1), pollDelayMs(response.retry_after_seconds))
           show({ kind: 'generating' })
+          return
+        }
+        // 마친 어제 문제를 두고 다시 확인했는데 아직 8시 30분 전이면 그대로 둔다. 고르지 않은 문제로 돌아갈 수 있어야 한다.
+        if (response?.status === 'not_open' && carriedOver.current) {
+          setResult((previous) => (previous ? { ...previous, key: attempt } : previous))
           return
         }
         show(toView(data))
@@ -237,7 +247,8 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
     if (reviewsShown.current) loadReviews()
     else clearReviews()
   }, [patchToday, loadReviews, clearReviews])
-  // 오늘의 퀴즈에서 보던 자리. 다시 불러와도 그 문제로 돌아온다.
+  // 오늘의 퀴즈에서 보던 자리와 쓰던 글. 다시 불러와도 그 문제로 돌아오고 글이 남는다.
+  const [drafts] = useState(createDrafts)
   const [place, setPlace] = useState<number | 'end' | null>(null)
 
   // 용어 설명. 노트에서 여는 것과 같은 설명이 이 화면 위에 열린다.
@@ -253,6 +264,12 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
   const loggedOut = visitor || ended || loginRequired || current?.kind === 'login'
   // 8시 30분 전에 어제 문제가 없으면 다시 볼 문제를 보인다
   const showReviews = onReviews || (current?.kind === 'not_open' && (hasReviews || reviews.failure !== null))
+  // 8시 30분 전에 마지막 문제를 빼면 목록이 안내로 바뀌며 누른 버튼이 사라진다
+  const reviewsWere = useRef(showReviews)
+  useEffect(() => {
+    if (reviewsWere.current && !showReviews && document.activeElement === document.body) bodyRef.current?.focus({ preventScroll: true })
+    reviewsWere.current = showReviews
+  }, [showReviews])
   // 어제 문제를 마쳤거나 남은 문제가 없으면 오늘 문제가 열렸는지 다시 확인할 수 있다
   const finished = quiz === null || (quiz.carriedOver && place === 'end' && quiz.items.every((item) => item.revealed))
   const toNotes = (primary = false) => <LinkButton variant={primary ? 'primary' : 'outline'} to={userPaths.noteList}>{MESSAGES.toNotes}</LinkButton>
@@ -319,7 +336,7 @@ function QuizScreen({ session, ended }: { session: number; ended: boolean }) {
             toList={() => { closeTerm(); navigate(quizReviewsPath(), { replace: true }) }} />
           : null}
         {quiz && !loggedOut ? <div key={quiz.version} hidden={current === null || showReviews}>
-          <QuizRun items={quiz.items} carriedOver={quiz.carriedOver} session={session} patch={patchRun} reload={recheck} openTerm={openTerm}
+          <QuizRun items={quiz.items} carriedOver={quiz.carriedOver} session={session} patch={patchRun} reload={recheck} openTerm={openTerm} drafts={drafts}
             start={place} visible={current !== null && !showReviews} onPlace={setPlace} onMove={closeTerm} />
         </div> : null}
       </div>

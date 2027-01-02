@@ -89,3 +89,7 @@
   .option { min-height: 64px; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
 }
+
+.panel:focus {
+  outline: none;
+}

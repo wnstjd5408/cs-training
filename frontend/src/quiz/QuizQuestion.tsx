@@ -8,6 +8,7 @@ import { ChevronIcon } from '../components/icons.tsx'
 import { cx } from '../components/cx.ts'
 import { useLoginPrompt } from '../loginPrompt/useLoginPrompt.ts'
 import { ReportControl } from '../reports/ReportControl.tsx'
+import type { Drafts } from './drafts.ts'
 import { actionWait, failureReason, generateFollowup, needsReload, rateItem, revealItem, saveFollowupAnswer, submitAnswer } from './quizActions.ts'
 import { monthDay, RATINGS, ratingLabel } from './rating.ts'
 import styles from './quiz.module.css'
@@ -47,19 +48,23 @@ type Props = {
   reload: () => void
   reloadLabel: string
   openTerm: OpenTerm
+  // 쓰던 글을 맡길 곳. 없으면 이 문제를 닫을 때 사라진다(목록에서 연 문제).
+  drafts?: Drafts
 }
 
 // 문제 하나. 떠올리기 → 설명 → 스스로 고르기 → 꼬리 질문(승인된 시안 QR2·QR4).
 // 쓰던 글과 실패 안내는 이 안에 둔다. 다른 문제로 가도 부모가 숨기기만 하므로 돌아오면 그대로다.
-export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, nextLabel, reload, reloadLabel, openTerm }: Props) {
+export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, nextLabel, reload, reloadLabel, openTerm, drafts }: Props) {
   const ids = useId()
   const review = item.kind === 'review'
   const { handleLoginRequired } = useLoginPrompt()
   const root = useRef<HTMLDivElement>(null)
-  const [writing, setWriting] = useState(false)
-  const [draft, setDraft] = useState('')
+  const openSeq = item.followups.find((each) => !each.answered)?.seq ?? null
+  const [kept] = useState(() => drafts?.get(item.id))
+  const [writing, setWriting] = useState(kept?.writing ?? false)
+  const [draft, setDraft] = useState(kept?.draft ?? '')
   const [invalid, setInvalid] = useState(false)
-  const [reply, setReply] = useState('')
+  const [reply, setReply] = useState(kept && kept.replySeq === openSeq ? kept.reply : '')
   const [replyInvalid, setReplyInvalid] = useState(false)
   // 방금 저장한 꼬리 질문의 답. 서버는 답했는지만 알려 주므로 다시 열면 보이지 않는다.
   const [saved, setSaved] = useState<Record<number, string>>({})
@@ -70,13 +75,14 @@ export function QuizQuestion({ item, session, patch, goLabel, onNext, onPrev, ne
   const active = useRef(false)
   const lock = useRef(false)
   // 서버가 받지 않을 꼬리 답(다른 창에서 이미 답함, 문제가 없어짐). 다시 보내지 않고 보여 주기만 한다.
-  const [rejected, setRejected] = useState<Record<number, string>>({})
+  const [rejected, setRejected] = useState<Record<number, string>>(kept?.rejected ?? {})
   const [notice, setNotice] = useState('')
   // 다음에 그릴 때 포커스를 줄 자리. 같은 자리로 다시 보낼 때도 그리게 센다.
   const focusNext = useRef<string | null>(null)
   const [, redraw] = useState(0)
   const focusOn = (place: string) => { focusNext.current = place; redraw((value) => value + 1) }
 
+  useEffect(() => { drafts?.keep(item.id, { writing, draft, replySeq: openSeq, reply, rejected }) }, [drafts, item.id, writing, draft, openSeq, reply, rejected])
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])
   useEffect(() => {
     if (focusNext.current === null) return

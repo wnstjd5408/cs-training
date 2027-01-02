@@ -6,6 +6,7 @@ import { Button, LinkButton, StateMessage } from '../components/index.ts'
 import { ChevronIcon } from '../components/icons.tsx'
 import { useLoginPrompt } from '../loginPrompt/useLoginPrompt.ts'
 import { quizReviewsPath } from '../routes/paths.ts'
+import { ignoreRepeat } from './ignoreRepeat.ts'
 import { failureReason, removeReview } from './quizActions.ts'
 import { QuizQuestion } from './QuizQuestion.tsx'
 import type { OpenTerm } from './QuizQuestion.tsx'
@@ -43,16 +44,21 @@ export function ReviewPanel({ reviews, openId, beforeOpen, session, patchToday, 
     if (shown === null) load()
   }, [shown, load])
 
-  // 뺀 줄의 버튼이 사라지므로 포커스를 목록 제목으로 옮긴다
+  // 뺀 줄의 버튼이 사라지므로 포커스를 목록 제목으로 옮긴다. 응답을 기다리다 다른 문제를 열었으면 쓰던 자리에 둔다.
   const removed = useRef(false)
   useEffect(() => {
     if (!removed.current) return
     removed.current = false
+    if (previous.current !== null) return
     root.current?.querySelector<HTMLElement>('[data-question]')?.focus()
   }, [items])
 
+  const retry = () => {
+    root.current?.focus({ preventScroll: true }) // 누른 버튼이 사라진다
+    reviews.retry()
+  }
   const failed = failure
-    ? <StateMessage kind="error" headingLevel={2} title={failure === 'rate_limited' ? '요청이 많아요. 잠시 뒤에 다시 시도해 주세요.' : '다시 볼 문제를 불러오지 못했어요'} action={<Button onClick={reviews.retry}>다시 시도</Button>} />
+    ? <StateMessage kind="error" headingLevel={2} title={failure === 'rate_limited' ? '요청이 많아요. 잠시 뒤에 다시 시도해 주세요.' : '다시 볼 문제를 불러오지 못했어요'} action={<Button onClick={retry}>다시 시도</Button>} />
     : null
   const today = beforeOpen ? <p className={styles.sub}>오늘 문제는 아침 8시 30분부터 볼 수 있어요.</p> : null
   let body
@@ -86,7 +92,7 @@ export function ReviewPanel({ reviews, openId, beforeOpen, session, patchToday, 
       patchToday(id, null)
     }} /></>
   }
-  return <div ref={root}>{body}</div>
+  return <div ref={root} tabIndex={-1} className={styles.panel} onClickCapture={ignoreRepeat}>{body}</div>
 }
 
 // 목록에서 연 문제는 항상 다시 떠올려 보는 것이라 설명과 전에 고른 결과를 감춘 채 시작한다

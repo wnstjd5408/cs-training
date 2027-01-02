@@ -290,14 +290,14 @@ test('퀴즈를 다시 불러오다 점검 응답을 받으면 모든 문항과 
     await expect(heading(page)).toHaveCount(0)
   }
 
-  // 점검이 끝난 뒤 다시 불러오면 서버의 문항으로 새로 그린다.
+  // 점검이 끝난 뒤 다시 불러오면 서버의 문항으로 새로 그리고, 쓰던 글은 남긴다(안내에 쓴 답은 그대로 있다고 적혀 있다).
   api.overrides['POST /api/quiz/today'] = ready
   await reload.click()
   await expect(reload).toHaveCount(0)
-  await expect(answer).toHaveCount(0)
+  await expect(answer).toHaveValue('첫 답')
 
   // 점검이 아닌 오류는 전처럼 오류 안내로 바뀐다. 문항이 없는 그 상태에서 점검 응답을 받으면 안내가 나온다.
-  await write('다시 쓴 답')
+  await answer.fill('다시 쓴 답')
   await page.getByRole('button', { name: '제출하고 설명 보기' }).click()
   api.overrides['POST /api/quiz/today'] = (route) => route.fulfill(failure('service_unavailable'))
   await reload.click()
